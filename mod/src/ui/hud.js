@@ -2,7 +2,7 @@
 import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
-import { MAX_FOG_COLUMNS } from '../game/items.js';
+import { cannonImpactCells, MAX_FOG_COLUMNS } from '../game/items.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 
@@ -23,7 +23,10 @@ export class Hud {
       match.on('change', () => this.update()),
       match.on('select', () => this.update()),
       match.on('notice', (reason, level = 'warning') => overlay.toast(REASON_TEXT[reason] || reason || '无法使用', level, 1600)),
-      match.on('visual', v => { if (v.handler === 'sandstorm') this.sandstorm(v); }),
+      match.on('visual', v => {
+        if (v.handler === 'sandstorm') this.sandstorm(v);
+        else if (v.handler === 'bombardment') this.cannonImpact(v);
+      }),
       overlay.onAction('hud', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('hudCards', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('itemMenu', (action, arg) => this.act(action, arg)),
@@ -220,7 +223,7 @@ export class Hud {
     if (real) return real;
     // Approximation from the canvas when the lawn projection is unavailable.
     const r = this.engine.canvas()?.getBoundingClientRect();
-    if (!r) return null;
+    if (!(r?.width > 0 && r?.height > 0)) return null;
     if (!this.approxWarned) { this.approxWarned = true; this.log('lawn projection unavailable, using approximate grid'); }
     const x0 = r.left + r.width * 0.245, cw = r.width * 0.0735, y0 = r.top + r.height * 0.17, ch = r.height * 0.155;
     return Array.from({ length: 5 }, (_, lane) => Array.from({ length: 11 }, (_, col) => ({
@@ -314,7 +317,7 @@ export class Hud {
     const el = document.createElement('div');
     el.className = 'storm';
     el.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.right - from.left}px;height:${from.bottom - from.top}px`;
-    this.overlay.layers.toast.appendChild(el);
+    this.overlay.layers.effects.appendChild(el);
     const distance = to.left - from.left;
     if (v.elapsed && v.seconds > 0) {
       const draw = () => {
@@ -330,6 +333,23 @@ export class Hud {
     }
     el.animate([{ transform: 'translateX(0)', opacity: 0.9 }, { transform: `translateX(${distance}px)`, opacity: 0.9 }, { opacity: 0 }],
       { duration: 1800, easing: 'ease-in' }).onfinish = () => el.remove();
+  }
+
+  cannonImpact(v) {
+    if (this.state?.phase !== 'running') return;
+    const rects = this.rects();
+    for (const [lane, col] of cannonImpactCells(v.cells)) {
+      const rect = rects?.[lane]?.[col];
+      if (!rect || !(rect.right > rect.left && rect.bottom > rect.top)) continue;
+      const impact = document.createElement('div');
+      impact.className = 'cannon-impact';
+      impact.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.right - rect.left}px;height:${rect.bottom - rect.top}px`;
+      this.overlay.layers.effects.appendChild(impact);
+      impact.animate([
+        { transform: 'scale(.35)', opacity: 1 },
+        { transform: 'scale(1.18)', opacity: 0 },
+      ], { duration: 420, easing: 'ease-out' }).onfinish = () => impact.remove();
+    }
   }
 
   dispose() {

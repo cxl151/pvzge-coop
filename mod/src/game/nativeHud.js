@@ -43,6 +43,7 @@ export function drawBrain(size = 128) {
 }
 
 const RESOURCE_STYLE = {
+  '火药': { fill: '#f3bd68', line: '#633b29' },
   '绷带': { fill: '#f5f0dc', line: '#8d7a4a', mark: '#c9b37a' },
   '魔力': { fill: '#b388ff', line: '#4a148c', mark: '#e1bee7' },
   '野性': { fill: '#ffb74d', line: '#6d3b00', mark: '#fff3e0' },

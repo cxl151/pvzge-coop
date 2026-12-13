@@ -41,15 +41,18 @@
 - 所有世界共用一个资源 id `scene_energy`，每个世界有自己的名称和图标：黑暗世界 =「魔力」，侏罗纪 =「野性」。不配置的世界不显示这一栏。
 - 通过击杀植物和每 30 秒的被动补充获得，具体数值按世界配置。小推车奖励仅在自定义规则启用小推车时生效。
 - 第一版道具：
+  - **海盗港湾 pirate**：「海盗炮」随机炮击植物方半场（左侧四列）的 5 个不同地面或甲板格，空格也参与抽取。每株命中的植物受到 300 点伤害。费用为 3 格火药，开局 60 秒解锁，冷却 45 秒。
   - **侏罗纪 dino**：在某行召唤恐龙（迅猛龙、剑龙、翼龙、霸王龙、甲龙），消耗野性。
   - **黑暗 dark**：在某格投放药水，消耗魔力。具体药水种类在第 0 阶段读出游戏数据后定。
 - 其他世界（如埃及墓碑、冰河冰块）以后只需要往 CSV 加行和写一个道具效果处理器即可扩展。
+
+海盗港湾开局有 1 格火药，上限 5 格，每 30 秒回复 1 格。海盗炮击杀计入僵尸方战绩，并按普通击杀规则获得火药（植物阳光价值 × 0.01，四舍五入，受资源上限约束）。若有效炮击格不足 5 个，退回费用并清除本次冷却。
 
 ### 4. 数据文件（CSV，UTF-8，带表头，`#` 开头为注释）
 - `data/zombies.csv`：`world,zombie_id,brain_cost,cooldown_s,unlock_s,order,enabled`
   例：`egypt,tutorial,50,5,0,1,1` / `egypt,mummy_armor2,125,12,60,3,1` / `egypt,egypt_gargantuar,350,40,240,9,1`
 - `data/scene_resources.csv`：`world,resource_id,name_zh,name_en,icon,start,max,passive_per_30s,kill_plant_ratio,mower_bonus`
-- `data/scene_items.csv`：`world,item_id,name_zh,icon,cost,cooldown_s,target(lane|cell),handler,entity_type`
+- `data/scene_items.csv` 支持行目标 `lane`、格目标 `cell` 和点击立即施放的 `none`。海盗炮的 `param` 表示命中伤害。
 - `data/rules.csv` 含起始资源、对局时长和放置规则。`brain_rates` 依次填写开局及第 1、2、3、5、7 分钟的每秒收入，用 `|` 分隔。`world=*` 行提供全局默认值，默认 `lawnmower=0`。
 - 第一版填写全部世界的僵尸表，内容是按 `<世界>_<类型>` 命名从游戏数据里导出的僵尸列表，加上我按阳光价值给的初始平衡数值，你之后可直接改表。
 - 开局时房主把数据的哈希发给对方；两边数据不一致就拒绝开局并提示。

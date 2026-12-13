@@ -724,6 +724,58 @@ export function createEngine(ctx, log = () => {}) {
   }
 
 
+  function cannonTargetAvailable(lane, col) {
+    try {
+      const square = findClass('Square');
+      if (typeof square?.getLnC !== 'function') return null;
+      const cell = square.getLnC(lane, col);
+      if (!cell || cell.isInLawn?.() === false) return false;
+      return cell.isSolidOrDeck?.() ?? null;
+    } catch (e) {
+      log('pirate cannon terrain: ' + e.message);
+      return null;
+    }
+  }
+
+  function playCannonImpact(cells) {
+    const nodes = [];
+    let pools;
+    try {
+      const square = findClass('Square');
+      const placements = [];
+      for (const [lane, col] of cells) {
+        const cell = square?.getLnC?.(lane, col);
+        const layer = cell?.inLane?.prjLayer;
+        const point = cell?.plantPoint?.worldPosition ?? cell?.node?.worldPosition;
+        if (!layer?.isValid || !point) return false;
+        placements.push({ layer, point });
+      }
+      // The particle is cosmetic. The native explosion action would also damage the lawn.
+      const prefab = globalThis.System?.get?.('chunks:///_virtual/Particles.ts')?.particle?.explosion?.(false);
+      const nativePools = globalThis.System?.get?.('chunks:///_virtual/NodePools.ts');
+      pools = nativePools?.NodePools;
+      if (!prefab || !nativePools?.instantiatePooly || !pools?.destroyPooly || !placements.length) return false;
+      for (const { layer, point } of placements) {
+        const node = nativePools.instantiatePooly(prefab);
+        if (!node) throw new Error('explosion node unavailable');
+        nodes.push(node);
+        node.layer = layer.layer;
+        node.parent = layer;
+        node.worldPosition = point;
+      }
+    } catch (e) {
+      for (const node of nodes) {
+        try { pools.destroyPooly(node); }
+        catch (error) { log('pirate cannon pool: ' + error.message); }
+      }
+      log('pirate cannon visual: ' + e.message);
+      return false;
+    }
+    try { globalThis.System?.get?.('chunks:///_virtual/SoundRescourses.ts')?.sounds?.playExplosion?.(); }
+    catch (e) { log('pirate cannon sound: ' + e.message); }
+    return true;
+  }
+
   // currentMowerLanes[lane] turns false when that lane launches (LawnMower#launch).
   function mowerLanes() {
     const lanes = levelController()?.currentMowerLanes;
@@ -749,6 +801,7 @@ export function createEngine(ctx, log = () => {}) {
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, zombieFrame,
     trackReplicaZombie, watchZombieAnimation, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
+    cannonTargetAvailable, playCannonImpact,
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),
     mirrorSunDrops: () => mirrorSunDrops(cc, findClass('Square'), findClass('sun')),
   };

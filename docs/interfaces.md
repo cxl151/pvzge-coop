@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.4.22**，PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，前次桌面实机环境为 **1.6.0**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.4.26**，PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，前次桌面实机环境为 **1.6.0**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -57,7 +57,7 @@
 | `moved` | 植物方 → 僵尸方 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 植物方 → 僵尸方 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 植物方 → 僵尸方 | `id` 必填。可带 `effect: 'burn' \| 'smash' \| 'mower'`、攻击者生命 ID `source`、`position: [lane, boardX]`。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
-| `item` | 植物方 → 僵尸方 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`。表示一次视觉事件。 |
+| `item` | 植物方 → 僵尸方 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，海盗炮 `{handler: 'bombardment', cells: [lane, col][], replayUntil}`。表示一次视觉事件。 |
 | `snap` | 植物方 → 僵尸方 | `baseline, ready, econ, ents, sceneItems, mowers, mowerFrames, sunDrops`，约每 `250 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 植物方 → 僵尸方 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`native`、`surrender`、`left`、`disconnect`。植物方保留终局，在同一局重连时补发。 |
 
@@ -110,6 +110,7 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull][]` | 当前被 PvP 迷雾覆盖的格子，`null` 表示无限时长。空数组表示撤去当前覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.recentVisuals` | 带 `frame`、`at` 和 `replayUntil` 的 `item` 消息数组 | 在指定对局时间前仍可播放的短特效。目前海盗炮保留一秒。按原帧号去重。 |
 | `mowers` | `boolean[] \| null`，通常 5 项 | `true` 表示该行仍有待命小推车。`false` 表示没有待命车，可能已发车或退场。 |
 | `mowerFrames` | `([boardX, moving] \| null)[]`，5 项，可省略 | 按行记录已经激活、还未退场的推车。单行 `null` 和 `mowers[lane]` 结合判断当前显示状态。完全缺少该字段时，副本可用旧的待命布尔位触发视觉发车。 |
 | `sunDrops` | `[id, column, lane, height, value, mode?, scale?][]`，可省略 | `id` 是本局阳光序号。`column` 与 `lane` 为可带小数的格坐标，`height` 以一行高度为单位。`mode` 为原生模式，`scale` 是可选 `[scaleX, scaleY]`。副本支持原生面值 `5/25/50/75`。缺字段表示本帧未提供阳光数据，空数组表示当前没有阳光。 |
@@ -159,6 +160,8 @@ type EntityTuple = [
 | `hasPlantInCell(lane, col)`、`moveZombieInLane(id, lane, col)` | 检查原生植物或排队中的种植。设置原生僵尸世界坐标，调用 `judgeInLnC()` 刷新所在格。 |
 | `spawnGravestones(cells, type)`、`raiseDead(type, zombies)`、`listTombs(type)` | 调用原生生成墓碑和格子物件出怪的波次动作。墓碑查询直接访问 `GridItemPool`，用途包括核对原生结果和补齐快照。 |
 | `playSandstorm(lane, fromCol, toCol, texture, seconds, elapsed?)` | 在原生僵尸渲染层放置沙尘暴预制体，资源不可用时使用模组贴图。`elapsed` 可提供当前播放位置，用于和位移同步或从中途恢复。 |
+| `cannonTargetAvailable(lane, col)` | 使用原生 `Square.getLnC` 和 `LnC.isSolidOrDeck` 确认地面或甲板。返回 `false` 表示不可炮击，底层不可用时返回 `null`。 |
+| `playCannonImpact(cells)` | 批量放置纯视觉爆炸粒子并播放一次音效。全部落点处理成功时返回 `true`。出现失败时回收已获取的节点并返回 `false`，交给 HUD 表现。 |
 
 僵尸选卡预览通过 `Zombies.ts` 的 `zombies.getZombieCompByType(type, true)` 构建一个展示实例，使用类型自带的防具和挂点。预览实例停用战斗逻辑，并随切卡或离开场景销毁。 [预览实现](../mod/src/game/nativeCards.js)
 
@@ -170,7 +173,7 @@ type EntityTuple = [
 | --- | --- |
 | [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`brain_rates` 用 `\|` 分隔六档每秒收入。`plant_max_col` 当前用于机器人种植。 |
 | [`zombies.csv`](../mod/data/zombies.csv) | `world, zombie_id, brain_cost, cooldown_s, unlock_s, order, enabled`。 |
-| [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。当前三个场景道具世界采用 `0–5` 格能量。 |
+| [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。场景道具世界采用 `0–5` 格能量。 |
 | [`scene_items.csv`](../mod/data/scene_items.csv) | `world, item_id, target, min_col, handler, entity_type, param, cost, cooldown_s, unlock_s, order, texture, placements, option_cooldowns`，另有显示名和 `icon`。配置了资源的世界才可使用这些道具卡。 |
 | [`scene_item_options.csv`](../mod/data/scene_item_options.csv) | `world + item_id` 关联道具，`option_id` 在该道具内唯一。选项可覆盖 `cost, cooldown_s, unlock_s, entity_type, param`，行序控制菜单顺序。 |
 
@@ -182,8 +185,8 @@ type EntityTuple = [
 
 | 回调 | 约定 |
 | --- | --- |
-| `use(items, card, lane, col)` | 权威端执行效果，返回或异步返回 `{ok, reason?, visual?}`，可附业务结果。`card` 已合并选项。需要在效果开始时通知两边播放的处理器可以调用 `items.visual(visual)`，如沙尘暴。 |
-| `visual(engine, payload, textures)` | 播放一次视觉效果。返回真值表示已处理，否则 `MatchController` 可把视觉事件交给 HUD。带 `visual` 的成功返回也能发 `item` 事件，权威原生效果已经发生时只向副本发送该事件。 |
+| `use(items, card, lane, col)` | 权威端执行效果，返回或异步返回 `{ok, reason?, visual?, snapshot?}`，可附业务结果。`card` 已合并选项。处理器可以调用 `items.visual(visual)` 通知两边播放。成功时可用 `snapshot: true` 请求立即下发快照。 |
+| `visual(engine, payload, textures)` | 播放一次视觉效果。返回布尔值或其 Promise。`true` 表示已处理，`false` 交给 HUD。带 `visual` 的成功返回也能发 `item` 事件，权威原生效果已经发生时只向副本发送该事件。 |
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
 

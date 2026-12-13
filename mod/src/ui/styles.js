@@ -3,6 +3,7 @@ export const STYLES = `
 * { box-sizing: border-box; }
 .layer { position: fixed; inset: 0; pointer-events: none; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; color: #fff8e1; }
 .layer > * { pointer-events: auto; }
+.layer-effects > * { pointer-events: none; }
 button { font: inherit; cursor: pointer; border: 0; }
 input { font: inherit; }
 
@@ -130,6 +131,8 @@ input { font: inherit; }
 .storm { position: fixed; pointer-events: none; border-radius: 50%;
   background: radial-gradient(circle, rgba(237, 201, 140, .95) 0%, rgba(214, 170, 100, .75) 45%, rgba(190, 150, 90, 0) 72%);
   filter: blur(2px); }
+.cannon-impact { position: fixed; pointer-events: none; border-radius: 50%;
+  background: radial-gradient(circle, #fff7d2 8%, #ffd358 28%, #f17b2c 47%, #694331b8 57%, transparent 71%); }
 .item-menu-dismiss { position: fixed; inset: 0; }
 .item-menu { position: fixed; box-sizing: border-box; display: grid; gap: 5px; padding: 9px; max-height: 82vh;
   overflow: auto; background: #513119; border: 2px solid #bc813e; border-radius: 11px; box-shadow: 0 4px 14px #1b0d08b3; }

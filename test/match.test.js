@@ -5,6 +5,7 @@ import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { MatchController } from '../mod/src/game/match.js';
 import { PvpApp } from '../mod/src/ui/app.js';
 import { Hud } from '../mod/src/ui/hud.js';
+import { createOverlay } from '../mod/src/ui/overlay.js';
 import { buildLevelObjects } from '../mod/src/game/level.js';
 import { Emitter } from '../mod/src/util/emitter.js';
 import { M, packEntity } from '../shared/protocol.js';
@@ -15,7 +16,7 @@ const tables = buildTables(texts);
 const game = JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.meta.url), 'utf8'));
 
 test('native seed bank uses an independent visible scene item bar in each world', () => {
-  const expected = { dark: ['fog', 'potions'], dino: ['dinosaur'], egypt: ['sandstorm', 'raise_dead'] };
+  const expected = { dark: ['fog', 'potions'], dino: ['dinosaur'], egypt: ['sandstorm', 'raise_dead'], pirate: ['pirate_cannon'] };
   for (const [id, items] of Object.entries(expected)) {
     const world = tables.world(id);
     const html = Hud.prototype.barHtml.call({
@@ -177,6 +178,76 @@ test('a board received before BEGIN survives the wait for local card selection',
   assert.equal(s.match.state.phase, 'running');
   assert.deepEqual(s.g.spawned, ['wallnut']);
   assert.equal(s.match.state.econ.brains, 150);
+});
+
+test('a cannon hit in the latest snapshot survives native loading and selection', async t => {
+  const s = setup();
+  t.after(() => s.match.dispose());
+  const played = [];
+  s.match.engine.playCannonImpact = cells => { played.push(cells); return true; };
+  const select = s.match.sendLoadout.bind(s.match);
+  s.match.sendLoadout = () => {};
+  s.session.emit('start', { world: 'pirate', side: 'zombie' });
+  await flush();
+  const cannon = { k: M.ITEM, handler: 'bombardment', frame: 2, at: .2, replayUntil: 1.2, cells: [[0, 1]] };
+  const send = msg => s.session.emit('match', msg);
+  send(cannon);
+  send({ k: M.SNAP, frame: 3, at: .2, ready: true, ents: [], sceneItems: { recentVisuals: [cannon] } });
+  s.loadLevel();
+  await flush();
+  assert.equal(s.match.state.phase, 'choosing');
+  assert.deepEqual(played, []);
+  select(tables.world('pirate'), ['pirate']);
+  await flush();
+  send({ k: M.SNAP, frame: 4, at: .3, ready: true, baseline: true, ents: [], sceneItems: { recentVisuals: [cannon] } });
+  assert.deepEqual(played, [cannon.cells]);
+});
+
+test('cannon falls back through MatchController onto the effects layer and rejects empty rectangles', async t => {
+  const originalDocument = globalThis.document;
+  t.after(() => { if (originalDocument) globalThis.document = originalDocument; else delete globalThis.document; });
+  const element = () => ({
+    children: [], style: {},
+    appendChild(child) { this.children.push(child); },
+    append(...children) { this.children.push(...children); },
+    attachShadow: () => element(),
+    set innerHTML(_) { this.children.length = 0; },
+    animate: () => ({}),
+    remove() {},
+  });
+  globalThis.document = { createElement: element, body: element() };
+  const overlay = createOverlay();
+  t.after(() => overlay.destroy());
+  const s = setup();
+  t.after(() => s.match.dispose());
+  s.match.state = { phase: 'running' };
+  const hud = Object.create(Hud.prototype);
+  hud.match = s.match;
+  hud.overlay = overlay;
+  hud.engine = s.match.engine;
+  hud.engine.gridRects = () => [[
+    { left: 10, right: 35, top: 12, bottom: 37 },
+    { left: 35, right: 35, top: 12, bottom: 37 },
+    { left: 38, right: 52, top: 37, bottom: 12 },
+  ]];
+  let nativeAvailable = true;
+  hud.engine.playCannonImpact = () => nativeAvailable;
+  s.match.on('visual', v => hud.cannonImpact(v));
+  const v = { handler: 'bombardment', cells: [[0, 0], [0, 1], [0, 2]] };
+  await s.match.playVisual(v);
+  assert.equal(overlay.layers.effects.children.length, 0);
+  nativeAvailable = false;
+  await s.match.playVisual(v);
+  assert.equal(overlay.layers.effects.children.length, 1);
+  const [impact] = overlay.layers.effects.children;
+  assert.equal(impact.className, 'cannon-impact');
+  overlay.toast('test');
+  assert.deepEqual(overlay.layers.effects.children, [impact]);
+  assert.equal(overlay.layers.toast.children.length, 0);
+
+  hud.engine.gridRects = () => null;
+  hud.engine.canvas = () => ({ getBoundingClientRect: () => ({ width: 640, height: 0 }) });
+  assert.equal(hud.rects(), null);
 });
 
 test('plant authority keeps the zombie loadout received during native level loading', async () => {
