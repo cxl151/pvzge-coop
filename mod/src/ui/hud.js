@@ -223,7 +223,7 @@ export class Hud {
     if (real) return real;
     // Approximation from the canvas when the lawn projection is unavailable.
     const r = this.engine.canvas()?.getBoundingClientRect();
-    if (!r) return null;
+    if (!(r?.width > 0 && r?.height > 0)) return null;
     if (!this.approxWarned) { this.approxWarned = true; this.log('lawn projection unavailable, using approximate grid'); }
     const x0 = r.left + r.width * 0.245, cw = r.width * 0.0735, y0 = r.top + r.height * 0.17, ch = r.height * 0.155;
     return Array.from({ length: 5 }, (_, lane) => Array.from({ length: 11 }, (_, col) => ({
@@ -317,7 +317,7 @@ export class Hud {
     const el = document.createElement('div');
     el.className = 'storm';
     el.style.cssText = `left:${from.left}px;top:${from.top}px;width:${from.right - from.left}px;height:${from.bottom - from.top}px`;
-    this.overlay.layers.toast.appendChild(el);
+    this.overlay.layers.effects.appendChild(el);
     const distance = to.left - from.left;
     if (v.elapsed && v.seconds > 0) {
       const draw = () => {
@@ -340,11 +340,11 @@ export class Hud {
     const rects = this.rects();
     for (const [lane, col] of cannonImpactCells(v.cells)) {
       const rect = rects?.[lane]?.[col];
-      if (!rect) continue;
+      if (!rect || !(rect.right > rect.left && rect.bottom > rect.top)) continue;
       const impact = document.createElement('div');
       impact.className = 'cannon-impact';
       impact.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.right - rect.left}px;height:${rect.bottom - rect.top}px`;
-      this.overlay.layers.toast.appendChild(impact);
+      this.overlay.layers.effects.appendChild(impact);
       impact.animate([
         { transform: 'scale(.35)', opacity: 1 },
         { transform: 'scale(1.18)', opacity: 0 },

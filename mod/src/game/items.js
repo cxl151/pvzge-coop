@@ -14,6 +14,7 @@ export const MAX_FOG_COLUMNS = 5;
 const BACK_LINE = 8;
 const CANNON_SHOTS = 5;
 const PLANT_HALF_COLUMNS = 4;
+const CANNON_REPLAY_SECONDS = 1;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Potions sit on the plant layer but belong to the zombie side: they must not count as plants.
@@ -43,19 +44,18 @@ const EFFECTS = new Map([
   }],
   ['dino', {
     use: (items, card, lane) => items.dino(card, lane),
-    visual: (engine, v) => engine.spawnDinosaur?.(v.type, v.lane),
+    visual: (engine, v) => engine.spawnDinosaur?.(v.type, v.lane) ?? false,
   }],
   ['sandstorm', {
     use: (items, card, lane) => items.sandstorm(card, lane),
-    visual: (engine, v, textures, elapsed) => engine.playSandstorm?.(v.lane, v.from, v.to, textures?.items?.sandstorm, v.seconds, elapsed),
+    visual: (engine, v, textures, elapsed) => engine.playSandstorm?.(v.lane, v.from, v.to, textures?.items?.sandstorm, v.seconds, elapsed) ?? false,
   }],
   ['necromancy', { use: (items, card) => items.necromancy(card) }],
   ['bombardment', {
     use: (items, card) => items.bombardment(card.param),
-    // Return any unrendered cells to the HUD so a partial native failure still shows all five.
     visual: (engine, v) => {
-      const missing = cannonImpactCells(v.cells).filter(([lane, col]) => !engine.playCannonImpact?.(lane, col));
-      return missing.length ? { ...v, cells: missing } : true;
+      const cells = cannonImpactCells(v.cells);
+      return cells.length === 0 || engine.playCannonImpact?.(cells) === true;
     },
   }],
 ]);
@@ -67,7 +67,7 @@ export function cannonImpactCells(cells) {
 }
 
 export function playItemVisual(engine, visual, textures, elapsed) {
-  return EFFECTS.get(visual.handler)?.visual?.(engine, visual, textures, elapsed);
+  return EFFECTS.get(visual.handler)?.visual?.(engine, visual, textures, elapsed) ?? false;
 }
 
 export function syncSceneItems(engine, scene) {
@@ -88,6 +88,7 @@ export class SceneItems {
     this.now = now;
     this.lifetime = new AbortController();
     this.storms = new Map();
+    this.recentVisuals = new Map();
     this.handlers = new Set(world?.items?.map(item => item.handler));
   }
 
@@ -105,12 +106,17 @@ export class SceneItems {
       if (this.now() >= storm.at + storm.seconds + SANDSTORM_TAIL_SECONDS) this.storms.delete(frame);
     }
     if (this.storms.size) scene.storms = [...this.storms.values()];
+    for (const [frame, event] of this.recentVisuals) {
+      if (this.now() >= event.replayUntil) this.recentVisuals.delete(frame);
+    }
+    if (this.recentVisuals.size) scene.recentVisuals = [...this.recentVisuals.values()];
     return scene;
   }
 
   close() {
     this.lifetime.abort();
     this.storms.clear();
+    this.recentVisuals.clear();
   }
 
   addFog(columns) {
@@ -119,7 +125,7 @@ export class SceneItems {
     if (!Array.isArray(tiles)) return { ok: false, reason: 'unsupported' };
     const next = fogColumnCount(tiles) + columns;
     if (next > MAX_FOG_COLUMNS) return { ok: false, reason: 'fog-limit' };
-    return this.engine.setFogColumns?.(next) ? { ok: true } : { ok: false, reason: 'unsupported' };
+    return this.engine.setFogColumns?.(next) ? { ok: true, snapshot: true } : { ok: false, reason: 'unsupported' };
   }
 
   async dino(card, lane) {
@@ -204,7 +210,10 @@ export class SceneItems {
     const candidates = [];
     for (let lane = 0; lane < LANES; lane++) {
       for (let col = 0; col < PLANT_HALF_COLUMNS; col++) {
-        if (this.engine.cannonTargetAvailable?.(lane, col) !== false) candidates.push([lane, col]);
+        // The simplified lawn has no terrain adapter. Native lawns must confirm each tile.
+        if (!this.engine.cannonTargetAvailable || this.engine.cannonTargetAvailable(lane, col) === true) {
+          candidates.push([lane, col]);
+        }
       }
     }
     if (candidates.length < CANNON_SHOTS) return { ok: false, reason: 'no-target' };
@@ -212,12 +221,14 @@ export class SceneItems {
     // Sample every struck cell before changing the board. One plant may occupy more than one cell.
     const targets = new Map();
     for (const [lane, col] of cells) {
-      for (const plant of this.ctx.entities.listInCell(lane, col, { kind: 'plant', team: 'plant', alive: true })) {
-        if (!isPotion(plant.codename)) targets.set(plant.id, plant);
+      for (const plant of this.ctx.entities.listInCell(lane, col, { kind: 'plant', alive: true })) {
+        const { team, codename } = plant.snapshot();
+        if (team !== 'zombie' && !isPotion(codename)) targets.set(plant.id, plant);
       }
     }
     this.log(`pirate cannon: ${cells.map(cell => cell.join(',')).join(' ')}; ${targets.size} plants in range`);
-    this.visual({ handler: 'bombardment', cells });
+    const event = this.visual({ handler: 'bombardment', cells, replayUntil: this.now() + CANNON_REPLAY_SECONDS });
+    if (event) this.recentVisuals.set(event.frame, event);
     for (const plant of targets.values()) {
       try {
         if (!plant.isAlive()) continue;
@@ -225,7 +236,7 @@ export class SceneItems {
         if (result?.ok === false) this.log(`pirate cannon damage ${plant.id}: ${result.reason}`);
       } catch (e) { this.log('pirate cannon damage: ' + e.message); }
     }
-    return { ok: true };
+    return { ok: true, snapshot: true };
   }
 
   // Cheap zombies of the world (no gargantuars) for the raised dead.

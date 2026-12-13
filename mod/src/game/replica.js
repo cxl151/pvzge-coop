@@ -34,7 +34,7 @@ export class Replica {
     this.seq = 0;
     this.waiting = new Map();      // seq -> command and its pending result
     this.latestFrame = 0;
-    this.playedStorms = new Set();
+    this.playedVisuals = new Set();
     this.traceSnapshotAt = -Infinity;
     this.stats = { snapshots: 0, animations: 0, stale: 0, resets: 0, stalls: 0, seeks: 0 };
     this.resetTimeline();
@@ -66,7 +66,7 @@ export class Replica {
     }
     this.waiting.clear();
     this.resetTimeline();
-    this.playedStorms.clear();
+    this.playedVisuals.clear();
   }
 
   // ---------- commands to the authority ----------
@@ -340,6 +340,7 @@ export class Replica {
     if (!this.running) return;
     try { syncSceneItems(this.engine, msg.sceneItems); } catch (e) { this.log('scene items: ' + e.message); }
     for (const storm of msg.sceneItems?.storms || []) this.playVisual(storm);
+    for (const event of msg.sceneItems?.recentVisuals || []) this.playVisual(event);
     this.mowers ??= this.engine?.replicaMowers?.();
     this.mowers?.sync(msg.mowers, msg.mowerFrames, msg.at);
     if (Array.isArray(msg.sunDrops)) {
@@ -451,9 +452,10 @@ export class Replica {
   }
 
   playVisual(msg) {
-    if (msg.handler === 'sandstorm' && Number.isSafeInteger(msg.frame)) {
-      if (this.playedStorms.has(msg.frame) || this.playTime >= msg.at + msg.seconds + SANDSTORM_TAIL_SECONDS) return;
-      this.playedStorms.add(msg.frame);
+    const until = msg.handler === 'sandstorm' ? msg.at + msg.seconds + SANDSTORM_TAIL_SECONDS : msg.replayUntil;
+    if (Number.isSafeInteger(msg.frame) && Number.isFinite(until)) {
+      if (this.playedVisuals.has(msg.frame) || this.playTime >= until) return;
+      this.playedVisuals.add(msg.frame);
     }
     this.onVisual(msg);
   }

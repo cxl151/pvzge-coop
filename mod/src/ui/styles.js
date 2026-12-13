@@ -3,6 +3,7 @@ export const STYLES = `
 * { box-sizing: border-box; }
 .layer { position: fixed; inset: 0; pointer-events: none; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; color: #fff8e1; }
 .layer > * { pointer-events: auto; }
+.layer-effects > * { pointer-events: none; }
 button { font: inherit; cursor: pointer; border: 0; }
 input { font: inherit; }
 

@@ -11,7 +11,7 @@ export function createOverlay() {
   const style = document.createElement('style');
   style.textContent = STYLES;
   const layers = {};
-  for (const name of ['board', 'hud', 'hudCards', 'itemMenu', 'screen', 'toast']) {
+  for (const name of ['board', 'effects', 'hud', 'hudCards', 'itemMenu', 'screen', 'toast']) {
     const el = document.createElement('div');
     el.className = 'layer layer-' + name;
     layers[name] = el;

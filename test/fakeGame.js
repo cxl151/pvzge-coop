@@ -16,9 +16,9 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
 
   function handle(e) {
     return {
-      id: e.id, kind: e.kind, codename: e.codename,
+      id: e.id, kind: e.kind, codename: e.codename, team: e.team,
       snapshot: () => ({ id: e.id, kind: e.kind, codename: e.codename, laneIndex: e.lane, columnIndex: e.col,
-        position: { x: e.x, y: 0, z: 0 }, alive: e.alive, health: noHealth ? null : { current: e.hp, totalCurrent: e.hp, totalMax: e.max }, team: e.kind }),
+        position: { x: e.x, y: 0, z: 0 }, alive: e.alive, health: noHealth ? null : { current: e.hp, totalCurrent: e.hp, totalMax: e.max }, team: e.team }),
       isAlive: () => e.alive,
       getHealth: () => ({ current: e.hp, totalCurrent: e.hp, totalMax: e.max }),
       eliminate: () => { kill(e.id); return { ok: true }; },
@@ -29,8 +29,8 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
     };
   }
 
-  function add(kind, codename, lane, col, hp = 100) {
-    const e = { id: 'e' + ++seq, kind, codename, lane, col, x: col * 80, hp, max: hp, alive: true };
+  function add(kind, codename, lane, col, hp = 100, team = kind) {
+    const e = { id: 'e' + ++seq, kind, codename, lane, col, x: col * 80, hp, max: hp, alive: true, team };
     ents.set(e.id, e);
     const h = handle(e);
     for (const w of watchers) w({ type: 'added', handle: h, previous: null, current: h.snapshot() });
@@ -51,6 +51,8 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
   const matches = (e, q = {}) => {
     const kinds = q.kinds || (q.kind ? [q.kind] : null);
     if (kinds && !kinds.includes(e.kind)) return false;
+    const teams = q.teams ?? (q.team == null ? null : [q.team].flat());
+    if (teams && !teams.includes(e.team)) return false;
     if (q.alive !== undefined && e.alive !== q.alive) return false;
     return true;
   };

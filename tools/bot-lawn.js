@@ -1,5 +1,5 @@
 import { LANES } from '../mod/src/match/economy.js';
-import { fogTiles } from '../mod/src/game/items.js';
+import { fogTiles, isPotion } from '../mod/src/game/items.js';
 
 const PLANTS = {
   sunflower: { cost: 50, hp: 300, cooldown: 5, interval: 9 },
@@ -30,16 +30,18 @@ export function createBotLawn(world) {
   const ordinaryTypes = new Set([basicType, ...['armor1', 'armor2', 'armor3', 'armor4', 'flag'].map(suffix => basicType + '_' + suffix),
     world.id + '_imp']);
   const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type);
+  const teamOf = e => isPotion(e.type) ? 'zombie' : e.kind === 'plant' || e.kind === 'zombie' ? e.kind : 'neutral';
   let fog = [];
   let seq = 0, sunSeq = 0, t = 0, sun = 0, sunCollected = 0, nextAction = 0, skyAt = 6, ended = false;
   const snapshot = e => ({
     id: e.id, kind: e.kind, codename: e.type, laneIndex: e.lane, columnIndex: e.col,
-    position: { x: e.x }, team: e.kind, alive: entities.has(e.id),
+    position: { x: e.x }, team: teamOf(e), alive: entities.has(e.id),
     // Simulated zombie health is for combat only. The client draws its native armor at native health.
     health: e.kind === 'zombie' ? null : { totalCurrent: e.hp, totalMax: e.maxHp },
   });
   const handle = e => ({
-    id: e.id, kind: e.kind, snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
+    id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
+    snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
     damage: amount => {
       e.hp = Math.max(0, e.hp - amount);
       if (e.hp === 0) remove(e);
@@ -48,8 +50,13 @@ export function createBotLawn(world) {
     moveToCell: (lane, col) => { e.lane = lane; e.col = col; e.x = col; return true; },
     eliminate: () => { remove(e); return { ok: true }; },
   });
-  const list = ({ kind, kinds = kind ? [kind] : null, alive = true } = {}) =>
-    alive ? [...entities.values()].filter(e => !kinds || kinds.includes(e.kind)).map(handle) : [];
+  const list = ({ kind, kinds, team, teams, alive = true } = {}) => {
+    const allowedKinds = kinds ?? (kind == null ? null : [kind].flat());
+    const allowedTeams = teams ?? (team == null ? null : [team].flat());
+    if (!alive) return [];
+    return [...entities.values()].filter(e => (!allowedKinds || allowedKinds.includes(e.kind))
+      && (!allowedTeams || allowedTeams.includes(teamOf(e)))).map(handle);
+  };
 
   function add(kind, type, lane, col) {
     const hp = kind === 'zombie'
