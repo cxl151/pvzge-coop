@@ -12,13 +12,18 @@ export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
 const BACK_LINE = 8;
-const CANNON_SHOTS = 5;
-const PLANT_HALF_COLUMNS = 4;
+const CANNON_MAX_TARGETS = 3;
 const CANNON_REPLAY_SECONDS = 1;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Potions sit on the plant layer but belong to the zombie side: they must not count as plants.
 export const isPotion = codename => typeof codename === 'string' && codename.startsWith('zombiepotion_');
+
+function isSingleUsePlant(plants, codename) {
+  // PVZGE tags both instant effects and traps waiting for their first activation.
+  const feature = plants?.getFeature?.(codename);
+  return (feature?.objdata ?? feature)?.TAGS?.includes('losingPlant') === true;
+}
 
 export function fogTiles(columns, lanes = LANES, cols = 9) {
   if (!Number.isInteger(columns) || columns < 1 || columns > MAX_FOG_COLUMNS) return null;
@@ -60,10 +65,14 @@ const EFFECTS = new Map([
   }],
 ]);
 
+function onLawn(lane, col) {
+  return Number.isInteger(lane) && lane >= 0 && lane < LANES
+    && Number.isInteger(col) && col >= 0 && col <= BACK_LINE;
+}
+
 export function cannonImpactCells(cells) {
-  return Array.isArray(cells) ? cells.slice(0, CANNON_SHOTS).filter(cell =>
-    Array.isArray(cell) && Number.isInteger(cell[0]) && cell[0] >= 0 && cell[0] < LANES
-    && Number.isInteger(cell[1]) && cell[1] >= 0 && cell[1] < PLANT_HALF_COLUMNS) : [];
+  return Array.isArray(cells) ? cells.slice(0, CANNON_MAX_TARGETS).filter(cell =>
+    Array.isArray(cell) && onLawn(cell[0], cell[1])) : [];
 }
 
 export function playItemVisual(engine, visual, textures, elapsed) {
@@ -203,40 +212,37 @@ export class SceneItems {
     return out;
   }
 
-  bombardment(damage) {
-    if (!Number.isFinite(damage) || damage <= 0 || !this.ctx.entities?.listInCell) {
-      return { ok: false, reason: 'unsupported' };
+  bombardment(count) {
+    if (!Number.isInteger(count) || count < 1 || count > CANNON_MAX_TARGETS) return { ok: false, reason: 'bad-option' };
+    // Sample plant identities. Stacked plants can be hit independently, and a multi-cell plant gets one entry.
+    const candidates = new Map();
+    for (const plant of this.ctx.entities.list({ kind: 'plant', alive: true })) {
+      if (candidates.has(plant.id)) continue;
+      const { team, codename, laneIndex: lane, columnIndex: col } = plant.snapshot();
+      if (!onLawn(lane, col) || !codename || team === 'zombie' || team === 'neutral' || isPotion(codename)) continue;
+      if (isSingleUsePlant(this.ctx.plants, codename)) continue;
+      if (this.engine.cannonTargetAvailable && this.engine.cannonTargetAvailable(lane, col) !== true) continue;
+      candidates.set(plant.id, { plant, codename, lane, col });
     }
-    const candidates = [];
-    for (let lane = 0; lane < LANES; lane++) {
-      for (let col = 0; col < PLANT_HALF_COLUMNS; col++) {
-        // The simplified lawn has no terrain adapter. Native lawns must confirm each tile.
-        if (!this.engine.cannonTargetAvailable || this.engine.cannonTargetAvailable(lane, col) === true) {
-          candidates.push([lane, col]);
-        }
-      }
-    }
-    if (candidates.length < CANNON_SHOTS) return { ok: false, reason: 'no-target' };
-    const cells = this.pick(candidates, CANNON_SHOTS);
-    // Sample every struck cell before changing the board. One plant may occupy more than one cell.
-    const targets = new Map();
-    for (const [lane, col] of cells) {
-      for (const plant of this.ctx.entities.listInCell(lane, col, { kind: 'plant', alive: true })) {
-        const { team, codename } = plant.snapshot();
-        if (team !== 'zombie' && !isPotion(codename)) targets.set(plant.id, plant);
-      }
-    }
-    this.log(`pirate cannon: ${cells.map(cell => cell.join(',')).join(' ')}; ${targets.size} plants in range`);
-    const event = this.visual({ handler: 'bombardment', cells, replayUntil: this.now() + CANNON_REPLAY_SECONDS });
-    if (event) this.recentVisuals.set(event.frame, event);
-    for (const plant of targets.values()) {
+    if (!candidates.size) return { ok: false, reason: 'no-target' };
+    const cells = [], eliminated = [];
+    for (const { plant, codename, lane, col } of this.pick(candidates.values(), count)) {
       try {
         if (!plant.isAlive()) continue;
-        const result = plant.damage(damage, { flash: true });
-        if (result?.ok === false) this.log(`pirate cannon damage ${plant.id}: ${result.reason}`);
-      } catch (e) { this.log('pirate cannon damage: ' + e.message); }
+        const result = plant.eliminate();
+        if (!result.ok || plant.isAlive()) {
+          this.log(`pirate cannon eliminate ${plant.id}: ${result.reason || 'still alive'}`);
+          continue;
+        }
+        cells.push([lane, col]);
+        eliminated.push({ id: plant.id, codename });
+      } catch (e) { this.log('pirate cannon eliminate: ' + e.message); }
     }
-    return { ok: true, snapshot: true };
+    if (!cells.length) return { ok: false, reason: 'spawn-failed' };
+    this.log(`pirate cannon: ${cells.length}/${candidates.size} plants at ${cells.map(cell => cell.join(',')).join(' ')}`);
+    const event = this.visual({ handler: 'bombardment', cells, replayUntil: this.now() + CANNON_REPLAY_SECONDS });
+    if (event) this.recentVisuals.set(event.frame, event);
+    return { ok: true, snapshot: true, eliminated };
   }
 
   // Cheap zombies of the world (no gargantuars) for the raised dead.

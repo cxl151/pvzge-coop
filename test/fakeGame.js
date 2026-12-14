@@ -79,7 +79,10 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
     runtime: { setInterval: fn => { intervals.push(fn); return () => intervals.splice(intervals.indexOf(fn), 1); } },
     game: { watchState: fn => { stateWatchers.push(fn); return () => {}; } },
     player: { setSun: v => log.push(['sun', v]) },
-    plants: { getProps: () => ({ objdata: { SunCost: 100 } }) },
+    plants: {
+      getProps: () => ({ objdata: { SunCost: 100 } }),
+      getFeature: type => ({ TAGS: ['cherry_bomb', 'jalapeno', 'potatomine', 'iceburg'].includes(type) ? ['plant', 'losingPlant'] : ['plant'] }),
+    },
     status: { layers: { apply: () => ({ ok: true }) } },
   };
 

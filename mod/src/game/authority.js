@@ -37,6 +37,7 @@ export class Authority {
     this.running = false;
     this.ended = false;
     this.known = new Map();   // entity id -> packed tuple last sent
+    this.creditedPlants = new Set();
     // Cocos can reuse a pooled component UUID after a death. Each lifetime gets its own wire id.
     this.zombies = new Map();
     this.deadZombies = new Set();
@@ -156,6 +157,7 @@ export class Authority {
     if (ev.type === 'added' && ev.current?.alive && ev.current.codename && !this.known.has(ev.current.id)) {
       let tuple;
       try { tuple = packEntity(this.describeHandle(ev.handle, kind)); } catch { return; }
+      if (kind === 'plant') this.creditedPlants.delete(ev.current.id); // pooled UUID, new life
       this.known.set(ev.current.id, tuple);
       this.publish({ k: M.SPAWNED, e: tuple });
     } else if (ev.type === 'removed' || (ev.type === 'changed' && ev.current && !ev.current.alive)) {
@@ -184,7 +186,13 @@ export class Authority {
     if (before?.kind !== 'plant' || isPotion(before.codename)) return;
     const sourceTeam = ev.source && (ev.source.team || (typeof ev.source.snapshot === 'function' ? ev.source.snapshot().team : null));
     if (sourceTeam && sourceTeam !== 'zombie') return;
-    this.econ.onPlantKilled(this.plantSunCost(before.codename));
+    this.creditPlantKill(before);
+  }
+
+  creditPlantKill({ id, codename }) {
+    if (this.creditedPlants.has(id)) return;
+    this.creditedPlants.add(id);
+    this.econ.onPlantKilled(this.plantSunCost(codename));
   }
 
   watchProjectileImpacts() {
@@ -258,6 +266,11 @@ export class Authority {
       if (card.kind === 'item') this.pendingItems.delete(card.id);
     }
     if (!result.ok) this.econ.refund(card);
+    // GP-Next eliminate() can remove the plant without emitting watchDeath.
+    for (const plant of result.eliminated || []) {
+      this.creditPlantKill(plant);
+      if (this.known.delete(plant.id)) this.publish({ k: M.REMOVED, id: plant.id });
+    }
     if (result.ok && result.visual) this.emitVisual(result.visual, false);
     if (result.ok && result.snapshot) {
       try { this.sendSnapshot(); } catch (e) { this.log(card.handler + ' snapshot: ' + e.message); }

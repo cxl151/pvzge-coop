@@ -979,22 +979,15 @@ test('dinosaur summon: energy spent, replica gets a visual copy; no mower reward
   assert.ok(toReplica.filter(msg => msg.k === M.SNAP).every(msg => !('mowers' in msg)));
 });
 
-test('pirate cannon charges once and both players see the same five deck squares', async t => {
+test('pirate cannon charges once, kills only three selected plants and mirrors their impacts', async t => {
   const card = 'pirate_cannon';
   assert.deepEqual(tables.worlds.filter(w => w.items.some(i => i.id === card)).map(w => w.id), ['pirate']);
 
   const host = fakeGame(), client = fakeGame();
-  const spawnClient = client.ctx.spawns.spawn;
-  client.ctx.spawns.spawn = async request => {
-    if (request.kind !== 'plant') return spawnClient(request);
-    const { laneIndex, columnIndex } = request.at;
-    return { ok: true, entities: [client.add(request.kind, request.type, laneIndex, columnIndex, 800)] };
-  };
-  const deck = [[0, 0], [1, 3], [2, 1], [3, 2], [4, 0]];
   const sent = [], hostImpacts = [], clientImpacts = [];
   const hostEngine = {
     ...fakeEngine(),
-    cannonTargetAvailable: (lane, col) => col >= 4 || deck.some(([l, c]) => l === lane && c === col),
+    cannonTargetAvailable: (lane, col) => lane !== 3 || col !== 2,
     playCannonImpact: cells => { hostImpacts.push(...cells); return true; },
   };
   const clientEngine = { ...fakeEngine(), playCannonImpact: cells => { clientImpacts.push(...cells); return true; } };
@@ -1007,51 +1000,67 @@ test('pirate cannon charges once and both players see the same five deck squares
   authority.begin();
   replica.begin();
 
-  // Two plants share an eligible square. Other valid squares can be empty.
-  const plants = [host.add('plant', 'peashooter', 1, 3, 800), host.add('plant', 'pumpkin', 1, 3, 800, 'unknown')];
-  const clientPlant = client.add('plant', 'peashooter', 1, 3, 800);
+  authority.items.random = () => .99;
   const unaffected = [
+    host.add('plant', 'peashooter', 1, 3, 800),
     host.add('zombie', 'pirate', 1, 3, 800), host.add('armor', 'helmet', 1, 3, 800),
-    host.add('plant', 'peashooter', 1, 2, 800), host.add('plant', 'peashooter', 1, 4, 800),
+    host.add('plant', 'peashooter', 3, 2, 800), host.add('plant', 'peashooter', 1, 9, 800),
     host.add('plant', 'zombiepotion_speed', 1, 3, 800),
     host.add('plant', 'peashooter', 1, 3, 800, 'zombie'),
   ];
+  const plants = [
+    host.add('plant', 'pumpkin', 1, 3, 800, 'unknown'),
+    host.add('plant', 'tallnut', 2, 6, 8000),
+    host.add('plant', 'wallnut', 4, 7, 4000),
+  ];
+  const cherry = host.add('plant', 'cherry_bomb', 0, 0);
+  const list = host.ctx.entities.list;
+  host.ctx.entities.list = q => q.kind === 'plant' && plants[2].isAlive() ? [...list(q), plants[2]] : list(q);
   const command = { k: M.CMD, op: 'useItem', id: card, lane: null, col: null };
   await authority.onCommand({ ...command, seq: 1 });
   assert.equal(sent.at(-1).reason, 'locked');
   for (let i = 0; i < 60; i++) host.tick(1);
-  authority.econ.energy = 3;
+  assert.equal(authority.econ.energy, 3);
+  authority.sendSnapshot(true);
+  sent.splice(0).forEach(msg => replica.onMessage(msg));
+  await flush();
+  assert.ok(plants.every(p => replica.byRemote.has(p.id)));
   await authority.onCommand({ ...command, seq: 2 });
   assert.equal(sent.at(-1).ok, true);
   await authority.onCommand({ ...command, seq: 2 });  // retry after a missing ACK
   await authority.onCommand({ ...command, seq: 3 });
   assert.equal(sent.at(-1).reason, 'cooldown');
-  assert.equal(authority.econ.cooldownLeft(card), 45);
-  assert.equal(authority.econ.energy, 0);
+  assert.equal(authority.econ.cooldownLeft(card), 40);
+  assert.equal(authority.econ.energy, 3, 'one payment and three kill rewards');
+  assert.equal(authority.econ.stats.plantsKilled, 3);
   assert.equal(authority.econ.stats.itemsUsed, 1);
 
   const events = sent.filter(msg => msg.k === M.ITEM);
   assert.equal(events.length, 1);
   const [event] = events;
   assert.equal(event.handler, 'bombardment');
-  assert.deepEqual([...event.cells].sort(), deck);
+  assert.deepEqual(event.cells, [[4, 7], [2, 6], [1, 3]]);
   assert.deepEqual(hostImpacts, event.cells);
-  assert.deepEqual(plants.map(p => p.getHealth().current), [500, 500]);
-  assert.ok(unaffected.every(h => h.getHealth().current === 800));
+  assert.ok(plants.every(p => !p.isAlive()));
+  assert.ok(cherry.isAlive());
+  assert.ok(unaffected.every(h => h.isAlive() && h.getHealth().current === 800));
   replica.onMessage(event);
   replica.onMessage(event);
   await flush();
   assert.deepEqual(clientImpacts, event.cells);
-  assert.equal(clientPlant.getHealth().current, 800);
+  assert.ok(plants.every(p => replica.byRemote.get(p.id).handle.isAlive()), 'visuals alone never kill');
   const snapshot = sent.find(msg => msg.k === M.SNAP && msg.frame > event.frame);
   assert.ok(snapshot);
   assert.deepEqual(snapshot.sceneItems.recentVisuals, [event]);
-  replica.onMessage(snapshot);
+  sent.forEach(msg => replica.onMessage(msg));
   await flush();
-  for (const plant of plants) {
-    assert.equal(replica.byRemote.get(plant.id).handle.getHealth().current, 500);
-  }
+  assert.ok(plants.every(p => !replica.byRemote.has(p.id)));
+  assert.ok(replica.byRemote.get(unaffected[0].id).handle.isAlive(), 'the other plant on the same tile survives');
   assert.deepEqual(clientImpacts, event.cells, 'the snapshot does not replay an already displayed impact');
+  for (let i = 0; i < 39; i++) host.tick(1);
+  assert.equal(authority.econ.validate(card).reason, 'cooldown');
+  host.tick(1);
+  assert.equal(authority.econ.validate(card).ok, true);
 });
 
 test('pirate cannon is free and repeatable in test mode, and its kill is credited and mirrored', async t => {
@@ -1077,9 +1086,57 @@ test('pirate cannon is free and repeatable in test mode, and its kill is credite
   assert.equal(authority.econ.stats.plantsKilled, 1);
   assert.equal(authority.econ.energy, 1, 'only the kill reward changes the balance');
   assert.equal(authority.econ.cooldownLeft(command.id), 0);
+  const stacked = [host.add('plant', 'pumpkin', 2, 1, 4000), host.add('plant', 'sunflower', 2, 1)];
   await authority.onCommand({ ...command, seq: 2 });
   assert.equal(sent.at(-1).ok, true);
-  assert.equal(authority.econ.energy, 1, 'no cost and no kill on empty cells');
+  assert.ok(stacked.every(p => !p.isAlive()));
+  assert.equal(authority.econ.energy, 3);
+});
+
+test('pirate cannon credits silent eliminations once even with delayed death events and reused plant IDs', async t => {
+  const game = fakeGame(), sent = [];
+  let death;
+  game.ctx.entities.watchDeath = fn => { death = fn; return () => {}; };
+  game.ctx.plants.getFeature = type => ({ objdata: { TAGS: type === 'custom_trap' ? ['losingPlant'] : [] } });
+  const authority = new Authority({ ctx: game.ctx, engine: fakeEngine(), world: tables.world('pirate'),
+    loadout: { zombies: ['pirate'] }, testMode: true, send: msg => sent.push(msg) });
+  t.after(() => authority.stop());
+  authority.begin();
+  const trap = game.add('plant', 'custom_trap', 0, 3);
+  const plant = game.add('plant', 'sunflower', 0, 4);
+  const before = plant.snapshot();
+  await authority.onCommand({ op: 'useItem', id: 'pirate_cannon', seq: 1 });
+  assert.equal(plant.isAlive(), false);
+  assert.ok(trap.isAlive());
+  assert.equal(authority.econ.stats.plantsKilled, 1);
+  assert.equal(sent.at(-1).econ.energy, 2);
+  death({ before });
+  assert.equal(authority.econ.stats.plantsKilled, 1);
+  assert.equal(sent.filter(m => m.k === M.REMOVED && m.id === plant.id).length, 1);
+  authority.onEntity({ type: 'added', current: before, handle: { snapshot: () => before } }, 'plant');
+  death({ before });
+  assert.equal(authority.econ.stats.plantsKilled, 2);
+});
+
+test('pirate cannon handles failed eliminations without charging or showing a false hit', async t => {
+  const game = fakeGame(), sent = [];
+  const authority = new Authority({ ctx: game.ctx, engine: fakeEngine(), world: tables.world('pirate'),
+    loadout: { zombies: ['pirate'] }, send: msg => sent.push(msg) });
+  t.after(() => authority.stop());
+  authority.begin();
+  authority.econ.t = 60;
+  authority.econ.energy = 3;
+  const a = game.add('plant', 'wallnut', 1, 1);
+  const b = game.add('plant', 'sunflower', 1, 2);
+  a.eliminate = () => ({ ok: false, reason: 'method-threw' });
+  b.eliminate = () => ({ ok: true }); // no actual change
+  game.ctx.entities.list = () => [a, b];
+  await authority.onCommand({ op: 'useItem', id: 'pirate_cannon', seq: 1 });
+  assert.equal(sent.at(-1).ok, false);
+  assert.equal(authority.econ.energy, 3);
+  assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
+  assert.equal(authority.econ.stats.plantsKilled, 0);
+  assert.ok(!sent.some(m => m.k === M.ITEM));
 });
 
 test('pirate cannon visuals survive baseline and lag resets once, and expire from snapshots', async t => {
@@ -1163,11 +1220,11 @@ test('native pirate cannon validates terrain and layers, rolls back pooled parti
   }
 });
 
-test('pirate cannon samples without replacement and refunds if five tiles are unavailable', async t => {
+test('pirate cannon refunds on empty lawns and when all plants are immune', async t => {
   const game = fakeGame();
   const world = tables.world('pirate');
   const sent = [];
-  const engine = { ...fakeEngine(), cannonTargetAvailable: lane => lane === 0 };
+  const engine = fakeEngine();
   const authority = new Authority({ ctx: game.ctx, engine, world, loadout: { zombies: ['pirate'] },
     send: msg => sent.push(msg) });
   t.after(() => authority.stop());
@@ -1180,11 +1237,15 @@ test('pirate cannon samples without replacement and refunds if five tiles are un
   assert.ok(!sent.some(msg => msg.k === M.ITEM));
   assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
 
-  engine.cannonTargetAvailable = () => true;
-  authority.items.random = () => .99;
+  const immune = ['cherry_bomb', 'jalapeno', 'potatomine', 'iceburg'].map((type, i) => game.add('plant', type, 0, i));
   await authority.onCommand({ seq: 2, op: 'useItem', id: 'pirate_cannon' });
-  assert.equal(sent.at(-1).ok, true);
-  assert.deepEqual(sent.find(msg => msg.k === M.ITEM).cells, [[4, 3], [4, 2], [4, 1], [4, 0], [3, 3]]);
+  assert.equal(sent.at(-1).reason, 'no-target');
+  assert.equal(authority.econ.energy, 3);
+  assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
+  assert.equal(authority.econ.stats.itemsUsed, 0);
+  assert.equal(authority.econ.stats.plantsKilled, 0);
+  assert.ok(immune.every(plant => plant.isAlive()));
+  assert.ok(!sent.some(msg => msg.k === M.ITEM));
 });
 
 test('repeat fog purchases add rightmost columns without charging above the limit', async t => {
