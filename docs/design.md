@@ -10,7 +10,7 @@
 - 可用公开 API：`ctx.spawns.spawn({kind:'zombie'|'plant', type, at:{laneIndex,columnIndex}})`、`ctx.entities.list/watch/watchDeath/describe`、`ctx.board`、`ctx.clock.onTick`、`ctx.player.setSun`、`ctx.levels.mutateDefinition`、`ctx.game.sessions.watch`、`ctx.files.own()`。
 - Tauri 带 single-instance 插件，**一台电脑只能开一个游戏实例**，联调需要两台局域网电脑或「机器人对手」脚本。
 
-已和你确认的决策：配套联机助手程序 / 主机权威 + 快照校正 / 胜负 = 僵尸进屋或植物守满时长。
+房主联机助手统一裁决，双方用原生事件和快照同步。僵尸进屋或植物守满时长时，由助手向双方发送结算。
 
 ---
 
@@ -35,7 +35,7 @@
 | 僵尸卡 | 每张卡有脑子花费、冷却、解锁时间（开局 N 秒后才能用，防止开局速推） |
 | 割草机 | 默认关闭，适用于全部 13 个 PvP 世界 |
 | 胜负 | 任一僵尸进屋 → 僵尸方胜；植物方守满 8 分钟 → 植物方胜（顶部倒计时条） |
-| 断线 | 30 秒内可重连，超时判断线方负 |
+| 断线 | 客人有 30 秒重连。超时由房主助手判客人离线，未收到助手结算时显示待确认。 |
 
 ### 3. 场景道具与场景资源
 - 所有世界共用一个资源 id `scene_energy`，每个世界有自己的名称和图标：黑暗世界 =「魔力」，侏罗纪 =「野性」。不配置的世界不显示这一栏。
@@ -72,27 +72,29 @@ D:\AI\WorkSpace\pvzge_coop\
     data/*.csv
     src/
       main.js          setup(ctx)：取 cc、加载 CSV、挂菜单入口
-      net/             transport.js（统一接口）、helperClient.js（连 ws://127.0.0.1:47800）、protocol.js
-      ui/              overlay.js（shadow-root DOM 层）、menuEntry.js、lobby.js、room.js、worldSelect.js、zombieBank.js、hud.js、result.js
-      match/           level.js（生成并启动关卡）、authority.js、replica.js、economy.js、sceneItems/（dino.js、dark.js）、winLose.js
+      net/             helperClient.js、fileBridge.js、session.js
+      ui/              overlay.js、menuEntry.js、app.js、hud.js
+      game/            level.js、match.js、nativeLawn.js、replica.js、matchPause.js、items.js
+      match/           economy.js（由房主助手运行对局经济）
       data/            csv.js、tables.js
   helper/              联机助手 Node + ws，打包成 pvp-helper.exe
-    src/index.js       本地 WS 服务 127.0.0.1:47800，供模组连接
-    src/transports/lan.js    UDP 47801 广播/发现房间 + TCP(WebSocket) 47802 点对点
-    src/transports/steam.js  预留接口（listRooms/host/join/send/close），以后接 steamworks
+    src/index.js       本机文件桥和 WS 服务 127.0.0.1:47800
+    src/lan.js         UDP 47801 搜房、TCP(WebSocket) 47802 直连
+    src/referee.js     房主助手按连接身份校验对局事件，统一计时和结算
+    src/steam.js       预留传输接口
+  shared/protocol.js   双方模组、联机助手和机器人共用的消息定义
   tools/probe/         第 0 阶段探测模组
   tools/bot-peer.js    机器人对手：模拟另一名玩家走协议，单机联调用
   scripts/build.mjs    esbuild 打包 src → mod/scripts/main.js，并打 zip
 ```
-联机助手只负责发现房间和转发消息，不含游戏逻辑，所以以后加 Steam 只需在助手里加一个传输层，模组不用改。
 
-### 2. 同步模型：植物方权威
-- **权威端固定为植物方**（与谁建房无关）。原生的阳光、能量豆、选卡、冷却、伤害都在植物方的游戏里正常运行，改动最少。僵尸方的游戏是一个"镜像"：只渲染画面，并提供僵尸放置界面。
-- 僵尸方操作 → 发 `placeZombie{zombieId,lane,col}` / `useItem{itemId,lane,col}` 给权威端 → 权威端校验脑子、冷却、解锁、放置区 → `ctx.spawns.spawn` → 广播 `spawned{netId,kind,type,lane,col}`。
-- 权威端用 `entities.watch({kind:'plant'})` 捕捉种植/铲除，用 `watchDeath` 捕捉死亡，都即时广播。
-- **快照校正**：每 250ms 广播一次 `{netId,kind,type,lane,col,x,health,alive}`。镜像端缺的补生成、多的删掉、血量直接写，位置偏差超过阈值就拉回。子弹和特效不同步，由本地模拟。
-- 经济（脑子、场景资源、倒计时）只在权威端计算，跟着快照下发。
-- 镜像端：隐藏原生种子栏、禁止收集阳光、关闭自身判负，胜负只以权威端为准。
+### 2. 房主助手裁决与原生事件同步
+
+- 双方接入同一热点或 Wi-Fi 后可以主动搜房。若网络只允许设备直连，可填写房主的地址和端口。换边后仍由房主的助手裁决。
+- 僵尸端上报选卡和放置请求。助手校验资源、冷却、解锁和放置区域，按序号预扣并向原生草坪发出执行指令。失败或结算时仍未完成的指令会退费。
+- 植物端运行原生草坪，报告种植、伤害、死亡和僵尸进屋等事件。僵尸端报告本地异常死亡，助手结合草坪扫描复核并按生命 ID 确认移除。双方独立上报暂停。
+- 助手给事件和快照分配递增帧号和对局时间。每 100 毫秒同步一次快照，副本据此校正位置、血量和动作。快照补发最近 1 秒的僵尸死亡，最多保留 96 条。
+- 助手统一计算脑子、场景资源和倒计时，并向双方发送同一份终局。详细流程见 [架构文档](architecture.md) 和 [接口文档](interfaces.md)。
 
 ### 3. 关键实现点
 - **菜单入口**：进入主菜单场景时，在场景树里找到左上角功能菜单节点，克隆其中一个按钮，改成"PvP"图标和文字，并绑定打开大厅。找不到节点时，退回到在同一位置悬浮一个 DOM 按钮。
@@ -115,12 +117,12 @@ D:\AI\WorkSpace\pvzge_coop\
 ## 三、实施阶段
 0. **探测（1 个探测模组）**：导出主菜单场景树、`LevelController` / `UIInGame` / `SeedBank` 等类的方法列表、"本地关卡"启动链、WS 连通性、spawn 能力与可用列、恐龙和药水类型、各世界僵尸列表。需要你在游戏里装上探测模组跑一次，把导出的 JSON 发给我。另外可选下载官方数据参考包 `game-json-0.15.0.zip`，届时会先征求你同意。
 1. **联机基础**：助手（发现/建房/加入/转发/心跳）、模组传输层、菜单入口、联机方式 → 大厅 → 房间 → 准备 → 选世界同步。
-2. **对局核心**：CSV 加载、关卡生成与启动、权威/镜像同步、僵尸卡栏与放置、脑子经济、倒计时、胜负与结算。
+2. **对局核心**：CSV 加载、关卡生成与启动、助手裁决与双端同步、僵尸卡栏与放置、脑子经济、倒计时、胜负与结算。
 3. **场景道具**：场景资源框架 + 侏罗纪恐龙 + 黑暗药水。
 4. **打磨**：断线重连、超时判负、数据哈希校验、平衡表初版、安装说明。
 
 ## 四、验证
-- 单元测试（`node --test`）：CSV 解析、脑子增长曲线、协议编解码、权威端校验（脑子不足、冷却中、放置区非法）。
+- 单元测试（`node --test`）：CSV 解析、脑子增长曲线、协议编解码、助手校验（脑子不足、冷却中、放置区非法）。
 - 助手：两个助手进程在同一台机器上互相发现并转发消息。
 - 单机联调：游戏 + 本地助手 + `bot-peer.js` 扮演对手（分别测扮植物方和扮僵尸方），检查菜单入口、大厅流程、开局、放置、快照校正、胜负。
 - 最终端到端：两台局域网电脑各开游戏和助手，完整打一局（僵尸进屋和守满时长两种结局都测），并测一次断线重连。
