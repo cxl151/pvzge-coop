@@ -167,6 +167,7 @@ export class Hud {
     const s = this.state;
     const w = this.world;
     if (s.phase === 'launching') return '<div class="banner">正在准备 PvP 关卡…</div>';
+    if (s.phase === 'leaving') return '<div class="banner">正在等待房主助手确认结算…</div>';
     if (s.phase === 'waitingLevel') return `<div class="banner">正在进入 <b>${esc(w?.name)}</b> PvP 关卡…</div>`;
     const econ = s.econ;
     const corner = `<div class="corner"><button class="btn danger" data-action="surrender">${this.confirmSurrender ? '确定认输？' : '🏳 认输'}</button></div>`;

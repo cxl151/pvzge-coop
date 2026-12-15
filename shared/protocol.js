@@ -1,6 +1,6 @@
 // Shared by the mod, the helper and the bot peer. Keep it dependency-free.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const APP_ID = 'pvzge-pvp';
 
 export const HELPER_PORT = 47800;        // 127.0.0.1, mod <-> helper (HTTP + WebSocket)
@@ -11,7 +11,8 @@ export const ANNOUNCE_INTERVAL_MS = 1000;
 export const ROOM_EXPIRE_MS = 3500;
 export const PEER_HEARTBEAT_MS = 2000;
 export const PEER_TIMEOUT_MS = 6000;
-export const SNAPSHOT_MS = 250;
+export const SNAPSHOT_MS = 100;
+export const RECONNECT_WINDOW_MS = 30000;
 
 // Control messages between the mod and its local helper ({ t: <type>, ... }).
 export const C = Object.freeze({
@@ -42,22 +43,30 @@ export const M = Object.freeze({
   SWAP: 'swap',              // guest -> host: request side swap
   BACK: 'back',              // guest -> host: back to the room from the result screen
   START: 'start',            // room host -> guest: { matchId, world, hostSide }
-  LOADOUT: 'loadout',        // replica -> authority: { zombies: [id], items: [id] } picked in the native seed chooser
-  BEGIN: 'begin',            // authority -> replica: both sides ready, match clock starts
-  CMD: 'cmd',                // replica -> authority: { seq, op, id, lane, col, option? }
-  ACK: 'ack',                // authority -> replica: { seq, ok, reason }
+  NATIVE: 'native',          // both clients -> host helper: native lifecycle observations
+  LOADOUT: 'loadout',        // zombie chooser -> referee: { zombies: [id], items: [id] }
+  BEGIN: 'begin',            // referee -> both: both sides ready, match clock starts
+  CMD: 'cmd',                // player -> referee: { seq, op, id, lane, col, option? }
+  EXECUTE: 'execute',        // referee -> native lawn: approved command
+  EXECUTED: 'executed',      // native lawn -> referee: { seq, ok, reason }
+  RESYNC: 'resync',          // referee -> native lawn: request a fresh baseline
+  PAUSE: 'pause',            // referee -> peer: { paused }
+  ACK: 'ack',                // referee -> player: { seq, ok, reason, econ }
   SPAWNED: 'spawned',        // authority -> replica: { e: EntityTuple }
   ANIMATION: 'animation',    // authority -> replica: { id, animation }
   MOVED: 'moved',            // authority -> replica: { ents: EntityTuple[] } (discontinuous movement)
   IMPACT: 'impact',          // authority -> replica: { e: EntityTuple } (observed projectile damage)
-  REMOVED: 'removed',        // { id, effect?, source?, position?: [lane, hitX], mower?: [x, moving] }
+  REMOVED: 'removed',        // { id, effect?, source?, position?, mower?, flags?, animation? }
   ITEM: 'item',              // authority -> replica: { handler, type, lane, col } (visual copy, e.g. a dinosaur)
   SNAP: 'snap',              // { econ, ents: EntityTuple[], sceneItems?, mowerFrames?: ([x, moving] | null)[] }
-  END: 'end',                // authority -> replica: { winner, reason, stats }
+  END: 'end',                // referee -> both: { winner, reason, stats }
   LEAVE: 'leave',            // either -> other
   PING: 'ping',
   PONG: 'pong',
 });
+
+export const MATCH_KINDS = new Set([M.NATIVE, M.LOADOUT, M.BEGIN, M.CMD, M.EXECUTE, M.EXECUTED, M.RESYNC, M.PAUSE,
+  M.ACK, M.SPAWNED, M.ANIMATION, M.MOVED, M.IMPACT, M.REMOVED, M.ITEM, M.SNAP, M.END]);
 
 export const SIDES = Object.freeze({ PLANT: 'plant', ZOMBIE: 'zombie' });
 export const otherSide = side => (side === SIDES.PLANT ? SIDES.ZOMBIE : SIDES.PLANT);

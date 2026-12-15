@@ -193,7 +193,7 @@ test('disconnect during a match emits peerLost and keeps the room', () => {
   assert.ok(a.sent.some(m => m.k === M.START && m.resume));
 });
 
-test('offline authority result closes the replica after reconnect with either room role', () => {
+test('only the host helper verdict closes a match after reconnect with either room role', () => {
   for (const hostSide of ['plant', 'zombie']) {
     const { a, b, flush } = linkPair();
     const host = new LobbySession(a, { name: '甲', dataHash: 'h', timers });
@@ -204,7 +204,7 @@ test('offline authority result closes the replica after reconnect with either ro
     if (hostSide === 'zombie') { host.swapSides(); flush(); }
     host.setReady(true); guest.setReady(true); flush();
     host.confirmWorld(); flush();
-    const authority = hostSide === 'plant' ? host : guest;
+    const plant = hostSide === 'plant' ? host : guest;
     const observer = hostSide === 'plant' ? guest : host;
     const matchId = host.room.matchId;
     const { ctx } = fakeGame();
@@ -218,10 +218,10 @@ test('offline authority result closes the replica after reconnect with either ro
     a.emit('peerClose', 'timeout');
     b.emit('peerClose', 'timeout');
     const result = { winner: 'plant', reason: 'timer', t: 480, stats: {} };
-    assert.equal(authority.sendMatch({ k: M.END, ...result }), false);
-    authority.finishMatch(result);
-    if (hostSide === 'plant') host.backToRoom(); // the final packet must survive going back to the room
+    assert.equal(plant.sendMatch({ k: M.END, ...result }), false);
     flush();
+    assert.equal(match.state.phase, 'running');
+    observer.onPeer({ k: M.END, matchId, ...result });
     assert.equal(match.state.phase, 'ended');
     assert.deepEqual(match.state.result, result);
     assert.equal(match.replica.running, false);

@@ -1,0 +1,78 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import WebSocket from 'ws';
+import { startHelper } from '../helper/src/index.js';
+import { HelperClient } from '../mod/src/net/helperClient.js';
+import { LobbySession } from '../mod/src/net/session.js';
+import { MatchController } from '../mod/src/game/match.js';
+import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
+import { fakeGame, fakeEngine } from './fakeGame.js';
+
+const tables = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([key, file]) =>
+  [key, fs.readFileSync(new URL('../mod/' + file, import.meta.url), 'utf8')])));
+
+async function until(predicate, description) {
+  const start = performance.now();
+  while (!predicate()) {
+    if (performance.now() - start > 5000) assert.fail('Timed out waiting for ' + description);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+async function player(t, modPort, peerPort) {
+  const helper = startHelper({ modPort, peerPort, discoveryPort: 47961, quiet: true });
+  await helper.ready;
+  const link = new HelperClient({ url: 'ws://127.0.0.1:' + modPort, WebSocketImpl: WebSocket });
+  const session = new LobbySession(link, { name: String(modPort), dataHash: 'same', getWorld: tables.world });
+  const game = fakeGame();
+  let loaded;
+  const ctx = { ...game.ctx, levels: { onLevelLoaded(fn) { loaded = fn; return () => {}; } } };
+  const engine = { ...fakeEngine(), async startCustomLevel() { loaded(); return { ok: true }; } };
+  const match = new MatchController({ ctx, engine, session, tables, log() {} });
+  t.after(async () => {
+    match.dispose();
+    session.dispose();
+    link.close();
+    await helper.close();
+  });
+  link.connect();
+  await until(() => link.status === 'online', 'helper connection');
+  return { helper, game, session, match };
+}
+
+test('real helper sockets, swapped sides, placement, reconnect, death and confirmed result', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('test');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.swapSides();
+  await until(() => guest.session.mySide === 'plant', 'side swap');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.confirmWorld();
+  await until(() => guest.match.lawn && host.match.replica, 'both levels');
+  guest.game.setState({ running: true });
+  await until(() => host.match.replica.running && guest.match.lawn.ready, 'referee begin');
+  const card = tables.world('egypt').zombies.find(z => z.id === 'mummy');
+  assert.equal((await host.match.place(card, 1, 8)).ok, true);
+  await until(() => { host.game.tick(.2); return host.game.find('zombie').length === 1; }, 'mirror spawn');
+  assert.equal(guest.game.find('zombie').length, 1);
+
+  let resumed = false;
+  host.session.on('peerBack', () => { resumed = true; });
+  guest.helper.lan.peer.terminate();
+  await until(() => resumed && !guest.match.state.peerLost && !host.match.replica.waitingForBaseline, 'reconnect baseline');
+  assert.equal(host.game.spawned.length, 1);
+  guest.game.kill(guest.game.find('zombie')[0].id);
+  await until(() => { host.game.tick(.2); return !host.game.find('zombie').length; }, 'confirmed death');
+  assert.equal(host.match.replica.retired.size, 1);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'verdict');
+  assert.deepEqual(host.match.state.result, guest.match.state.result);
+  assert.equal(host.match.state.result.stats.zombiesPlaced, 1);
+  assert.equal(host.match.state.result.winner, 'zombie');
+});

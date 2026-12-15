@@ -66,7 +66,7 @@ export async function setup(ctx) {
     : new HelperClient({ name, ...(globalThis.__PVP_HELPER_URL__ ? { url: globalThis.__PVP_HELPER_URL__ } : {}) });   // override: dev harness only
   log('helper link: ' + (fs ? 'file bridge (' + BRIDGE_DIR + ')' : 'websocket'));
   const session = new LobbySession(link, { name, modVersion: VERSION, dataHash: hash,
-    defaultWorld: tables.worlds.find(w => w.enabled)?.id, isWorldEnabled: id => !!tables.world(id)?.enabled });
+    defaultWorld: tables.worlds.find(w => w.enabled)?.id, isWorldEnabled: id => !!tables.world(id)?.enabled, getWorld: tables.world });
   const match = new MatchController({ ctx, engine, session, tables, log, trace });
   const overlay = createOverlay();
   const app = new PvpApp({ overlay, session, link, match, tables, log, exitLevel: () => engine.isInGame() && engine.exitLevel() });

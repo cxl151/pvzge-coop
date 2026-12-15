@@ -2,7 +2,37 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { startHelper, originAllowed } from '../helper/src/index.js';
-import { C } from '../shared/protocol.js';
+import { LanTransport, localIPv4 } from '../helper/src/lan.js';
+import { C, MULTICAST_GROUP } from '../shared/protocol.js';
+
+test('hotspot discovery goes out on Wi-Fi as well as the default adapter, and receives a unicast answer', () => {
+  const iface = (address, netmask) => [{ family: 'IPv4', address, netmask }];
+  const adapters = localIPv4({
+    'vEthernet (WSL)': iface('172.18.0.1', '255.255.240.0'),
+    'Wi-Fi': iface('172.20.10.3', '255.255.255.240'),
+    loopback: [{ family: 'IPv4', address: '127.0.0.1', internal: true }],
+  });
+  assert.deepEqual(adapters.map(i => i.address), ['172.20.10.3', '172.18.0.1']);
+  const guest = new LanTransport(), host = new LanTransport();
+  guest.interfaces = adapters;
+  guest.refreshInterfaces = () => {};
+  const searches = [], replies = [];
+  let nic;
+  guest.udp = {
+    setMulticastInterface: address => { nic = address; },
+    send: (buf, port, dest, done) => { searches.push({ buf, port, dest, nic }); done(); },
+  };
+  host.udp = { send: (buf, port, dest) => replies.push({ buf, port, dest }) };
+  host.room = { id: 'room', name: '同一热点' };
+  guest.discover();
+  assert.deepEqual(searches.filter(s => s.dest === MULTICAST_GROUP).map(s => s.nic), adapters.map(i => i.address));
+  const query = searches.find(s => s.dest === '172.20.10.15');
+  host.onDatagram(query.buf, { address: '172.20.10.3', port: query.port });
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].dest, '172.20.10.3');
+  for (const address of ['172.18.0.2', '172.20.10.2', '172.18.0.2']) guest.onDatagram(replies[0].buf, { address });
+  assert.deepEqual(guest.listRooms().map(r => [r.address, r.port]), [['172.20.10.2', host.peerPort]]);
+});
 
 function modClient(port) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
@@ -40,6 +70,17 @@ test('embedded helpers never watch the game mailbox unless asked', async () => {
   await h.close();
 });
 
+test('direct joining and hosting still work with discovery unavailable', async t => {
+  const host = new LanTransport({ peerPort: 47982 });
+  const guest = new LanTransport();
+  t.after(async () => { await guest.close(); await host.close(); });
+  host.bindDiscovery = async () => { throw new Error('UDP unavailable'); };
+  const room = await host.host({ name: 'IP only' });
+  await guest.join({ address: '127.0.0.1', port: room.port });
+  assert.equal(host.peerRole, 'host');
+  assert.equal(guest.peerRole, 'guest');
+});
+
 test('origin filter accepts the game and rejects other sites', () => {
   assert.equal(originAllowed(undefined), true);
   assert.equal(originAllowed('tauri://localhost'), true);
@@ -73,7 +114,7 @@ test('two helpers discover each other, connect and relay both ways', async t => 
   const room = rooms.rooms.find(r => r.name === '测试房间');
   assert.equal(room.port, 47912);
 
-  mb.send({ t: C.JOIN, transport: 'lan', address: '127.0.0.1', port: room.port });
+  mb.send({ t: C.JOIN, transport: 'lan', address: room.address, port: room.port });
   assert.equal((await ma.waitFor(m => m.t === C.PEER_OPEN)).role, 'host');
   assert.equal((await mb.waitFor(m => m.t === C.PEER_OPEN)).role, 'guest');
 

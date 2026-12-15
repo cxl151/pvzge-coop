@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
-import { Authority } from '../mod/src/game/authority.js';
+import { LocalMatch as Authority } from './localMatch.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from '../mod/src/game/nativeArmor.js';
 import { playItemVisual, SceneItems } from '../mod/src/game/items.js';
-import { M, packEntity, unpackEntity } from '../shared/protocol.js';
+import { M, SNAPSHOT_MS, packEntity, unpackEntity } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, fakeEngine, flush } from './fakeGame.js';
 
 const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, p]) => [k, fs.readFileSync(new URL('../mod/' + p, import.meta.url), 'utf8')]));
 const tables = buildTables(texts);
 const enableMowers = world => ({ ...world, rules: { ...world.rules, lawnmower: 1 } });
+const buffer = SNAPSHOT_MS / 1000;
 
 function setup(worldId = 'egypt', loadout = { zombies: ['mummy', 'mummy_armor1'] }, opts = {}) {
   const A = fakeGame(opts.authority), R = fakeGame(opts.replica);
@@ -87,7 +88,7 @@ test('a repeated command in flight and a replay after a lost ACK spawn only once
   const command = requests[0];
   await Promise.all([authority.onCommand(command), authority.onCommand(command)]);
   assert.equal(game.find('zombie', 'mummy').length, 1);
-  assert.equal(acks.length, 2);
+  assert.equal(acks.length, 1, 'in-flight requests are coalesced by the referee');
   // Neither ACK reached the replica. Reopening the link must reuse the original sequence.
   replica.resume();
   assert.deepEqual(requests, [command, command]);
@@ -112,12 +113,12 @@ test('buffered frames preserve motion between irregular arrivals and play short 
   const entity = x => packEntity({ id: 'z:1', kind: 'zombie', type: 'mummy', lane: 1, col: Math.round(x), boardX: x, pose: 'walk' });
   replica.onMessage({ k: M.SNAP, frame: 1, at: 0, ents: [entity(8)] });
   await flush();
-  game.tick(.11);
+  game.tick(buffer / 2);
   const attack = ['Attack', 15, 1, 0, 1];
   replica.onMessage({ k: M.ANIMATION, frame: 2, at: .18, id: 'z:1', animation: attack });
-  game.tick(.1);
+  game.tick(buffer / 2);
   replica.onMessage({ k: M.SNAP, frame: 3, at: .25, ents: [entity(7.5)] });
-  game.tick(.165);
+  game.tick(.125);
   assert.equal(position, 7.75);
   assert.equal(animation, undefined);
   game.tick(.06);
@@ -150,7 +151,7 @@ test('a sandstorm position step stays discrete and a resume snapshot restores an
   replica.onMessage({ k: M.SNAP, at: .25, frame: 4, baseline: true, ents: [entity(7)], sceneItems: { storms: [storm] } });
   replica.onMessage({ k: M.MOVED, at: .4, frame: 5, ents: [entity(6)] });
   replica.onMessage({ k: M.SNAP, at: .5, frame: 6, ents: [entity(6)], sceneItems: { storms: [storm] } });
-  game.tick(.39);
+  game.tick(buffer + .14);
   assert.equal(x, 7);
   game.tick(.02);
   assert.equal(x, 6);
@@ -173,7 +174,7 @@ test('motion can approach a projectile hit without applying damage early or slid
   replica.onMessage({ k: M.IMPACT, frame: 2, at: .1, e: zombie(7.8, 75) });
   replica.onMessage({ k: M.MOVED, frame: 3, at: .2, ents: [zombie(5, 75)] });
   replica.onMessage({ k: M.SNAP, frame: 4, at: .25, ents: [zombie(5, 75)] });
-  game.tick(.3);
+  game.tick(buffer + .05);
   assert.ok(Math.abs(x - 7.9) < 1e-6);
   assert.equal(game.find('zombie')[0].hp, 100);
   game.tick(.1);
@@ -270,7 +271,7 @@ test('an observed projectile hit applies damage flash on the replica playback cl
   const targetBefore = target.snapshot();
   target.damage(15);
   emitHit({ accepted: true, target, targetBefore, targetAfter: target.snapshot() });
-  R.tick(.35);
+  R.tick(buffer + .1);
   assert.deepEqual(damage, []);
   R.tick(.1);
   assert.deepEqual(damage, [[15, true]]);
@@ -349,9 +350,9 @@ test('zombie replica blends exact positions, ignores its own mower, and never re
   assert.ok(zombie.bodyRecHiddenCD <= 0);
   assert.equal(zombie.worldPositionX, 640);
   replica.onSnapshot({ ents: [frame(7.2)] });
-  game.tick(.125);
+  game.tick(buffer / 2);
   assert.equal(zombie.worldPositionX, 608);
-  game.tick(.125);
+  game.tick(buffer / 2);
   assert.equal(zombie.worldPositionX, 576);
   replica.onSnapshot({ ents: [frame(7.2, ['Smash', 9, 1, .2, .8], [2, 1, true])] });
   game.tick(.05);
@@ -444,7 +445,7 @@ test('native zombie animation and elevation follow the buffered clock, with corr
   original.worldPositionX = 600;
   state.currentTime = .4;
   authority.sendSnapshot();
-  replicaGame.tick(.25);
+  replicaGame.tick(buffer);
   assert.equal(local.height, 0);
   replicaGame.tick(.125);
   assert.equal(local.height, 32);

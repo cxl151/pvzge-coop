@@ -41,7 +41,7 @@ export class PvpApp {
     this.link.connect();
     this.render();
   }
-  hide() { this.open = false; this.render(); }
+  hide() { this.open = false; this.link.discover(false); this.render(); }
 
   get inMatch() {
     const p = this.match.state?.phase;
@@ -54,7 +54,8 @@ export class PvpApp {
       case 'close': this.hide(); break;
       case 'method': if (arg === 'lan') { this.screen = 'lobby'; this.link.discover(); } break;
       case 'retry': this.link.connect(); break;
-      case 'back': this.screen = 'method'; break;
+      case 'refresh': this.link.discover(); break;
+      case 'back': this.link.discover(false); this.screen = 'method'; break;
       case 'host': s.hostRoom(this.inputs.roomName.trim()); break;
       case 'join': {
         const room = this.link.rooms.find(r => r.id === arg);
@@ -153,7 +154,7 @@ export class PvpApp {
       <div class="sub">两名玩家对战：一方种植物守家，一方用脑子召唤僵尸进攻。先选择联机方式。 ${this.helperStatus()}</div>
       <div class="methods">
         <button class="method ${online ? '' : 'disabled'}" data-action="method" data-arg="lan" ${online ? '' : 'disabled'}>
-          <b>🖧 局域网</b><span>同一局域网（同一路由器 / Wi-Fi）内的两台电脑，自动发现房间，也可以直接输入 IP。</span></button>
+          <b>🖧 局域网</b><span>两台电脑连同一个手机热点或 Wi-Fi 即可。支持自动搜房和 IP 直连。</span></button>
         <button class="method disabled" disabled>
           <b>🎮 Steam<span class="tag">即将支持</span></b><span>${steam ? '' : '通过 Steam 好友邀请联机，后续版本提供。'}</span></button>
       </div>${hint}`);
@@ -165,7 +166,7 @@ export class PvpApp {
       ? rooms.map(r => `<div class="room"><div class="grow"><div class="name">${esc(r.name)}</div>
           <div class="meta">房主 ${esc(r.hostName)} · ${esc(r.address)}:${r.port} · ${r.players}/2</div></div>
           <button class="btn" data-action="join" data-arg="${esc(r.id)}" ${r.players >= 2 ? 'disabled' : ''}>${r.players >= 2 ? '已满' : '加入'}</button></div>`).join('')
-      : '<div class="empty">正在搜索局域网中的房间…</div>';
+      : '<div class="empty">正在搜索房间… 若热点屏蔽广播，可直接输入房主的 Wi-Fi 地址。</div>';
     const ips = this.link.addresses.length ? `本机地址：${this.link.addresses.map(esc).join('，')}` : '';
     return this.frame('局域网大厅', `
       <div class="sub">${this.helperStatus()} ${ips}</div>
@@ -176,7 +177,8 @@ export class PvpApp {
       <div class="rooms">${list}</div>
       <div class="row" style="margin-top:10px"><input class="field grow" data-input="address" data-enter="joinAddress" value="${esc(this.inputs.address)}" placeholder="或输入房主 IP，例如 192.168.1.23">
         <button class="btn secondary" data-action="joinAddress">直接加入</button></div>
-      <div class="row" style="margin-top:16px"><button class="btn secondary" data-action="back">← 返回</button></div>`);
+      <div class="row" style="margin-top:16px"><button class="btn secondary" data-action="back">← 返回</button>
+        <button class="btn secondary" data-action="refresh">重新搜索</button></div>`);
   }
 
   seatHtml(role, room) {
@@ -193,7 +195,10 @@ export class PvpApp {
     const s = this.session;
     const myReady = room.isHost ? room.ready.host : room.ready.guest;
     const sub = [];
-    if (room.isHost && room.hosting) sub.push(`其他玩家可在大厅看到本房间，或输入 ${room.hosting.addresses.map(a => esc(a)).join(' / ')} 加入`);
+    if (room.isHost && room.hosting) {
+      const { addresses, port } = room.hosting;
+      sub.push(addresses.length ? `同一热点或 Wi-Fi 下可搜房，或直接加入 ${addresses.map(a => esc(a) + ':' + port).join(' / ')}` : '未检测到局域网地址，请连接 Wi-Fi 或手机热点');
+    }
     if (room.peer && room.ping !== null) sub.push(`延迟 ${room.ping} ms`);
     const mismatch = room.peer && !room.dataOk ? '<div class="notice error">双方的模组版本或数据表（CSV）不一致，请使用同一份模组文件。</div>' : '';
     return this.frame(room.name, `
