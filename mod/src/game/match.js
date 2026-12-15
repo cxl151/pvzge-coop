@@ -1,9 +1,9 @@
-// Drives one match on this client: level setup, authority/replica, disconnect handling, result.
+// Drives one match on this client: level setup, native events and playback, disconnect handling, result.
 import { M, SIDES, otherSide } from '../../../shared/protocol.js';
 import { Emitter } from '../util/emitter.js';
-import { Authority } from './authority.js';
+import { NativeLawn } from './nativeLawn.js';
 import { Replica } from './replica.js';
-import { LevelLauncher, ROLE_AUTHORITY, ROLE_REPLICA } from './level.js';
+import { LevelLauncher, ROLE_LAWN, ROLE_REPLICA } from './level.js';
 import { NativeZombieCards, loadZombieCardArt, cardArt } from './nativeCards.js';
 import { MAX_ZOMBIE_SLOTS } from './placeholders.js';
 import { NativeHud } from './nativeHud.js';
@@ -12,7 +12,7 @@ import { RECONNECT_WINDOW_MS } from '../net/session.js';
 import { itemChoice } from '../match/economy.js';
 import { playItemVisual } from './items.js';
 
-const authorityReady = msg => msg.k === M.BEGIN || (msg.k === M.SNAP && msg.ready);
+const refereeReady = msg => msg.k === M.BEGIN || (msg.k === M.SNAP && msg.ready);
 
 export class MatchController extends Emitter {
   constructor({ ctx, engine, session, tables, log, trace = () => {} }) {
@@ -25,7 +25,7 @@ export class MatchController extends Emitter {
     this.trace = trace;
     this.launcher = new LevelLauncher({ ctx, engine, log });
     this.state = null;       // { phase, side, world, hostLevel, direct, error, result, econ }
-    this.authority = null;
+    this.lawn = null;
     this.replica = null;
     this.native = null;
     this.selectedId = null;   // zombie-side card selection, shared by the native bar and the HUD
@@ -39,6 +39,9 @@ export class MatchController extends Emitter {
       session.on('match', m => this.onMessage(m)),
       session.on('peerLost', () => this.onPeerLost()),
       session.on('peerBack', () => this.onPeerBack()),
+      session.on('matchClosed', id => {
+        if (this.active && this.state.matchId === id) this.dismiss();
+      }),
     ];
   }
 
@@ -55,10 +58,10 @@ export class MatchController extends Emitter {
     this.early = [];
     const world = this.tables.world(worldId);
     if (!world?.enabled) { this.set({ phase: 'ended', error: '世界未开放 ' + worldId }); return; }
-    const role = side === SIDES.PLANT ? ROLE_AUTHORITY : ROLE_REPLICA;
+    const role = side === SIDES.PLANT ? ROLE_LAWN : ROLE_REPLICA;
     this.selectedId = null;
     this.shownBrains = this.shownEnergy = undefined;
-    this.set({ phase: 'launching', matchId, side, world: world.id, worldName: world.name, loadout, role, testMode, error: null, result: null, econ: null, fogColumns: 0, nativeCards: false, loadoutSent: false, botLawn: false });
+    this.set({ phase: 'launching', matchId, side, world: world.id, worldName: world.name, loadout, role, testMode, error: null, result: null, resultConfirmed: false, econ: null, fogColumns: 0, nativeCards: false, loadoutSent: false, botLawn: false });
     let hostLevel;
     try { hostLevel = this.launcher.prepare(world, role); }
     catch (e) { this.set({ phase: 'ended', error: e.message }); return; }
@@ -93,18 +96,16 @@ export class MatchController extends Emitter {
     }
     const send = msg => this.session.sendMatch(msg, matchId);
     const trace = (event, details) => this.trace({ matchId, side, event, ...details });
-    if (role === ROLE_AUTHORITY) {
-      this.authority = new Authority({ ctx: this.ctx, engine: this.engine, world, loadout, testMode, send, trace, log: this.log, onEnd: r => this.finish(r), onVisual: v => this.playVisual(v) });
-      for (const msg of this.early.splice(0)) this.onMessage(msg);
-      if (this.authority.ended) return;
-      this.set({ phase: 'choosing' });   // native seed chooser; begin once the level runs
+    if (role === ROLE_LAWN) {
+      const lawn = this.lawn = new NativeLawn({ ctx: this.ctx, engine: this.engine, world, send, trace, log: this.log, onVisual: v => this.playVisual(v) });
+      this.set({ phase: 'choosing' });
       this.stateOff = this.ctx.game.watchState(ev => {
-        if (ev.current.running && !this.authority.running && !this.authority.ended) {
-          this.authority.begin();
-          this.set({ phase: 'running' });
+        if (ev.current.running && !lawn.running && !lawn.ended && this.active) {
+          this.set({ phase: 'running', zombieReady: false });
+          lawn.begin();
+          for (const msg of this.early.splice(0)) this.onMessage(msg);
         }
       }, { intervalMs: 200, emitInitial: true });
-      this.econTimer = this.ctx.runtime.setInterval(() => { if (this.authority?.running) this.set({ econ: this.authority.econ.state(), zombieReady: this.authority.ready }); }, 250);
     } else {
       this.replica = new Replica({ ctx: this.ctx, send, trace, engine: this.engine, log: this.log, onVisual: v => this.playVisual(v) });
       // Zombie cards are picked in the level's native seed chooser (nativeCards.js). Without the native
@@ -130,24 +131,23 @@ export class MatchController extends Emitter {
   }
 
   checkLeftLevel() {
-    if (!this.active || !this.engine.cc) return;
+    if (!this.active || !this.engine.cc || this.state.phase === 'leaving') return;
     const scene = this.engine.sceneName?.();
     if (!scene || scene === 'inGameScene') return;
-    const winner = otherSide(this.state.side);
     this.log('left the level during the match');
-    if (this.authority) { this.authority.end(winner, 'left'); return; }   // onEnd -> finish
-    this.session.sendMatch({ k: M.CMD, seq: 0, op: 'surrender', id: null, lane: 0, col: null });
+    this.set({ phase: 'leaving' });
+    const sent = this.session.sendMatch({ k: M.CMD, seq: 0, op: 'left' }, this.state.matchId);
     this.replica?.stop();
-    this.finish({ winner, reason: 'left' });
+    this.lawn?.stop();
+    if (sent === false) this.unconfirmed();
   }
 
   async playVisual(v) {
-    const { authority, replica } = this;
-    const timed = v.handler === 'sandstorm' || (v.handler === 'bombardment' && v.phase === 'flight');
-    const elapsed = timed && Number.isFinite(v.at) ? () => {
-      const source = authority || replica;
+    const { lawn, replica } = this;
+    const elapsed = Number.isFinite(v.at) ? () => {
+      const source = lawn || replica;
       if (!source?.running) return Infinity;
-      const time = authority?.econ.t ?? replica?.playTime;
+      const time = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
       return Number.isFinite(time) ? time - v.at : undefined;
     } : null;
     try { if (await playItemVisual(this.engine, v, this.textures, elapsed)) return; }
@@ -211,12 +211,17 @@ export class MatchController extends Emitter {
   // Network messages may arrive while the native level is still loading.
   bufferEarly(msg) {
     if (!this.active || !this.early) return;
-    if (this.state.role === ROLE_AUTHORITY) {
-      if (msg.k === M.LOADOUT || (msg.k === M.CMD && msg.op === 'surrender')) this.early.push(msg);
+    if (msg.k === M.PAUSE) {
+      this.early = this.early.filter(m => m.k !== M.PAUSE);
+      this.early.push(msg);
+      return;
+    }
+    if (this.state.role === ROLE_LAWN) {
+      if (msg.k === M.BEGIN || msg.k === M.EXECUTE || msg.k === M.RESYNC) this.early.push(msg);
       return;
     }
     // Each snapshot supersedes the older board. Keep the changes since it in wire order.
-    if (msg.k === M.SNAP) this.early = this.early.filter(m => m.k === M.BEGIN);
+    if (msg.k === M.SNAP) this.early = this.early.filter(m => m.k === M.BEGIN || m.k === M.PAUSE);
     if (msg.k === M.BEGIN) this.early = this.early.filter(m => m.k !== M.BEGIN);
     if ([M.BEGIN, M.SNAP, M.SPAWNED, M.ANIMATION, M.MOVED, M.IMPACT, M.REMOVED, M.ITEM].includes(msg.k)) {
       this.early.push(msg);
@@ -225,7 +230,7 @@ export class MatchController extends Emitter {
 
   beginReplicaIfReady() {
     if (!this.replica || this.state?.phase !== 'choosing' || !this.state.loadoutSent) return;
-    const ready = this.early.find(authorityReady);
+    const ready = this.early.find(refereeReady);
     if (!ready) return;
     // The last board can precede BEGIN. Start playback before handing any of it to the replica.
     this.replica.begin();
@@ -240,22 +245,27 @@ export class MatchController extends Emitter {
   }
 
   onMessage(msg) {
-    if (msg.k === M.END && this.state?.role === ROLE_REPLICA) {
+    if (msg.k === M.END) {
+      this.lawn?.onMessage(msg);
       this.replica?.stop();
       this.finish({ winner: msg.winner, reason: msg.reason, t: msg.t, stats: msg.stats }, { confirmed: true });
       return;
     }
-    if (this.authority) {
-      if (msg.k === M.CMD) this.authority.onCommand(msg);
-      else if (msg.k === M.LOADOUT) this.authority.onLoadout(msg);
+    if (!this.active || this.state.phase === 'leaving') return;
+    if (this.state.role === ROLE_LAWN) {
+      if (!this.lawn?.running) return this.bufferEarly(msg);
+      this.lawn.onMessage(msg);
+      if (msg.econ && [M.SNAP, M.BEGIN, M.ACK].includes(msg.k)) {
+        this.set({ econ: msg.econ, zombieReady: this.lawn.ready });
+      }
       return;
     }
     if (!this.replica?.running) {
       this.bufferEarly(msg);
-      if (authorityReady(msg)) this.beginReplicaIfReady();
+      if (refereeReady(msg)) this.beginReplicaIfReady();
       return;
     }
-    if (authorityReady(msg) && msg.botLawn === true && !this.state.botLawn) this.set({ botLawn: true });
+    if (refereeReady(msg) && msg.botLawn === true && !this.state.botLawn) this.set({ botLawn: true });
     this.replica.onMessage(msg);
     if (msg.k === M.SNAP || msg.k === M.ACK || msg.k === M.BEGIN) {
       this.set({ econ: this.replica.econ, fogColumns: this.replica.fogColumns });
@@ -284,35 +294,41 @@ export class MatchController extends Emitter {
   }
 
   surrender() {
-    if (this.authority?.running) this.authority.surrender(SIDES.PLANT);
-    else if (this.replica && this.state?.phase === 'running') this.replica.command('surrender', null, 0, null);
+    if (this.active && !this.state.peerLost) this.session.sendMatch({ k: M.CMD, op: 'surrender', seq: 0 });
   }
 
   onPeerLost() {
     if (!this.active) return;
+    if (this.state.phase === 'leaving' && !this.session.room?.isHost) return this.unconfirmed();
     this.clearForfeit();
     this.set({ peerLost: true });
-    this.forfeitTimer = setTimeout(() => {
-      if (this.authority) this.authority.end(SIDES.PLANT, 'disconnect');
-      else if (this.state?.role === ROLE_AUTHORITY) this.finish({ winner: SIDES.PLANT, reason: 'disconnect' }, { publish: true });
-      else {
-        this.replica?.stop();
-        this.finish({ winner: null, reason: 'disconnect-unconfirmed' });
-      }
-    }, RECONNECT_WINDOW_MS);
+    if (this.lawn?.ready) this.lawn.pause.setDisconnected(true);
+    if (this.replica?.running) this.replica.pause.setDisconnected(true);
+    // Only the helper can award a win. A disconnected client can show a provisional status.
+    this.forfeitTimer = setTimeout(() => this.unconfirmed(), RECONNECT_WINDOW_MS + 1500);
+  }
+
+  unconfirmed() {
+    this.replica?.stop();
+    this.lawn?.stop();
+    this.finish({ winner: null, reason: 'disconnect-unconfirmed' }, { localOnly: true });
   }
 
   onPeerBack() {
     this.clearForfeit();
-    if (this.active) this.replica?.resume();
+    if (this.state?.phase === 'leaving') {
+      this.session.sendMatch({ k: M.CMD, seq: 0, op: 'left' });
+      return;
+    }
+    if (!this.active) return;
+    if (this.lawn?.ready) this.lawn.pause.setDisconnected(false);
+    if (this.replica?.running) this.replica.pause.setDisconnected(false);
+    this.replica?.resume();
     if (this.replica && this.state?.phase === 'choosing' && this.state.loadoutSent) {
       // A loadout chosen while offline may have been dropped by the lobby.
       this.session.sendMatch({ k: M.LOADOUT, ...this.state.loadout });
     }
-    if (this.authority?.running) {
-      if (this.authority.ready) this.authority.sendBegin();
-      this.authority.sendSnapshot(true);
-    }
+    if (this.lawn?.running) this.session.sendMatch({ k: M.NATIVE, event: 'ready' });
   }
 
   clearForfeit() {
@@ -321,14 +337,13 @@ export class MatchController extends Emitter {
     if (this.state?.peerLost) this.set({ peerLost: false });
   }
 
-  finish(result, { publish = false, confirmed = false } = {}) {
+  finish(result, { localOnly = false, confirmed = false } = {}) {
     if (!this.state || (this.state.phase === 'ended' && (!confirmed || this.state.resultConfirmed))) return;
-    if (publish) this.session.sendMatch({ k: M.END, ...result }, this.state.matchId);
     this.launchToken = null;
     this.clearForfeit();
     this.launcher.restore();
     this.set({ phase: 'ended', result, resultConfirmed: confirmed, won: result.winner === this.state.side });
-    this.session.finishMatch(result, { confirmed });
+    if (!localOnly) this.session.finishMatch(result, { confirmed });
     this.stopSync();
     if (this.native) { this.native.detach(); this.native = null; }
   }
@@ -338,7 +353,6 @@ export class MatchController extends Emitter {
     clearInterval(this.sceneWatch);
     this.sceneWatch = null;
     if (this.stateOff) { try { this.stateOff(); } catch {} this.stateOff = null; }
-    if (this.econTimer) { try { this.econTimer(); } catch {} this.econTimer = null; }
   }
 
   cleanup() {
@@ -346,7 +360,7 @@ export class MatchController extends Emitter {
     this.itemMenu = this.selectedId = this.selectedOption = null;
     this.clearForfeit();
     this.stopSync();
-    if (this.authority) { this.authority.stop(); this.authority = null; }
+    if (this.lawn) { this.lawn.stop(); this.lawn = null; }
     if (this.replica) { this.replica.stop(); this.replica = null; }
     if (this.native) { this.native.detach(); this.native = null; }
     this.launcher.restore();

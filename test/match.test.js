@@ -10,6 +10,7 @@ import { buildLevelObjects } from '../mod/src/game/level.js';
 import { Emitter } from '../mod/src/util/emitter.js';
 import { M, packEntity } from '../shared/protocol.js';
 import { fakeGame, flush } from './fakeGame.js';
+import { LocalMatch } from './localMatch.js';
 
 const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, p]) => [k, fs.readFileSync(new URL('../mod/' + p, import.meta.url), 'utf8')]));
 const tables = buildTables(texts);
@@ -151,7 +152,7 @@ test('loading keeps the latest board and replays subsequent spawn, action and re
   s.loadLevel();
   await flush(); await flush();
   assert.deepEqual(s.g.spawned, ['wallnut', 'mummy']);
-  s.g.tick(.31);
+  s.g.tick(.16);
   assert.ok(actions.includes('Eat'));
   assert.equal(s.g.find('plant').length, 1);
   s.g.tick(.05);
@@ -231,6 +232,37 @@ test('pirate cannon resumes mid-flight from the replica clock and shows the impa
   assert.equal(ages[0](), 1);
 });
 
+test('a resumed flight freezes until a baseline and an early flight uses its baseline age exactly once', async t => {
+  const s = setup(), ages = [];
+  t.after(() => s.match.dispose());
+  s.match.engine.playCannonFlight = (_, elapsed) => { ages.push(elapsed); return true; };
+  s.session.emit('start', { world: 'pirate', side: 'zombie' });
+  await flush();
+  s.loadLevel();
+  await flush();
+  const send = msg => s.session.emit('match', msg);
+  const baseline = (frame, at, recentVisuals = []) => send({ k: M.SNAP, frame, at, ready: true, baseline: true,
+    ents: [], sceneItems: { recentVisuals } });
+  const flight = { k: M.ITEM, handler: 'bombardment', phase: 'flight', frame: 2, at: 10, replayUntil: 10.8, cells: [[1, 2]] };
+  baseline(1, 10);
+  s.match.replica.resume();
+  send(flight);
+  assert.equal(ages.length, 0);
+  assert.equal(s.match.replica.playedVisuals.has(2), false);
+  baseline(3, 10.25, [flight]);
+  assert.equal(ages.length, 1);
+  assert.equal(ages[0](), .25);
+  s.match.replica.resume();
+  assert.equal(ages[0](), .25);
+  baseline(4, 10.5, [flight]);
+  assert.equal(ages[0](), .5);
+  assert.equal(ages.length, 1);
+  s.match.replica.resume();
+  send({ ...flight, frame: 5 });
+  baseline(6, 11);
+  assert.equal(ages.length, 1);
+});
+
 test('cannon falls back through MatchController onto the effects layer and rejects empty rectangles', async t => {
   const originalDocument = globalThis.document;
   t.after(() => { if (originalDocument) globalThis.document = originalDocument; else delete globalThis.document; });
@@ -260,7 +292,7 @@ test('cannon falls back through MatchController onto the effects layer and rejec
   ]];
   let nativeAvailable = true;
   hud.engine.playCannonImpact = () => nativeAvailable;
-  s.match.on('visual', v => hud.cannonImpact(v));
+  s.match.on('visual', v => hud.cannonEffect(v));
   const v = { handler: 'bombardment', cells: [[0, 0], [0, 1], [0, 2]] };
   await s.match.playVisual(v);
   assert.equal(overlay.layers.effects.children.length, 0);
@@ -288,22 +320,55 @@ test('cannon falls back through MatchController onto the effects layer and rejec
   age = 1;
   draw();
   assert.equal(marker.isConnected, false);
+  assert.equal(hud.effectFrames.size, 0);
+  const oldWindow = globalThis.window, oldCancel = globalThis.cancelAnimationFrame;
+  t.after(() => {
+    if (oldWindow) globalThis.window = oldWindow; else delete globalThis.window;
+    if (oldCancel) globalThis.cancelAnimationFrame = oldCancel; else delete globalThis.cancelAnimationFrame;
+  });
+  const cancelled = [];
+  globalThis.window = { removeEventListener() {} };
+  globalThis.requestAnimationFrame = () => 42;
+  globalThis.cancelAnimationFrame = id => cancelled.push(id);
+  hud.offs = [];
+  hud.cannonEffect({ ...v, phase: 'flight', elapsed: () => .3 });
+  const activeMarker = overlay.layers.effects.children.at(-1);
+  hud.dispose();
+  assert.ok(cancelled.includes(42));
+  assert.equal(activeMarker.isConnected, false);
 
   hud.engine.gridRects = () => null;
   hud.engine.canvas = () => ({ getBoundingClientRect: () => ({ width: 640, height: 0 }) });
   assert.equal(hud.rects(), null);
 });
 
-test('plant authority keeps the zombie loadout received during native level loading', async () => {
+test('the native lawn waits for the referee and ignores raw placement commands', async t => {
   const s = setup();
+  t.after(() => s.match.dispose());
+  s.ctx.game = s.g.ctx.game;
   s.session.emit('start', { world: 'egypt', side: 'plant' });
   await flush();
   s.session.emit('match', { k: M.LOADOUT, zombies: ['mummy_armor1'], items: [] });
   s.loadLevel();
   await flush();
-  assert.equal(s.match.authority.ready, true);
-  assert.deepEqual([...s.match.authority.econ.cards.keys()], ['mummy_armor1']);
-  s.match.dispose();
+  s.g.setState({ running: true });
+  assert.ok(s.session.sent.some(m => m.k === M.NATIVE && m.event === 'ready'));
+  assert.equal(s.match.lawn.ready, false);
+  s.session.emit('match', { k: M.BEGIN, econ: { brains: 130 } });
+  assert.equal(s.match.state.econ.brains, 130);
+  const cmd = { seq: 1, id: 'mummy_armor1', lane: 0, col: 8 };
+  s.session.emit('match', { k: M.CMD, ...cmd });
+  await flush();
+  assert.deepEqual(s.g.spawned, []);
+  s.session.emit('match', { k: M.EXECUTE, ...cmd });
+  await flush();
+  assert.deepEqual(s.g.spawned, ['mummy_armor1']);
+  assert.ok(s.session.sent.some(m => m.k === M.EXECUTED && m.seq === 1 && m.ok));
+  s.match.surrender();
+  assert.equal(s.match.state.phase, 'running');
+  s.session.emit('match', { k: M.END, winner: 'zombie', reason: 'surrender' });
+  assert.equal(s.match.state.phase, 'ended');
+  assert.ok(!s.session.sent.some(m => m.k === M.END));
 });
 
 test('replica without native chooser reports the default loadout; only a ready snapshot starts it', async () => {
@@ -358,22 +423,23 @@ test('leaving the level ends the match: the zombie side surrenders, the plant si
     assert.equal(match.state.phase, 'choosing');
     scene = 'worldMapScene';                     // pause menu → quit
     await new Promise(r => setTimeout(r, 600));
+    assert.equal(match.state.phase, 'leaving');
+    s.session.emit('match', { k: M.END, reason: 'left', winner: side === 'plant' ? 'zombie' : 'plant' });
     assert.equal(match.state.phase, 'ended', side);
     assert.equal(match.state.result.reason, 'left');
     assert.equal(match.state.result.winner, side === 'zombie' ? 'plant' : 'zombie');
     assert.equal(match.state.won, false);
-    if (side === 'zombie') assert.ok(s.session.sent.some(m => m.k === M.CMD && m.op === 'surrender'));
-    else assert.ok(s.session.sent.some(m => m.k === M.END && m.reason === 'left'));
+    assert.ok(s.session.sent.some(m => m.k === M.CMD && m.op === 'left'));
+    assert.ok(!s.session.sent.some(m => m.k === M.END));
     match.dispose();
   }
 });
 
 test('authority accepts a surrender before the clock runs', async () => {
-  const { Authority } = await import('../mod/src/game/authority.js');
   const g = fakeGame();
   const sent = [];
   let ended = null;
-  const a = new Authority({ ctx: g.ctx, engine: { forceWin: () => { throw new Error('must not touch the level'); }, mowerCount: () => null },
+  const a = new LocalMatch({ ctx: g.ctx, engine: { forceWin: () => { throw new Error('must not touch the level'); }, mowerCount: () => null },
     world: tables.world('egypt'), loadout: null, send: m => sent.push(m), onEnd: r => { ended = r; } });
   await a.onCommand({ k: M.CMD, seq: 0, op: 'surrender' });
   assert.equal(ended.winner, 'plant');
@@ -398,7 +464,6 @@ test('leaving from the result screen dismisses the finished match and opens the 
 });
 
 test('authority waits for the zombie loadout before the clock runs', async () => {
-  const { Authority } = await import('../mod/src/game/authority.js');
   const g = fakeGame();
   const sent = [];
   let held = false;
@@ -406,7 +471,7 @@ test('authority waits for the zombie loadout before the clock runs', async () =>
     held = true;
     return () => { held = false; };
   };
-  const a = new Authority({ ctx: g.ctx, engine: { forceWin: () => true, mowerCount: () => null, holdPlantStart }, world: tables.world('egypt'), loadout: null, send: m => sent.push(m) });
+  const a = new LocalMatch({ ctx: g.ctx, engine: { forceWin: () => true, mowerCount: () => null, holdPlantStart }, world: tables.world('egypt'), loadout: null, send: m => sent.push(m) });
   a.begin();
   assert.equal(held, true);
   assert.equal(sent.some(m => m.k === M.BEGIN), false);
@@ -466,7 +531,7 @@ test('a level the game refuses to start ends the match with a readable error', a
 
 test('generated levels only reference modules and stages that exist in the game', () => {
   for (const world of tables.worlds) {
-    for (const role of ['authority', 'replica']) {
+    for (const role of ['lawn', 'replica']) {
       const objects = buildLevelObjects(world, role);
       const def = objects[0].objdata;
       assert.ok(!def.Modules.some(module => /Mower/i.test(module)), `${world.id} ${role}`);
@@ -477,8 +542,8 @@ test('generated levels only reference modules and stages that exist in the game'
         if (m[2] === 'LevelModules') assert.ok(game.levelModules.includes(m[1]) || game.lawns.includes(m[1]), `${world.id}: ${ref}`);
         else assert.ok(objects.some(o => o.aliases?.includes(m[1])), `${world.id}: ${ref} has a local object`);
       }
-      assert.equal(def.Modules.includes('RTID(DefaultZombieWinCondition@LevelModules)'), role === 'authority');
-      assert.equal(def.Modules.includes('RTID(DefaultSunDropper@LevelModules)'), role === 'authority' && !world.rules.night);
+      assert.equal(def.Modules.includes('RTID(DefaultZombieWinCondition@LevelModules)'), role === 'lawn');
+      assert.equal(def.Modules.includes('RTID(DefaultSunDropper@LevelModules)'), role === 'lawn' && !world.rules.night);
     }
   }
 });

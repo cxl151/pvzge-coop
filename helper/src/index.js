@@ -10,13 +10,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { LanTransport, localIPv4 } from './lan.js';
+import { Referee } from './referee.js';
 import { SteamTransport } from './steam.js';
 import { FileBridge, defaultBridgeDir } from './bridge.js';
 import {
-  PROTOCOL_VERSION, HELPER_PORT, PEER_PORT, DISCOVERY_PORT, C, decode, encode,
+  PROTOCOL_VERSION, HELPER_PORT, PEER_PORT, DISCOVERY_PORT, C, M, MATCH_KINDS, SIDES, otherSide, decode, encode,
 } from '../../shared/protocol.js';
 
-export const HELPER_VERSION = '0.2.2';
+export const HELPER_VERSION = '0.3.0';
 
 export function parseArgs(argv) {
   const opts = { modPort: HELPER_PORT, peerPort: PEER_PORT, discoveryPort: DISCOVERY_PORT, allowOrigins: [], quiet: false, dumpDir: 'probe-dumps', bridge: true, bridgeDir: null };
@@ -57,16 +58,49 @@ export function startHelper(opts = {}) {
   // whose CSP blocks 127.0.0.1). Both are { kind, send(text), alive() }.
   let client = null;
   const toMod = msg => { if (client && client.alive()) client.send(encode(msg)); };
+  let referee;
+  const stopMatch = () => {
+    referee?.close();
+    referee = null;
+  };
+  const startMatch = (start, world) => {
+    if (!world?.rules || world.id !== start.world || !Object.values(SIDES).includes(start.hostSide)) {
+      throw new Error('缺少对局规则，请更新模组和联机助手');
+    }
+    stopMatch();
+    const { matchId, hostSide, testMode } = start;
+    const next = new Referee({ matchId, hostSide, world, testMode, deliver(side, msg) {
+      const data = { ...msg, matchId };
+      if (side === hostSide) toMod({ t: C.PEER, data });
+      else lan.send(encode(data));
+    } });
+    sendToPeer(start);
+    referee = next;
+    referee.startClock();
+  };
+  function sendToPeer(data) {
+    if (!lan.send(encode(data))) throw Object.assign(new Error('no peer'), { code: 'no-peer' });
+  }
+  function arbitrate(data, local) {
+    if (!lan.room || !MATCH_KINDS.has(data?.k)) return false;
+    referee?.fromLink(local, data);
+    return true;
+  }
   const dropClient = (endpoint, why) => {
     if (client !== endpoint) return;
     client = null;
     log('mod disconnected', why);
+    stopMatch();
     lan.leave();   // the game closed or reloaded the mod; free the room
   };
   const onModText = async text => {
     const msg = decode(text);
     if (!msg || typeof msg.t !== 'string' || msg.t === 'beat') return;
-    try { await handle(msg); } catch (e) { toMod({ t: C.ERROR, code: e.code || 'failed', message: e.message, for: msg.t }); }
+    try { await handle(msg); } catch (e) {
+      const failedStart = msg.data?.k === M.START && !msg.data.resume;
+      toMod({ t: C.ERROR, code: e.code || 'failed', message: e.message, for: msg.t,
+        ...(failedStart ? { failedStart: msg.data.matchId } : {}) });
+    }
   };
 
   let bridge = null;
@@ -83,11 +117,19 @@ export function startHelper(opts = {}) {
   }
 
   lan.on('rooms', rooms => toMod({ t: C.ROOMS, rooms }));
+  lan.on('addresses', addresses => {
+    if (lan.room) toMod({ t: C.HOSTING, ...lan.hostingInfo() });
+    toMod({ t: C.ROOMS, rooms: lan.listRooms(), addresses });
+  });
   lan.on('peer-open', info => { log('peer open', info.role, info.remote); toMod({ t: C.PEER_OPEN, ...info }); });
-  lan.on('peer-close', reason => { log('peer closed', reason); toMod({ t: C.PEER_CLOSE, reason }); });
+  lan.on('peer-close', reason => {
+    referee?.disconnect();
+    log('peer closed', reason);
+    toMod({ t: C.PEER_CLOSE, reason });
+  });
   lan.on('peer-message', text => {
     const data = decode(text);
-    if (data) toMod({ t: C.PEER, data });
+    if (data && !arbitrate(data, false)) toMod({ t: C.PEER, data });
   });
   lan.on('error', e => toMod({ t: C.ERROR, ...e }));
 
@@ -148,6 +190,7 @@ export function startHelper(opts = {}) {
         return;
       case C.DISCOVER:
         await lan.startDiscovery();
+        lan.discover(msg.on !== false);
         toMod({ t: C.ROOMS, rooms: lan.listRooms() });
         return;
       case C.HOST: {
@@ -158,6 +201,7 @@ export function startHelper(opts = {}) {
         return;
       }
       case C.UNHOST:
+        stopMatch();
         lan.stopHosting();
         return;
       case C.JOIN: {
@@ -167,10 +211,21 @@ export function startHelper(opts = {}) {
         await lan.join({ address, port: Number(msg.port) || opts.peerPort });
         return;
       }
-      case C.SEND:
-        if (!lan.send(encode(msg.data))) throw Object.assign(new Error('no peer'), { code: 'no-peer' });
+      case C.SEND: {
+        if (arbitrate(msg.data, true)) return;
+        const start = lan.room && msg.data?.k === M.START;
+        if (start && !msg.data.resume) return startMatch(msg.data, msg.world);
+        if (start && msg.data.resume && referee?.matchId !== msg.data.matchId) throw new Error('对局已失效');
+        if (lan.room && msg.data?.k === M.ROOM && msg.data.room?.phase === 'room') {
+          stopMatch();
+          if (!lan.peer) return;
+        }
+        sendToPeer(msg.data);
+        if (start && msg.data.resume) referee.resume();
         return;
+      }
       case C.LEAVE:
+        stopMatch();
         lan.leave();
         return;
       default:
@@ -196,6 +251,7 @@ export function startHelper(opts = {}) {
   return {
     ready, lan,
     async close() {
+      stopMatch();
       for (const ws of wss.clients) ws.terminate();
       wss.close();
       bridge?.close();

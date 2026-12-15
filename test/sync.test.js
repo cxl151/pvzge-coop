@@ -3,18 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
-import { Authority } from '../mod/src/game/authority.js';
+import { LocalMatch as Authority } from './localMatch.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from '../mod/src/game/nativeArmor.js';
-import { CANNON_FLIGHT_SECONDS, cannonImpactCells, playItemVisual, SceneItems } from '../mod/src/game/items.js';
-import { M, packEntity, unpackEntity } from '../shared/protocol.js';
+import { CANNON_FLIGHT_SECONDS, cannonEffectCells, playItemVisual, SceneItems } from '../mod/src/game/items.js';
+import { M, SNAPSHOT_MS, packEntity, unpackEntity } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, fakeEngine, flush } from './fakeGame.js';
 
 const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, p]) => [k, fs.readFileSync(new URL('../mod/' + p, import.meta.url), 'utf8')]));
 const tables = buildTables(texts);
 const enableMowers = world => ({ ...world, rules: { ...world.rules, lawnmower: 1 } });
+const buffer = SNAPSHOT_MS / 1000;
 
 function setup(worldId = 'egypt', loadout = { zombies: ['mummy', 'mummy_armor1'] }, opts = {}) {
   const A = fakeGame(opts.authority), R = fakeGame(opts.replica);
@@ -87,7 +88,7 @@ test('a repeated command in flight and a replay after a lost ACK spawn only once
   const command = requests[0];
   await Promise.all([authority.onCommand(command), authority.onCommand(command)]);
   assert.equal(game.find('zombie', 'mummy').length, 1);
-  assert.equal(acks.length, 2);
+  assert.equal(acks.length, 1, 'in-flight requests are coalesced by the referee');
   // Neither ACK reached the replica. Reopening the link must reuse the original sequence.
   replica.resume();
   assert.deepEqual(requests, [command, command]);
@@ -112,12 +113,12 @@ test('buffered frames preserve motion between irregular arrivals and play short 
   const entity = x => packEntity({ id: 'z:1', kind: 'zombie', type: 'mummy', lane: 1, col: Math.round(x), boardX: x, pose: 'walk' });
   replica.onMessage({ k: M.SNAP, frame: 1, at: 0, ents: [entity(8)] });
   await flush();
-  game.tick(.11);
+  game.tick(buffer / 2);
   const attack = ['Attack', 15, 1, 0, 1];
   replica.onMessage({ k: M.ANIMATION, frame: 2, at: .18, id: 'z:1', animation: attack });
-  game.tick(.1);
+  game.tick(buffer / 2);
   replica.onMessage({ k: M.SNAP, frame: 3, at: .25, ents: [entity(7.5)] });
-  game.tick(.165);
+  game.tick(.125);
   assert.equal(position, 7.75);
   assert.equal(animation, undefined);
   game.tick(.06);
@@ -150,7 +151,7 @@ test('a sandstorm position step stays discrete and a resume snapshot restores an
   replica.onMessage({ k: M.SNAP, at: .25, frame: 4, baseline: true, ents: [entity(7)], sceneItems: { storms: [storm] } });
   replica.onMessage({ k: M.MOVED, at: .4, frame: 5, ents: [entity(6)] });
   replica.onMessage({ k: M.SNAP, at: .5, frame: 6, ents: [entity(6)], sceneItems: { storms: [storm] } });
-  game.tick(.39);
+  game.tick(buffer + .14);
   assert.equal(x, 7);
   game.tick(.02);
   assert.equal(x, 6);
@@ -173,7 +174,7 @@ test('motion can approach a projectile hit without applying damage early or slid
   replica.onMessage({ k: M.IMPACT, frame: 2, at: .1, e: zombie(7.8, 75) });
   replica.onMessage({ k: M.MOVED, frame: 3, at: .2, ents: [zombie(5, 75)] });
   replica.onMessage({ k: M.SNAP, frame: 4, at: .25, ents: [zombie(5, 75)] });
-  game.tick(.3);
+  game.tick(buffer + .05);
   assert.ok(Math.abs(x - 7.9) < 1e-6);
   assert.equal(game.find('zombie')[0].hp, 100);
   game.tick(.1);
@@ -270,7 +271,7 @@ test('an observed projectile hit applies damage flash on the replica playback cl
   const targetBefore = target.snapshot();
   target.damage(15);
   emitHit({ accepted: true, target, targetBefore, targetAfter: target.snapshot() });
-  R.tick(.35);
+  R.tick(buffer + .1);
   assert.deepEqual(damage, []);
   R.tick(.1);
   assert.deepEqual(damage, [[15, true]]);
@@ -349,9 +350,9 @@ test('zombie replica blends exact positions, ignores its own mower, and never re
   assert.ok(zombie.bodyRecHiddenCD <= 0);
   assert.equal(zombie.worldPositionX, 640);
   replica.onSnapshot({ ents: [frame(7.2)] });
-  game.tick(.125);
+  game.tick(buffer / 2);
   assert.equal(zombie.worldPositionX, 608);
-  game.tick(.125);
+  game.tick(buffer / 2);
   assert.equal(zombie.worldPositionX, 576);
   replica.onSnapshot({ ents: [frame(7.2, ['Smash', 9, 1, .2, .8], [2, 1, true])] });
   game.tick(.05);
@@ -444,7 +445,7 @@ test('native zombie animation and elevation follow the buffered clock, with corr
   original.worldPositionX = 600;
   state.currentTime = .4;
   authority.sendSnapshot();
-  replicaGame.tick(.25);
+  replicaGame.tick(buffer);
   assert.equal(local.height, 0);
   replicaGame.tick(.125);
   assert.equal(local.height, 32);
@@ -979,6 +980,54 @@ test('dinosaur summon: energy spent, replica gets a visual copy; no mower reward
   assert.ok(toReplica.filter(msg => msg.k === M.SNAP).every(msg => !('mowers' in msg)));
 });
 
+test('pirate cannon honors 1 and 2, defaults blank values to 3 and skips unreadable features', async () => {
+  for (const [param, count] of [[1, 1], [2, 2], [undefined, 3], [NaN, 3], [null, 3], ['', 3]]) {
+    const game = fakeGame();
+    game.ctx.clock.sleep = async () => {};
+    game.ctx.plants.getFeature = type => {
+      if (type === 'broken') throw new Error('bad type');
+      return { TAGS: [] };
+    };
+    const broken = game.add('plant', 'broken', 0, 0);
+    for (let i = 1; i <= 4; i++) game.add('plant', 'peashooter', 0, i);
+    const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), random: () => 0 });
+    const result = await items.use({ handler: 'bombardment', param });
+    assert.equal(result.eliminated.length, count);
+    assert.equal(broken.isAlive(), true);
+    for (const invalid of [0, 1.5, 4, 300]) assert.equal((await items.bombardment(invalid)).reason, 'bad-option');
+  }
+});
+
+test('ending the match mid-flight rolls back the reservation before either player gets the final report', async t => {
+  const game = fakeGame(), sent = [];
+  const a = new Authority({ ctx: game.ctx, engine: fakeEngine(), world: tables.world('pirate'),
+    loadout: { zombies: ['pirate'] }, send: m => sent.push(m) });
+  t.after(() => a.stop());
+  a.begin();
+  a.econ.t = 60;
+  a.econ.energy = 3;
+  const plant = game.add('plant', 'peashooter', 0, 0);
+  const cmd = { op: 'useItem', id: 'pirate_cannon', seq: 1 };
+  const flight = a.onCommand(cmd);
+  await flush();
+  assert.equal(a.econ.stats.itemsUsed, 1);
+  assert.equal(sent.at(-1).phase, 'flight');
+  await a.onCommand(cmd);
+  assert.equal(sent.filter(m => m.phase === 'flight').length, 1);
+  a.referee.finish('zombie', 'surrender');
+  const end = sent.at(-1);
+  assert.equal(end.k, M.END);
+  assert.equal(end.stats.itemsUsed, 0);
+  assert.equal(a.econ.cooldownLeft(cmd.id), 0);
+  assert.equal(a.econ.energy, 3);
+  await flight;
+  assert.equal(a.econ.stats.itemsUsed, 0);
+  assert.equal(a.referee.pendingItems.size, 0);
+  assert.equal(a.items.recentVisuals.size, 0);
+  assert.ok(plant.isAlive());
+  assert.equal(sent.at(-1), end);
+});
+
 test('pirate cannon chooses highest, lowest and an intermediate cost, randomizing ties', async () => {
   async function shoot(random) {
     const game = fakeGame();
@@ -1006,7 +1055,7 @@ test('pirate cannon fills missing price tiers from remaining distinct eligible p
     assert.equal(targets[0].cost, Math.max(...costs));
     if (targets.length > 1) assert.equal(targets[1].cost, Math.min(...costs));
   }
-  assert.deepEqual(cannonImpactCells([[2, 3], [2, 3], [4, 8]]), [[2, 3], [4, 8]]);
+  assert.deepEqual(cannonEffectCells([[2, 3], [2, 3], [4, 8]]), [[2, 3], [4, 8]]);
 });
 
 test('pirate cannon locks the original plants until impact, never hitting a replacement', async () => {
@@ -1023,7 +1072,9 @@ test('pirate cannon locks the original plants until impact, never hitting a repl
   assert.ok(original.isAlive() && other.isAlive());
   assert.equal(items.snapshot().recentVisuals[0].phase, 'flight');
   game.kill(original.id);
+  assert.equal(original.signal.aborted, true);
   const replacement = game.add('plant', 'peashooter', 0, 0);
+  assert.equal(replacement.signal.aborted, false);
   land();
   assert.equal((await result).ok, true);
   assert.ok(replacement.isAlive());
@@ -1317,6 +1368,15 @@ test('native pirate cannon renders only displays, follows match time and cleans 
   prefab.name = 'Pea0PRJ';
   assert.equal(await play([[1, 0]]), false);
   assert.equal(nodes.length, 4);
+  prefab.name = 'EgyptZombossMissilePRJ';
+  assert.equal(await play([[1, 0]]), true);
+  nodes.at(-1).setWorldPosition = () => { throw new Error('scene disposed'); };
+  assert.doesNotThrow(() => director.emit('update'));
+  assert.equal(director.listenerCount('update'), 0);
+  assert.ok(nodes.every(n => !n.isValid));
+  cc.director = {};
+  assert.equal(await play([[1, 0]]), false);
+  assert.equal(nodes.length, 6);
 });
 
 test('native pirate cannon validates terrain and layers, rolls back pooled particles, and plays sound once', async t => {
@@ -1330,7 +1390,9 @@ test('native pirate cannon validates terrain and layers, rolls back pooled parti
     plantPoint: { worldPosition: { x: col * 80, y: 42 } },
   });
   const square = { getLnC: (lane, col) => { if (lane === 3) throw new Error('scene changed'); return tile(col); } };
-  const engine = createEngine({ unsafe: { engine: { getCc: () => ({ director: {},
+  class Prefab {}
+  const assets = [];
+  const engine = createEngine({ unsafe: { engine: { getCc: () => ({ director: {}, Prefab, assetManager: { assets },
     js: { getClassByName: name => name === 'Square' ? square : null },
   }) } } });
   await engine.init();
@@ -1341,7 +1403,8 @@ test('native pirate cannon validates terrain and layers, rolls back pooled parti
   assert.equal(engine.cannonTargetAvailable(3, 0), null);
   assert.equal(engine.playCannonImpact([[3, 0]]), false);
 
-  const prefab = {}, spawned = [], recycled = [];
+  let prefab = {};
+  const spawned = [], recycled = [];
   let failAt = 2, sounds = 0;
   globalThis.System = { get: id => ({
     'chunks:///_virtual/Particles.ts': { particle: { explosion: cherry => { assert.equal(cherry, false); return prefab; } } },
@@ -1364,6 +1427,14 @@ test('native pirate cannon validates terrain and layers, rolls back pooled parti
   assert.equal(engine.playCannonImpact([[0, 0], [1, 0]]), false);
   assert.deepEqual(recycled, spawned);
   assert.equal(sounds, 0);
+  prefab = Object.assign(new Prefab(), { name: 'zombossMissileExplodePAR' });
+  assets.push(prefab);
+  // The native particle should be preferred over the generic fallback.
+  const previousGet = globalThis.System.get;
+  globalThis.System.get = id => {
+    if (id.endsWith('/Particles.ts')) throw new Error('unexpected fallback');
+    return previousGet(id);
+  };
   failAt = -1;
   assert.equal(engine.playCannonImpact([[0, 0], [1, 0]]), true);
   assert.equal(sounds, 1);

@@ -1,7 +1,7 @@
-// Plant side = authority. Runs the real simulation, owns the economy, executes zombie-side commands,
-// and streams entity events + snapshots to the replica.
-import { M, SIDES, SNAPSHOT_MS, packEntity } from '../../../shared/protocol.js';
-import { MatchEconomy, MAX_SPAWN_COL } from '../match/economy.js';
+// Native lawn adapter. Reports observations and runs only commands approved by the host helper.
+import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId } from '../../../shared/protocol.js';
+import { MatchPause } from './matchPause.js';
+import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
@@ -9,8 +9,8 @@ export const NATIVE_MAX_COL = 8;
 
 export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // tombs: Egypt's raise-dead graves
 
-export class Authority {
-  constructor({ ctx, engine, send, world, loadout, testMode = false, botLawn = false, log = () => {}, trace = () => {}, onEnd = () => {}, onVisual = () => {} }) {
+export class NativeLawn {
+  constructor({ ctx, engine, send, world, botLawn = false, log = () => {}, trace = () => {}, onVisual = () => {} }) {
     this.onVisual = onVisual;
     this.ctx = ctx;
     this.engine = engine;
@@ -20,14 +20,10 @@ export class Authority {
     this.log = log;
     this.trace = trace;
     this.traceSnapshotAt = -Infinity;
-    this.onEnd = onEnd;
-    this.econ = new MatchEconomy(world, loadout || {}, { testMode });
-    // The zombie side picks its cards in the native chooser of its own level and reports them (M.LOADOUT);
-    // until then the clock does not run. A loadout given up front (tests, bot) makes it ready at once.
-    this.ready = !!loadout?.zombies?.length;
+    this.ready = false;
+    this.time = 0;
     this.items = new SceneItems({ ctx, engine, world, log, visual: v => this.emitVisual(v),
-      moved: handles => this.announceMove(handles), now: () => this.econ.t });
-    this.pendingItems = new Set();
+      moved: handles => this.announceMove(handles), now: () => this.time });
     this.commands = new Map();
     this.sequence = 0;
     this.tombTypes = [...new Set(world.items
@@ -37,19 +33,20 @@ export class Authority {
     this.running = false;
     this.ended = false;
     this.known = new Map();   // entity id -> packed tuple last sent
-    this.creditedPlants = new Set();
+    this.plantActions = new Map();
     // Cocos can reuse a pooled component UUID after a death. Each lifetime gets its own wire id.
     this.zombies = new Map();
     this.deadZombies = new Set();
     this.zombieSequence = 0;
-    this.paused = false;
+    this.pause = new MatchPause(engine, send);
   }
 
   begin() {
     const { ctx } = this;
     this.running = true;
     try { ctx.player.setSun(this.world.rules.sun_start); } catch (e) { this.log('setSun failed: ' + e.message); }
-    if (!this.ready) this.releasePlantStart = this.engine.holdPlantStart?.();
+    this.releasePlantStart = this.engine.holdPlantStart?.();
+    this.send({ k: M.NATIVE, event: 'ready', botLawn: this.botLawn });
     this.offs.push(ctx.clock.onTick(tick => this.tick(tick)));
     this.offs.push(ctx.runtime.setInterval(() => this.sendSnapshot(), SNAPSHOT_MS));
     for (const kind of SYNC_KINDS.filter(kind => kind !== 'zombie')) {
@@ -57,10 +54,10 @@ export class Authority {
     }
     const stopPlantDefeats = this.engine.watchPlantDefeats?.((id, effect, source, position, before) => {
       if (!this.running) return;
-      if (!this.known.delete(id) && before?.codename) {
+      if (!this.forgetEntity(id) && before?.codename) {
         this.publish({ k: M.SPAWNED, e: packEntity(this.describeHandle(null, 'plant', before)) });
       }
-      this.publish({ k: M.REMOVED, id, effect, source: this.zombies.get(source)?.id, position });
+      this.reportDeath({ id, effect, source: this.zombies.get(source)?.id, position });
     }, id => !this.known.has(id));
     if (stopPlantDefeats) this.offs.push(stopPlantDefeats);
     if (this.world.rules.lawnmower) this.mowerWatch = this.engine.watchMowers?.((id, position, mower, direction) => {
@@ -71,29 +68,40 @@ export class Authority {
     this.offs.push(ctx.entities.watchDeath(ev => this.onDeath(ev)));
     this.watchProjectileImpacts();
     this.offs.push(ctx.game.watchState(ev => this.onState(ev.current), { intervalMs: 200 }));
-    if (this.ready) this.sendBegin();
     this.sendSnapshot();
   }
 
-  sendBegin() {
-    this.send({ k: M.BEGIN, econ: this.econ.state(), matchS: this.world.rules.match_s, botLawn: this.botLawn });
-  }
-
-  onLoadout(msg) {
-    if (this.ready || this.ended) return;
-    this.econ.setLoadout({ zombies: msg.zombies, items: msg.items });
-    this.ready = true;
-    this.releasePlantStart?.();
-    this.releasePlantStart = null;
-    this.log('zombie loadout: ' + [...this.econ.cards.keys()].join(', '));
-    if (this.running) this.sendBegin();
+  onMessage(msg) {
+    if (this.ended) return;
+    if (msg.k === M.END) return this.conclude(msg);
+    if (msg.k === M.BEGIN && !this.ready) {
+      this.ready = true;
+      this.releasePlantStart?.();
+      this.releasePlantStart = null;
+      this.pause.start(this.ctx);
+    }
+    if (msg.k === M.RESYNC) this.sendSnapshot(true);
+    if (msg.k === M.REMOVED && isZombieLife(msg.id)) {
+      // The referee may confirm a missing lifetime before our second scan.
+      // Never eliminate the next occupant of a recycled UUID.
+      for (const [rawId, life] of this.zombies) {
+        if (life.id !== msg.id) continue;
+        this.releaseZombie(rawId);
+        this.deadZombies.add(rawId);
+        try {
+          if (life.handle && !life.handle.signal?.aborted && life.handle.isAlive()) life.handle.eliminate();
+        } catch (e) { this.log('confirmed removal: ' + e.message); }
+        break;
+      }
+    }
+    if (msg.k === M.PAUSE) this.pause.setPeer(msg.paused);
+    if (msg.k === M.EXECUTE && this.running && this.ready) return this.onExecute(msg);
   }
 
   tick(tick) {
-    if (!this.running || !this.ready || tick.paused) return;
-    this.econ.tick(tick.deltaSeconds);
-    if (this.world.rules.lawnmower) this.checkMowers();
-    if (this.econ.timeLeft <= 0) this.end(SIDES.PLANT, 'timer');
+    if (!this.running || !this.ready) return;
+    this.pause.sample(tick.paused);
+    if (!this.pause.held && tick.deltaSeconds > 0) this.time += tick.deltaSeconds;
   }
 
   emitVisual(v, local = true) {
@@ -103,12 +111,16 @@ export class Authority {
     return packet;
   }
 
+  reportDeath(details) {
+    return this.publish({ ...details, k: M.NATIVE, event: 'death' });
+  }
+
   publish(msg) {
-    const packet = { ...msg, frame: ++this.sequence, at: this.econ.t };
+    const packet = { ...msg, frame: ++this.sequence, at: this.time };
     const sent = this.send(packet) !== false;
-    if (msg.k === M.ANIMATION || msg.k === M.REMOVED || msg.k === M.SPAWNED) {
+    if (msg.k === M.ANIMATION || msg.event === 'death' || msg.k === M.SPAWNED) {
       const e = msg.e;
-      this.trace(msg.k, { frame: packet.frame, at: packet.at, sent, id: msg.id ?? e?.[0],
+      this.trace(msg.event || msg.k, { frame: packet.frame, at: packet.at, sent, id: msg.id ?? e?.[0],
         kind: e?.[1], type: e?.[2], effect: msg.effect, animation: msg.animation ?? e?.[9] });
     } else if (msg.k === M.SNAP && (msg.baseline || packet.at - this.traceSnapshotAt >= 2)) {
       this.traceSnapshotAt = packet.at;
@@ -120,21 +132,27 @@ export class Authority {
     return packet;
   }
 
-  // A launched mower is a lane the zombies broke through: scene energy bonus.
-  checkMowers() {
-    const count = this.engine.mowerCount?.();
-    if (count === null || count === undefined) return;
-    if (this.mowers !== undefined && count < this.mowers) {
-      for (let i = count; i < this.mowers; i++) this.econ.onMowerTriggered();
-    }
-    this.mowers = count;
-  }
-
   describeHandle(h, kind, snap = h.snapshot()) {
     let life, frame;
+    if (kind === 'plant') {
+      try {
+        const animation = this.engine.plantAnimation?.(snap.id);
+        if (animation) frame = { animation, boardX: snap.columnIndex };
+      } catch {}
+    }
     if (kind === 'zombie') {
       life = this.zombies.get(snap.id);
+      if (life && h) life.handle = h;
       try { frame = this.engine.zombieFrame?.(snap.id, snap.laneIndex, snap.position?.x); } catch {}
+      if (life && !life.unwatchDeath && Number.isInteger(snap.laneIndex)) {
+        try {
+          life.unwatchDeath = this.engine.watchZombieDeath?.(snap.id, snap.laneIndex, (details, dead) => {
+            if (!this.running || this.zombies.get(snap.id) !== life) return;
+            life.death = details;
+            if (dead) this.queueDeath(snap.id, life);
+          });
+        } catch (e) { this.log('zombie death watch: ' + e.message); }
+      }
       if (life && !life.unwatchAnimation && Number.isInteger(snap.laneIndex)) {
         try {
           life.unwatchAnimation = this.engine.watchZombieAnimation?.(snap.id, snap.laneIndex, animation => {
@@ -152,19 +170,33 @@ export class Authority {
     };
   }
 
+  forgetEntity(id) {
+    try { this.plantActions.get(id)?.(); } catch {}
+    this.plantActions.delete(id);
+    return this.known.delete(id);
+  }
+
   onEntity(ev, kind) {
     if (!this.running) return;
     if (ev.type === 'added' && ev.current?.alive && ev.current.codename && !this.known.has(ev.current.id)) {
       let tuple;
       try { tuple = packEntity(this.describeHandle(ev.handle, kind)); } catch { return; }
-      if (kind === 'plant') this.creditedPlants.delete(ev.current.id); // pooled UUID, new life
       this.known.set(ev.current.id, tuple);
       this.publish({ k: M.SPAWNED, e: tuple });
+      if (kind === 'plant') {
+        const id = ev.current.id;
+        try {
+          const off = this.engine.watchPlantAnimation?.(id, animation => {
+            if (this.running && this.known.get(id) === tuple) this.publish({ k: M.ANIMATION, id, animation });
+          });
+          if (off) this.plantActions.set(id, off);
+        } catch (e) { this.log('plant animation watch: ' + e.message); }
+      }
     } else if (ev.type === 'removed' || (ev.type === 'changed' && ev.current && !ev.current.alive)) {
       const id = (ev.previous || ev.current).id;
       const current = this.known.get(id);
       const remove = () => {
-        if (this.running && this.known.get(id) === current && this.known.delete(id)) this.publish({ k: M.REMOVED, id });
+        if (this.running && this.known.get(id) === current && this.forgetEntity(id)) this.reportDeath({ id });
       };
       if (kind === 'plant') queueMicrotask(remove);  // A synchronous native burn or smash supplies the effect first.
       else remove();
@@ -176,23 +208,32 @@ export class Authority {
     const before = ev.before;
     const life = this.zombies.get(before?.id);
     if (life) {
-      this.deadZombies.add(before.id);
-      // Native contact can emit a generic death before meetMower returns with the impact geometry.
-      queueMicrotask(() => {
-        if (this.running && this.zombies.get(before.id) === life) this.retireZombie(before.id);
-      });
+      try {
+        const frame = this.engine.zombieFrame?.(before.id, before.laneIndex, before.position?.x);
+        if (Number.isFinite(frame?.boardX)) life.lastPosition = [before.laneIndex, frame.boardX];
+      } catch {}
+      this.queueDeath(before.id, life);
       return;
     }
-    if (before?.kind !== 'plant' || isPotion(before.codename)) return;
+    if (before?.kind !== 'plant') return;
+    this.onEntity({ type: 'removed', previous: before }, 'plant');
+    if (isPotion(before.codename)) return;
     const sourceTeam = ev.source && (ev.source.team || (typeof ev.source.snapshot === 'function' ? ev.source.snapshot().team : null));
     if (sourceTeam && sourceTeam !== 'zombie') return;
-    this.creditPlantKill(before);
+    this.reportPlantKill(before);
   }
 
-  creditPlantKill({ id, codename }) {
-    if (this.creditedPlants.has(id)) return;
-    this.creditedPlants.add(id);
-    this.econ.onPlantKilled(plantSunCost(this.ctx.plants, codename));
+  reportPlantKill({ id, codename }) {
+    this.send({ k: M.NATIVE, event: 'plantKilled', id, cost: plantSunCost(this.ctx.plants, codename) });
+  }
+
+  queueDeath(rawId, life) {
+    if (this.deadZombies.has(rawId)) return;
+    this.deadZombies.add(rawId);
+    // A synchronous playDie or meetMower can supply the exact action after watchDeath fires.
+    queueMicrotask(() => {
+      if (this.running && this.zombies.get(rawId) === life) this.retireZombie(rawId);
+    });
   }
 
   watchProjectileImpacts() {
@@ -213,61 +254,43 @@ export class Authority {
 
   onState(state) {
     if (!this.running || !state) return;
-    if (state.outcome === 'lost' || state.phase === 'lost') this.end(SIDES.ZOMBIE, 'house');
-    else if (state.outcome === 'won' || state.phase === 'won') this.end(SIDES.PLANT, 'native');
+    if (state.outcome === 'lost' || state.phase === 'lost') this.send({ k: M.NATIVE, event: 'house' });
   }
 
-  // Command from the zombie player.
-  async onCommand(msg) {
-    if (!Number.isSafeInteger(msg.seq) || msg.seq < 0) return;
+  async onExecute(msg) {
     let outcome = this.commands.get(msg.seq);
     if (!outcome) {
       outcome = Promise.resolve().then(() => this.executeCommand(msg));
       this.commands.set(msg.seq, outcome);
     }
     const result = await outcome;
-    if (!this.ended) this.send({ k: M.ACK, seq: msg.seq, ...result, econ: this.econ.state() });
+    if (this.running) this.send({ k: M.EXECUTED, seq: msg.seq, ...result });
   }
 
-  async executeCommand(msg) {
-    const reply = (ok, reason = null) => ({ ok, reason });
-    // A surrender (also: the zombie player left the level) counts even before the match clock runs.
-    if (msg.op === 'surrender') {
-      if (this.ended) return reply(false, 'match-over');
-      this.surrender(SIDES.ZOMBIE);
-      return reply(true);
+  async executeCommand({ id, lane, col, option }) {
+    const base = [...this.world.zombies, ...this.world.items].find(card => card.id === id && card.enabled);
+    const card = base && itemChoice(base, option);
+    if (!this.running || !card) return { ok: false, reason: 'unknown-card' };
+    if (card.kind === 'zombie' && this.engine.supportsZombie?.(card.type) === false) {
+      return { ok: false, reason: 'native-zombie-required' };
     }
-    if (!this.running) return reply(false, 'not-running');
-    if (!this.ready) return reply(false, 'not-running');
-    const lane = msg.lane;
-    const col = Number.isInteger(msg.col) ? msg.col : null;
-    if (this.pendingItems.has(msg.id)) return reply(false, 'busy');
-    const check = this.econ.validate(msg.id, lane, col, msg.option);
-    if (!check.ok) return reply(false, check.reason);
-    const card = check.card;
-    if (card.kind === 'zombie' && this.engine.supportsZombie?.(card.type) === false) return reply(false, 'native-zombie-required');
-    if (card.kind === 'item') this.pendingItems.add(card.id);
-    this.econ.commit(card);
     let result;
     try {
       result = card.kind === 'zombie' ? await this.spawnZombie(card.type, lane, col) : await this.items.use(card, lane, col);
     } catch (e) {
       this.log('command failed: ' + e.message);
       result = { ok: false, reason: 'spawn-failed' };
-    } finally {
-      if (card.kind === 'item') this.pendingItems.delete(card.id);
     }
-    if (!result.ok) this.econ.refund(card);
     // GP-Next eliminate() can remove the plant without emitting watchDeath.
     for (const plant of result.eliminated || []) {
-      this.creditPlantKill(plant);
-      if (this.known.delete(plant.id)) this.publish({ k: M.REMOVED, id: plant.id });
+      this.reportPlantKill(plant);
+      if (this.forgetEntity(plant.id)) this.reportDeath({ id: plant.id });
     }
     if (result.ok && result.visual) this.emitVisual(result.visual, false);
     if (result.ok && result.snapshot) {
       try { this.sendSnapshot(); } catch (e) { this.log(card.handler + ' snapshot: ' + e.message); }
     }
-    return reply(result.ok, result.ok ? null : result.reason || 'spawn-failed');
+    return { ok: result.ok, reason: result.ok ? null : result.reason || 'spawn-failed' };
   }
 
   // Off-board columns (9, 10) are accepted from the UI but spawn on the back line.
@@ -312,17 +335,25 @@ export class Authority {
       }
       this.retireZombie(rawId);
     }
-    const life = { id: `z:${++this.zombieSequence}`, type: nativeType, missed: 0 };
+    const life = { id: zombieLifeId(++this.zombieSequence), type: nativeType, missed: 0 };
     this.zombies.set(rawId, life);
     return life;
   }
 
-  retireZombie(rawId, details) {
+  releaseZombie(rawId) {
     const life = this.zombies.get(rawId);
     if (!life) return;
     this.zombies.delete(rawId);
     try { life.unwatchAnimation?.(); } catch {}
-    this.publish({ k: M.REMOVED, id: life.id, ...details });
+    try { life.unwatchDeath?.(); } catch {}
+    return life;
+  }
+
+  retireZombie(rawId, details) {
+    const life = this.releaseZombie(rawId);
+    if (!life) return;
+    const death = details || life.death;
+    this.reportDeath({ id: life.id, ...death, position: death?.position ?? life.lastPosition });
   }
 
   announceMove(handles) {
@@ -341,7 +372,7 @@ export class Authority {
     if (!this.running) return;
     const ents = [];
     const seenZombies = new Set();
-    let scannedZombies = false;
+    let scannedZombies = true;
     for (const kind of SYNC_KINDS) {
       try {
         for (const h of this.ctx.entities.list({ kind, alive: true })) {
@@ -356,17 +387,25 @@ export class Authority {
             }
             const d = this.describeHandle(h, kind, snap);
             if (d.type) ents.push(packEntity(d));
-          } catch {}
+            else if (kind === 'zombie') scannedZombies = false;
+          } catch { if (kind === 'zombie') scannedZombies = false; }
         }
-        if (kind === 'zombie') scannedZombies = true;
-      } catch (e) { this.log(`list ${kind} failed: ${e.message}`); }
+      } catch (e) {
+        if (kind === 'zombie') scannedZombies = false;
+        this.log(`list ${kind} failed: ${e.message}`);
+      }
     }
     if (scannedZombies) {
       for (const id of this.deadZombies) {
         if (!seenZombies.has(id)) this.deadZombies.delete(id);
       }
       for (const [id, life] of this.zombies) {
-        if (!seenZombies.has(id) && ++life.missed >= 2) this.retireZombie(id);
+        if (!seenZombies.has(id) && ++life.missed >= 2) {
+          // The helper decides missing lifetimes using complete scans and peer observations.
+          // Release local hooks here even if a native death callback was missed.
+          if (life.death) this.retireZombie(id);
+          else this.releaseZombie(id);
+        }
       }
     }
     for (const type of this.tombTypes) {
@@ -383,42 +422,33 @@ export class Authority {
       this.sunDrops ??= this.engine.watchSunDrops?.();
       sunDrops = this.sunDrops?.snapshot();
     } catch (e) { this.log('sun snapshot: ' + e.message); }
-    this.publish({ k: M.SNAP, baseline, ready: this.ready, botLawn: this.botLawn, econ: this.econ.state(), ents, sceneItems: this.items.snapshot(),
+    this.publish({ k: M.SNAP, baseline, scannedZombies, ents, sceneItems: this.items.snapshot(),
       ...(this.world.rules.lawnmower ? { mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot() } : {}),
       ...(sunDrops ? { sunDrops } : {}) });
   }
 
-  surrender(side) {
-    this.end(side === SIDES.PLANT ? SIDES.ZOMBIE : SIDES.PLANT, 'surrender');
-  }
-
-  end(winner, reason) {
-    if (this.ended) return;
+  conclude({ winner, reason }) {
     const wasRunning = this.running;
     this.ended = true;
-    this.running = false;
-    this.sendSnapshot = () => {};
-    const result = { winner, reason, t: Math.round(this.econ.t), stats: { ...this.econ.stats } };
-    this.send({ k: M.END, ...result });
     this.stop();
     // Only touch the native level while it is ours and running (not after the player left it).
     if (wasRunning && reason !== 'left') {
-      if (winner === SIDES.PLANT && reason !== 'native') {
+      if (winner === SIDES.PLANT) {
         for (const z of safeList(this.ctx, { kind: 'zombie', alive: true })) { try { z.eliminate(); } catch {} }
         this.engine.forceWin();
       }
       if (winner === SIDES.ZOMBIE && reason === 'surrender') this.engine.forceLose();
     }
-    this.onEnd(result);
   }
 
   stop() {
     this.running = false;
     this.items.close();
-    for (const life of this.zombies.values()) { try { life.unwatchAnimation?.(); } catch {} }
-    this.zombies.clear();
+    for (const id of this.plantActions.keys()) this.forgetEntity(id);
+    for (const id of this.zombies.keys()) this.releaseZombie(id);
     this.mowerWatch?.close();
     this.mowerWatch = null;
+    this.pause.stop();
     this.releasePlantStart?.();
     this.releasePlantStart = null;
     try { this.sunDrops?.close?.(); } catch (e) { this.log('sun cleanup: ' + e.message); }

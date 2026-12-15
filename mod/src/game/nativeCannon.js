@@ -1,19 +1,31 @@
-import { CANNON_FLIGHT_SECONDS, cannonFlightProgress } from './items.js';
+import { CANNON_FLIGHT_SECONDS, cannonFlightProgress, effectClock } from './items.js';
+
+export function cannonPlacement(square, lane, col) {
+  const cell = square?.getLnC?.(lane, col);
+  const layer = cell?.inLane?.prjLayer;
+  const point = cell?.plantPoint?.worldPosition ?? cell?.node?.worldPosition;
+  if (!layer?.isValid || !point) throw new Error('missing cannon placement');
+  return { layer, point };
+}
 
 // The native projectile script burns every plant in the cell and can destroy tombs.
 // Only mount the existing DragonBones displays. SceneItems owns all damage.
-export async function playCannonFlight(cc, square, cells, elapsed, log) {
+export async function playCannonFlight(cc, square, cells, elapsed, log = () => {}) {
   const resources = globalThis.System?.get?.('chunks:///_virtual/Projectiles.ts')?.projectileRes;
   const Display = cc?.dragonBones?.ArmatureDisplay ?? cc?.js?.getClassByName?.('dragonBones.ArmatureDisplay');
   const frame = cc?.Director?.EVENT_AFTER_UPDATE;
-  if (!resources?.loadProjectile || !Display || !frame || !square?.getLnC) return false;
-  const start = performance.now();
-  const age = () => elapsed?.() ?? (performance.now() - start) / 1000;
+  const director = cc?.director;
+  if (!resources?.loadProjectile || !Display || !frame || !square?.getLnC ||
+      typeof director?.on !== 'function' || typeof director.off !== 'function' || typeof cc.Node !== 'function') return false;
+  const age = effectClock(elapsed);
   const nodes = [];
   const shots = [];
   const dispose = () => {
-    cc.director.off(frame, update);
-    for (const node of nodes) if (node.isValid) node.destroy();
+    try { director.off(frame, update); } catch (e) { log('cannon listener: ' + e.message); }
+    for (const node of nodes.splice(0)) {
+      try { if (node.isValid) node.destroy(); } catch (e) { log('cannon node: ' + e.message); }
+    }
+    shots.length = 0;
   };
   const display = (prefab, layer) => {
     const source = prefab?.data?.getComponent(Display);
@@ -33,10 +45,17 @@ export async function playCannonFlight(cc, square, cells, elapsed, log) {
   };
   const width = square.SquareWidth || 68;
   function update() {
-    const progress = cannonFlightProgress(age());
-    if (progress >= 1 || nodes.some(n => !n.isValid)) { dispose(); return; }
-    for (const { rocket, point, height } of shots) {
-      rocket.setWorldPosition(point.x, point.y + width * 0.72 + height * (1 - progress), point.z);
+    try {
+      const progress = cannonFlightProgress(age());
+      if (progress >= 1 || nodes.some(n => !n.isValid)) { dispose(); return true; }
+      for (const { rocket, point, height } of shots) {
+        rocket.setWorldPosition(point.x, point.y + width * 0.72 + height * (1 - progress), point.z);
+      }
+      return true;
+    } catch (e) {
+      dispose();
+      log('cannon frame: ' + e.message);
+      return false;
     }
   }
   try {
@@ -45,10 +64,7 @@ export async function playCannonFlight(cc, square, cells, elapsed, log) {
     // Unsupported projectile names can resolve to the ordinary pea prefab.
     if (missile?.name !== 'EgyptZombossMissilePRJ') return false;
     for (const [lane, col] of cells) {
-      const cell = square.getLnC(lane, col);
-      const layer = cell?.inLane?.prjLayer;
-      const point = cell?.plantPoint?.worldPosition;
-      if (!layer?.isValid || !point) throw new Error('missing rocket placement');
+      const { layer, point } = cannonPlacement(square, lane, col);
       const marker = display(resources.res.freeLocator, layer);
       marker.setWorldPosition(point);
       const rocket = display(missile, layer);
@@ -57,9 +73,8 @@ export async function playCannonFlight(cc, square, cells, elapsed, log) {
       const top = square.getLnC(0, col)?.plantPoint?.worldPosition?.y ?? point.y;
       shots.push({ rocket, point, height: top - point.y + 3 * width });
     }
-    cc.director.on(frame, update);
-    update();
-    return true;
+    director.on(frame, update);
+    return update();
   } catch (e) {
     dispose();
     log('pirate cannon flight: ' + e.message);

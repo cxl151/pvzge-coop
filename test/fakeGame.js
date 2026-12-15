@@ -16,7 +16,7 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
 
   function handle(e) {
     return {
-      id: e.id, kind: e.kind, codename: e.codename, team: e.team,
+      id: e.id, kind: e.kind, codename: e.codename, team: e.team, signal: e.lifetime.signal,
       snapshot: () => ({ id: e.id, kind: e.kind, codename: e.codename, laneIndex: e.lane, columnIndex: e.col,
         position: { x: e.x, y: 0, z: 0 }, alive: e.alive, health: noHealth ? null : { current: e.hp, totalCurrent: e.hp, totalMax: e.max }, team: e.team }),
       isAlive: () => e.alive,
@@ -31,6 +31,7 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
 
   function add(kind, codename, lane, col, hp = 100, team = kind) {
     const e = { id: 'e' + ++seq, kind, codename, lane, col, x: col * 80, hp, max: hp, alive: true, team };
+    e.lifetime = new AbortController();
     ents.set(e.id, e);
     const h = handle(e);
     for (const w of watchers) w({ type: 'added', handle: h, previous: null, current: h.snapshot() });
@@ -43,6 +44,7 @@ export function fakeGame({ knownTypes = null, maxCol = 10, armour = {}, noHealth
     const h = handle(e);
     const before = h.snapshot();
     e.alive = false;
+    e.lifetime.abort();
     ents.delete(id);
     for (const w of deathWatchers) w({ type: 'death', target: h, source, before, after: h.snapshot() });
     for (const w of watchers) w({ type: 'removed', handle: h, previous: before, current: null });

@@ -1,7 +1,8 @@
-// Zombie side = replica. Mirrors the authority's board: spawns what it is told, removes what died,
+// Mirrors the referee's accepted board, reports unexpected local deaths and native pause changes,
 // and pulls health/position back in line on every snapshot. Native entities the authority does not know
 // (summons from the local simulation) are removed after a short grace period.
-import { M, SNAPSHOT_MS, unpackEntity } from '../../../shared/protocol.js';
+import { M, SNAPSHOT_MS, unpackEntity, isZombieLife } from '../../../shared/protocol.js';
+import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -17,6 +18,7 @@ export class Replica {
     this.onVisual = onVisual;
     this.ctx = ctx;
     this.engine = engine;
+    this.pause = new MatchPause(engine, send);
     this.send = send;
     this.log = log;
     this.trace = trace;
@@ -35,6 +37,7 @@ export class Replica {
     this.waiting = new Map();      // seq -> command and its pending result
     this.latestFrame = 0;
     this.playedVisuals = new Set();
+    this.deferredVisuals = new Map();
     this.traceSnapshotAt = -Infinity;
     this.stats = { snapshots: 0, animations: 0, stale: 0, resets: 0, stalls: 0, seeks: 0 };
     this.resetTimeline();
@@ -45,12 +48,23 @@ export class Replica {
     this.running = true;
     this.mowers = this.engine?.replicaMowers?.();
     this.mowers?.sync();
+    this.offDeath = this.ctx.entities.watchDeath?.(ev => {
+      const id = this.byLocal.get(ev.before?.id);
+      // remove() forgets the mapping before playing a confirmed death. Do not echo it.
+      if (this.running && id && !this.retired.has(id)) this.send({ k: M.NATIVE, event: 'death', id });
+    });
+    this.pause.start(this.ctx);
     this.offMotion = this.ctx.clock?.onTick?.(({ deltaSeconds, paused }) => {
-      this.advanceMotion(paused ? 0 : deltaSeconds);
+      this.pause.sample(paused);
+      this.advanceMotion(this.pause.held ? 0 : deltaSeconds);
     });
   }
   stop() {
+    for (const msg of this.timeline) if (msg.k === M.REMOVED) this.applyFrame(msg);
     this.running = false;
+    this.pause.stop();
+    this.offDeath?.();
+    this.offDeath = null;
     this.offMotion?.();
     this.offMotion = null;
     for (const [id, entry] of this.byRemote) {
@@ -67,6 +81,8 @@ export class Replica {
     this.waiting.clear();
     this.resetTimeline();
     this.playedVisuals.clear();
+    this.deferredVisuals.clear();
+    this.frozenTime = null;
   }
 
   // ---------- commands to the authority ----------
@@ -97,6 +113,7 @@ export class Replica {
 
   resume() {
     const timed = this.playTime != null || this.waitingForBaseline;
+    this.frozenTime = this.playTime ?? this.frozenTime;
     this.resetTimeline();
     this.waitingForBaseline = timed;
     this.playbackScale = timed ? 0 : 1;
@@ -141,14 +158,14 @@ export class Replica {
         if (motion) {
           try {
             // positionAtImpact already saved the hit coordinates while the model was loading.
-            if (removal?.effect === 'mower' && Number.isFinite(latest.boardX)) {
+            if (removal?.position && Number.isFinite(latest.boardX)) {
               motion.position(latest.boardX, latest.lane, latest.pose, latest);
             }
           } finally { motion.close(removal); }
         } else this.eliminate(handle, removal);
         return;
       }
-      const local = { handle, type: e.type, lastSeen: this.now(), motion: null };
+      const local = { handle, type: e.type, kind: e.kind, lastSeen: this.now(), motion: null };
       this.byRemote.set(e.id, local);
       this.byLocal.set(handle.id, e.id);
       this.orphans.delete(handle.id);
@@ -214,6 +231,7 @@ export class Replica {
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
     if (e.kind === 'zombie') this.setMotionTarget(entry, e, snap);
+    if (e.kind === 'plant' && e.animation) this.playPlantAction(entry, e.animation);
     const knightHp = e.knightHp;
     let knightSynced = false;
     if (e.kind === 'zombie' && Number.isFinite(knightHp) && knightHp >= 0 && entry.motion?.syncKnightHelmet) {
@@ -238,6 +256,11 @@ export class Replica {
     };
     if (entry.motion) entry.motion.applyHealth(applyHealth);
     else applyHealth();
+  }
+
+  playPlantAction(entry, animation) {
+    try { this.engine?.syncPlantAnimation?.(entry.handle.id, animation); }
+    catch (e) { this.log('plant animation: ' + e.message); }
   }
 
   setMotionTarget(entry, e, snap) {
@@ -302,7 +325,7 @@ export class Replica {
         const e = packet.entity;
         if (!targets.has(e.id)) targets.set(e.id, e);
       } else if (packet.k === M.REMOVED && Array.isArray(packet.position)) {
-        const id = packet.effect === 'mower' ? packet.id : packet.source;
+        const id = packet.source ?? packet.id;
         const [lane, boardX] = packet.position;
         if (id && !targets.has(id)) targets.set(id, { lane, boardX, at: packet.at });
       }
@@ -338,6 +361,12 @@ export class Replica {
 
   onSnapshot(msg) {
     if (!this.running) return;
+    // A baseline or a long frame hitch can skip queued events while a model is still on screen.
+    if (Array.isArray(msg.deaths)) {
+      for (const d of msg.deaths) {
+        if (d?.k === M.REMOVED && (this.byRemote.has(d.id) || this.pending.has(d.id))) this.applyFrame(d);
+      }
+    }
     try { syncSceneItems(this.engine, msg.sceneItems); } catch (e) { this.log('scene items: ' + e.message); }
     for (const storm of msg.sceneItems?.storms || []) this.playVisual(storm);
     for (const event of msg.sceneItems?.recentVisuals || []) this.playVisual(event);
@@ -353,10 +382,12 @@ export class Replica {
     const present = msg.entities ?? decodeEntities(msg);
     for (const e of present.values()) this.applyEntity(e, now);
     for (const [remoteId, entry] of [...this.byRemote]) {
+      if (msg.scannedZombies === false && isZombieLife(remoteId)) continue;
       if (!present.has(remoteId) && (msg.baseline || now - entry.lastSeen > MISSING_GRACE_MS)) this.remove(remoteId);
     }
     if (msg.baseline) {
       for (const id of this.pending.keys()) {
+        if (msg.scannedZombies === false && isZombieLife(id)) continue;
         if (!present.has(id) && !this.pendingRemovals.has(id)) this.pendingRemovals.set(id, MISSING_FROM_BASELINE);
       }
     }
@@ -388,6 +419,7 @@ export class Replica {
   onMessage(msg) {
     if (msg.k === M.ACK) { this.onAck(msg); return; }
     if (!this.running) return;
+    if (msg.k === M.PAUSE) { this.pause.setPeer(msg.paused); return; }
     if (msg.k === M.BEGIN) { if (msg.econ) this.econ = msg.econ; return; }
     const timed = Number.isSafeInteger(msg.frame) && Number.isFinite(msg.at);
     if (timed && msg.frame <= this.latestFrame) {
@@ -418,12 +450,15 @@ export class Replica {
           queued: this.timeline.length, reason: msg.baseline ? 'authority' : this.playTime == null ? 'first-snapshot' : 'lag' });
         this.timeline = [];
         this.playTime = msg.at;
+        this.frozenTime = null;
         this.bufferWait = POSITION_BLEND_SECONDS;
         this.waitingForBaseline = false;
         this.playbackScale = 0;
         this.stallSeconds = 0;
         this.stallReported = false;
         this.onSnapshot({ ...msg, baseline: true });
+        for (const visual of this.deferredVisuals.values()) this.playVisual(visual);
+        this.deferredVisuals.clear();
         return;
       }
       if (msg.at - this.traceSnapshotAt >= 2) {
@@ -454,6 +489,10 @@ export class Replica {
   playVisual(msg) {
     const until = msg.handler === 'sandstorm' ? msg.at + msg.seconds + SANDSTORM_TAIL_SECONDS : msg.replayUntil;
     if (Number.isSafeInteger(msg.frame) && Number.isFinite(until)) {
+      if (this.waitingForBaseline) {
+        this.deferredVisuals.set(msg.frame, msg);
+        return;
+      }
       if (this.playedVisuals.has(msg.frame) || this.playTime >= until) return;
       this.playedVisuals.add(msg.frame);
     }
@@ -474,7 +513,8 @@ export class Replica {
         this.stats.animations++;
         this.trace('animation-event', { id: msg.id, frame: msg.frame, at: msg.at, playTime: this.playTime,
           animation: msg.animation, mapped: Boolean(entry?.motion), pending: Boolean(pending) });
-        if (entry?.visual) {
+        if (entry?.kind === 'plant') this.playPlantAction(entry, msg.animation);
+        else if (entry?.visual) {
           entry.visual = { ...entry.visual, ...action };
           // A later snapshot or death can also fall within this tick.
           entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual, this.playbackScale, entry.elevation);
@@ -488,13 +528,14 @@ export class Replica {
       case M.IMPACT: this.applyEntity(msg.entity); break;
       case M.REMOVED: {
         const id = String(msg.id);
+        if (this.retired.has(id)) break;
         if (msg.effect === 'mower') {
           this.mowers?.impact?.(msg.position?.[0], msg.mower, msg.at);
-          this.positionAtImpact(id, msg.position, msg.at);
-        } else if (msg.source) {
-          this.positionAtImpact(msg.source, msg.position, msg.at);
         }
-        if (id.startsWith('z:') || this.pending.get(id)?.kind === 'zombie') this.retired.add(id);
+        this.positionAtImpact(msg.source ?? id, msg.position, msg.at);
+        this.trace('removed', { id, frame: msg.frame, at: msg.at, playTime: this.playTime,
+          position: msg.position, effect: msg.effect, animation: msg.animation });
+        if (isZombieLife(id) || this.pending.get(id)?.kind === 'zombie') this.retired.add(id);
         if (this.pending.has(id)) this.pendingRemovals.set(id, msg);
         this.remove(id, msg);
         break;

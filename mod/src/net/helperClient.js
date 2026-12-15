@@ -63,10 +63,18 @@ export class HelperClient extends Emitter {
       case C.WELCOME:
         this.transports = msg.transports || {};
         this.addresses = msg.addresses || [];
-        if (msg.protocol !== PROTOCOL_VERSION) this.emit('error', { code: 'protocol', message: '联机助手版本与模组不匹配，请更新联机助手' });
+        if (msg.protocol !== PROTOCOL_VERSION) {
+          this.setStatus('offline');
+          this.emit('error', { code: 'protocol', message: '联机助手版本与模组不匹配，请更新并重启联机助手' });
+          break;
+        }
         this.setStatus('online');
         break;
-      case C.ROOMS: this.rooms = msg.rooms || []; this.emit('rooms', this.rooms); break;
+      case C.ROOMS:
+        if (msg.addresses) this.addresses = msg.addresses;
+        this.rooms = msg.rooms || [];
+        this.emit('rooms', this.rooms);
+        break;
       case C.HOSTING: this.emit('hosting', msg); break;
       case C.PEER_OPEN: this.peerRole = msg.role; this.emit('peerOpen', msg); break;
       case C.PEER: this.emit('peer', msg.data); break;
@@ -81,11 +89,11 @@ export class HelperClient extends Emitter {
     return true;
   }
 
-  discover() { return this.raw({ t: C.DISCOVER, transport: 'lan', on: true }); }
+  discover(on = true) { return this.raw({ t: C.DISCOVER, transport: 'lan', on }); }
   host(name, meta) { return this.raw({ t: C.HOST, transport: 'lan', room: { name, hostName: this.name, meta } }); }
   unhost() { return this.raw({ t: C.UNHOST }); }
   join(address, port) { return this.raw({ t: C.JOIN, transport: 'lan', address, port }); }
-  sendPeer(data) { return this.raw({ t: C.SEND, data }); }
+  sendPeer(data, world) { return this.raw({ t: C.SEND, data, world }); }
   leave() { this.peerRole = null; return this.raw({ t: C.LEAVE }); }
 
   close() {
