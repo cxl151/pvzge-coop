@@ -203,17 +203,45 @@ test('a cannon hit in the latest snapshot survives native loading and selection'
   assert.deepEqual(played, [cannon.cells]);
 });
 
+test('pirate cannon resumes mid-flight from the replica clock and shows the impact once', async t => {
+  const s = setup(), ages = [], hits = [];
+  t.after(() => s.match.dispose());
+  s.match.engine.playCannonFlight = (_, elapsed) => { ages.push(elapsed); return true; };
+  s.match.engine.playCannonImpact = cells => { hits.push(cells); return true; };
+  s.session.emit('start', { world: 'pirate', side: 'zombie' });
+  await flush();
+  s.loadLevel();
+  await flush();
+  const send = msg => s.session.emit('match', msg);
+  const baseline = (frame, at, event) => send({ k: M.SNAP, frame, at, ready: true, baseline: true, ents: [],
+    sceneItems: { recentVisuals: [event] } });
+  const flight = { k: M.ITEM, handler: 'bombardment', phase: 'flight', frame: 1, at: 60, replayUntil: 60.8, cells: [[1, 2]] };
+  baseline(2, 60.25, flight);
+  await flush();
+  assert.equal(ages.length, 1);
+  assert.equal(ages[0](), .25);
+  baseline(3, 60.5, flight);
+  assert.equal(ages[0](), .5);
+  assert.equal(ages.length, 1);
+  const impact = { ...flight, frame: 4, at: 60.81, phase: 'impact', replayUntil: 61.81 };
+  send(impact);
+  baseline(5, 60.875, impact);
+  baseline(6, 61, impact);
+  assert.deepEqual(hits, [impact.cells]);
+  assert.equal(ages[0](), 1);
+});
+
 test('cannon falls back through MatchController onto the effects layer and rejects empty rectangles', async t => {
   const originalDocument = globalThis.document;
   t.after(() => { if (originalDocument) globalThis.document = originalDocument; else delete globalThis.document; });
   const element = () => ({
-    children: [], style: {},
+    children: [], style: {}, isConnected: true,
     appendChild(child) { this.children.push(child); },
     append(...children) { this.children.push(...children); },
     attachShadow: () => element(),
     set innerHTML(_) { this.children.length = 0; },
     animate: () => ({}),
-    remove() {},
+    remove() { this.isConnected = false; },
   });
   globalThis.document = { createElement: element, body: element() };
   const overlay = createOverlay();
@@ -244,6 +272,22 @@ test('cannon falls back through MatchController onto the effects layer and rejec
   overlay.toast('test');
   assert.deepEqual(overlay.layers.effects.children, [impact]);
   assert.equal(overlay.layers.toast.children.length, 0);
+
+  const originalFrame = globalThis.requestAnimationFrame;
+  t.after(() => { if (originalFrame) globalThis.requestAnimationFrame = originalFrame; else delete globalThis.requestAnimationFrame; });
+  let draw, age = 0;
+  globalThis.requestAnimationFrame = fn => { draw = fn; };
+  await s.match.playVisual({ ...v, phase: 'flight', elapsed: () => age });
+  const marker = overlay.layers.effects.children[1];
+  assert.equal(marker.className, 'cannon-target');
+  assert.equal(marker.children[0].className, 'cannon-rocket');
+  const start = marker.children[0].style.transform;
+  age = .6;
+  draw();
+  assert.notEqual(marker.children[0].style.transform, start);
+  age = 1;
+  draw();
+  assert.equal(marker.isConnected, false);
 
   hud.engine.gridRects = () => null;
   hud.engine.canvas = () => ({ getBoundingClientRect: () => ({ width: 640, height: 0 }) });

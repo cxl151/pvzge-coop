@@ -2,7 +2,7 @@
 import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
-import { cannonImpactCells, MAX_FOG_COLUMNS } from '../game/items.js';
+import { cannonImpactCells, cannonFlightProgress, MAX_FOG_COLUMNS } from '../game/items.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 
@@ -342,9 +342,24 @@ export class Hud {
       const rect = rects?.[lane]?.[col];
       if (!rect || !(rect.right > rect.left && rect.bottom > rect.top)) continue;
       const impact = document.createElement('div');
-      impact.className = 'cannon-impact';
+      impact.className = v.phase === 'flight' ? 'cannon-target' : 'cannon-impact';
       impact.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.right - rect.left}px;height:${rect.bottom - rect.top}px`;
       this.overlay.layers.effects.appendChild(impact);
+      if (v.phase === 'flight') {
+        const rocket = document.createElement('div');
+        rocket.className = 'cannon-rocket';
+        impact.appendChild(rocket);
+        const start = performance.now();
+        const draw = () => {
+          const age = v.elapsed?.() ?? (performance.now() - start) / 1000;
+          const progress = cannonFlightProgress(age);
+          if (progress >= 1 || !impact.isConnected || !this.active) { impact.remove(); return; }
+          rocket.style.transform = `translateY(${-(rect.top + 180) * (1 - progress)}px)`;
+          requestAnimationFrame(draw);
+        };
+        draw();
+        continue;
+      }
       impact.animate([
         { transform: 'scale(.35)', opacity: 1 },
         { transform: 'scale(1.18)', opacity: 0 },

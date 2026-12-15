@@ -7,7 +7,7 @@ import { Authority } from '../mod/src/game/authority.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from '../mod/src/game/nativeArmor.js';
-import { playItemVisual, SceneItems } from '../mod/src/game/items.js';
+import { CANNON_FLIGHT_SECONDS, cannonImpactCells, playItemVisual, SceneItems } from '../mod/src/game/items.js';
 import { M, packEntity, unpackEntity } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, fakeEngine, flush } from './fakeGame.js';
@@ -979,18 +979,107 @@ test('dinosaur summon: energy spent, replica gets a visual copy; no mower reward
   assert.ok(toReplica.filter(msg => msg.k === M.SNAP).every(msg => !('mowers' in msg)));
 });
 
+test('pirate cannon chooses highest, lowest and an intermediate cost, randomizing ties', async () => {
+  async function shoot(random) {
+    const game = fakeGame();
+    const costs = { sunflower: 50, cheap: 99, top: 500, low: 100, middle: 125, middle2: 300, cherry_bomb: 700 };
+    game.ctx.plants.getProps = type => type === 'low' ? { SunCost: 100 } : { objdata: { SunCost: costs[type] } };
+    game.ctx.clock.sleep = async () => {};
+    const names = ['top', 'low', 'middle', 'middle2', 'top', 'low', 'cheap', 'sunflower', 'cherry_bomb', 'missing'];
+    const plants = names.map((type, i) => game.add('plant', type, i % 5, Math.floor(i / 5)));
+    const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), random });
+    const result = await items.bombardment(3);
+    assert.equal(result.ok, true);
+    return plants.flatMap((plant, i) => plant.isAlive() ? [] : [i]);
+  }
+  assert.deepEqual(await shoot(() => 0), [0, 1, 2]);
+  assert.deepEqual(await shoot(() => .99), [3, 4, 5]);
+});
+
+test('pirate cannon fills missing price tiers from remaining distinct eligible plants', () => {
+  const items = new SceneItems({ random: () => .99 });
+  for (const costs of [[100, 100, 100, 100], [125, 125, 125, 500], [100, 150, 150, 150], [100], [125, 200]]) {
+    const candidates = costs.map(cost => ({ cost }));
+    const targets = items.cannonTargets(candidates, 3);
+    assert.equal(targets.length, Math.min(3, candidates.length));
+    assert.equal(new Set(targets).size, targets.length);
+    assert.equal(targets[0].cost, Math.max(...costs));
+    if (targets.length > 1) assert.equal(targets[1].cost, Math.min(...costs));
+  }
+  assert.deepEqual(cannonImpactCells([[2, 3], [2, 3], [4, 8]]), [[2, 3], [4, 8]]);
+});
+
+test('pirate cannon locks the original plants until impact, never hitting a replacement', async () => {
+  const game = fakeGame(), events = [];
+  let land;
+  game.ctx.clock.sleep = seconds => new Promise(resolve => { assert.equal(seconds, CANNON_FLIGHT_SECONDS); land = resolve; });
+  const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), visual: v => {
+    events.push(v);
+    return { ...v, frame: events.length };
+  } });
+  const original = game.add('plant', 'peashooter', 0, 0);
+  const other = game.add('plant', 'repeater', 1, 3);
+  const result = items.bombardment(3);
+  assert.ok(original.isAlive() && other.isAlive());
+  assert.equal(items.snapshot().recentVisuals[0].phase, 'flight');
+  game.kill(original.id);
+  const replacement = game.add('plant', 'peashooter', 0, 0);
+  land();
+  assert.equal((await result).ok, true);
+  assert.ok(replacement.isAlive());
+  assert.ok(!other.isAlive());
+  assert.deepEqual(events.map(v => v.phase), ['flight', 'impact']);
+  assert.deepEqual(events[1].cells, [[1, 3]]);
+  assert.equal(items.snapshot().recentVisuals[0].phase, 'impact');
+});
+
+test('pirate cannon cancels before landing when the match ends', async () => {
+  const game = fakeGame();
+  game.ctx.clock.sleep = (_, { signal }) => new Promise((_, reject) =>
+    signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }));
+  const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine() });
+  const plant = game.add('plant', 'peashooter', 0, 1);
+  const pending = items.bombardment(3);
+  items.close();
+  assert.equal((await pending).reason, 'match-over');
+  assert.ok(plant.isAlive());
+});
+
+test('pirate cannon refunds a miss when all locked plants leave their tiles', async t => {
+  const game = fakeGame(), sent = [];
+  const a = new Authority({ ctx: game.ctx, engine: fakeEngine(), world: tables.world('pirate'),
+    loadout: { zombies: ['pirate'] }, send: m => sent.push(m) });
+  t.after(() => a.stop());
+  a.begin();
+  a.econ.t = 60;
+  a.econ.energy = 3;
+  const plant = game.add('plant', 'peashooter', 2, 1);
+  game.ctx.clock.sleep = async () => { plant.moveToCell(2, 2); };
+  await a.onCommand({ seq: 1, op: 'useItem', id: 'pirate_cannon' });
+  assert.equal(sent.at(-1).reason, 'no-target');
+  assert.ok(plant.isAlive());
+  assert.equal(a.econ.energy, 3);
+  assert.equal(a.econ.cooldownLeft('pirate_cannon'), 0);
+  assert.equal(a.econ.stats.itemsUsed, 0);
+  assert.deepEqual(sent.filter(m => m.k === M.ITEM).map(m => m.phase), ['flight']);
+  assert.equal(a.items.snapshot().recentVisuals, undefined);
+});
+
 test('pirate cannon charges once, kills only three selected plants and mirrors their impacts', async t => {
   const card = 'pirate_cannon';
   assert.deepEqual(tables.worlds.filter(w => w.items.some(i => i.id === card)).map(w => w.id), ['pirate']);
 
   const host = fakeGame(), client = fakeGame();
-  const sent = [], hostImpacts = [], clientImpacts = [];
+  const sent = [], hostImpacts = [], clientImpacts = [], flights = [];
+  host.ctx.clock.sleep = async () => {};
   const hostEngine = {
     ...fakeEngine(),
+    playCannonFlight: cells => { flights.push(cells); return true; },
     cannonTargetAvailable: (lane, col) => lane !== 3 || col !== 2,
     playCannonImpact: cells => { hostImpacts.push(...cells); return true; },
   };
-  const clientEngine = { ...fakeEngine(), playCannonImpact: cells => { clientImpacts.push(...cells); return true; } };
+  const clientEngine = { ...fakeEngine(), playCannonFlight: hostEngine.playCannonFlight,
+    playCannonImpact: cells => { clientImpacts.push(...cells); return true; } };
   const authority = new Authority({ ctx: host.ctx, engine: hostEngine, world: tables.world('pirate'),
     loadout: { zombies: ['pirate'] }, onVisual: msg => playItemVisual(hostEngine, msg),
     send: msg => sent.push(JSON.parse(JSON.stringify(msg))) });
@@ -1011,7 +1100,7 @@ test('pirate cannon charges once, kills only three selected plants and mirrors t
   const plants = [
     host.add('plant', 'pumpkin', 1, 3, 800, 'unknown'),
     host.add('plant', 'tallnut', 2, 6, 8000),
-    host.add('plant', 'wallnut', 4, 7, 4000),
+    host.add('plant', 'wintermelon', 4, 7, 4000),
   ];
   const cherry = host.add('plant', 'cherry_bomb', 0, 0);
   const list = host.ctx.entities.list;
@@ -1036,14 +1125,17 @@ test('pirate cannon charges once, kills only three selected plants and mirrors t
   assert.equal(authority.econ.stats.itemsUsed, 1);
 
   const events = sent.filter(msg => msg.k === M.ITEM);
-  assert.equal(events.length, 1);
-  const [event] = events;
+  assert.deepEqual(events.map(v => v.phase), ['flight', 'impact']);
+  const [flight, event] = events;
   assert.equal(event.handler, 'bombardment');
   assert.deepEqual(event.cells, [[4, 7], [2, 6], [1, 3]]);
   assert.deepEqual(hostImpacts, event.cells);
   assert.ok(plants.every(p => !p.isAlive()));
   assert.ok(cherry.isAlive());
   assert.ok(unaffected.every(h => h.isAlive() && h.getHealth().current === 800));
+  replica.onMessage(flight);
+  replica.onMessage(flight);
+  assert.deepEqual(flights, [event.cells, event.cells]);
   replica.onMessage(event);
   replica.onMessage(event);
   await flush();
@@ -1065,6 +1157,7 @@ test('pirate cannon charges once, kills only three selected plants and mirrors t
 
 test('pirate cannon is free and repeatable in test mode, and its kill is credited and mirrored', async t => {
   const host = fakeGame(), client = fakeGame();
+  host.ctx.clock.sleep = async () => {};
   const sent = [];
   const replica = new Replica({ ctx: client.ctx, send() {} });
   const authority = new Authority({ ctx: host.ctx, engine: fakeEngine(), world: tables.world('pirate'),
@@ -1086,7 +1179,7 @@ test('pirate cannon is free and repeatable in test mode, and its kill is credite
   assert.equal(authority.econ.stats.plantsKilled, 1);
   assert.equal(authority.econ.energy, 1, 'only the kill reward changes the balance');
   assert.equal(authority.econ.cooldownLeft(command.id), 0);
-  const stacked = [host.add('plant', 'pumpkin', 2, 1, 4000), host.add('plant', 'sunflower', 2, 1)];
+  const stacked = [host.add('plant', 'pumpkin', 2, 1, 4000), host.add('plant', 'peashooter', 2, 1)];
   await authority.onCommand({ ...command, seq: 2 });
   assert.equal(sent.at(-1).ok, true);
   assert.ok(stacked.every(p => !p.isAlive()));
@@ -1096,6 +1189,7 @@ test('pirate cannon is free and repeatable in test mode, and its kill is credite
 test('pirate cannon credits silent eliminations once even with delayed death events and reused plant IDs', async t => {
   const game = fakeGame(), sent = [];
   let death;
+  game.ctx.clock.sleep = async () => {};
   game.ctx.entities.watchDeath = fn => { death = fn; return () => {}; };
   game.ctx.plants.getFeature = type => ({ objdata: { TAGS: type === 'custom_trap' ? ['losingPlant'] : [] } });
   const authority = new Authority({ ctx: game.ctx, engine: fakeEngine(), world: tables.world('pirate'),
@@ -1103,7 +1197,7 @@ test('pirate cannon credits silent eliminations once even with delayed death eve
   t.after(() => authority.stop());
   authority.begin();
   const trap = game.add('plant', 'custom_trap', 0, 3);
-  const plant = game.add('plant', 'sunflower', 0, 4);
+  const plant = game.add('plant', 'peashooter', 0, 4);
   const before = plant.snapshot();
   await authority.onCommand({ op: 'useItem', id: 'pirate_cannon', seq: 1 });
   assert.equal(plant.isAlive(), false);
@@ -1120,14 +1214,15 @@ test('pirate cannon credits silent eliminations once even with delayed death eve
 
 test('pirate cannon handles failed eliminations without charging or showing a false hit', async t => {
   const game = fakeGame(), sent = [];
+  game.ctx.clock.sleep = async () => {};
   const authority = new Authority({ ctx: game.ctx, engine: fakeEngine(), world: tables.world('pirate'),
     loadout: { zombies: ['pirate'] }, send: msg => sent.push(msg) });
   t.after(() => authority.stop());
   authority.begin();
   authority.econ.t = 60;
   authority.econ.energy = 3;
-  const a = game.add('plant', 'wallnut', 1, 1);
-  const b = game.add('plant', 'sunflower', 1, 2);
+  const a = game.add('plant', 'tallnut', 1, 1);
+  const b = game.add('plant', 'peashooter', 1, 2);
   a.eliminate = () => ({ ok: false, reason: 'method-threw' });
   b.eliminate = () => ({ ok: true }); // no actual change
   game.ctx.entities.list = () => [a, b];
@@ -1136,7 +1231,7 @@ test('pirate cannon handles failed eliminations without charging or showing a fa
   assert.equal(authority.econ.energy, 3);
   assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
   assert.equal(authority.econ.stats.plantsKilled, 0);
-  assert.ok(!sent.some(m => m.k === M.ITEM));
+  assert.deepEqual(sent.filter(m => m.k === M.ITEM).map(m => m.phase), ['flight']);
 });
 
 test('pirate cannon visuals survive baseline and lag resets once, and expire from snapshots', async t => {
@@ -1163,6 +1258,65 @@ test('pirate cannon visuals survive baseline and lag resets once, and expire fro
   const expired = barrage(7, 3.2);
   snap(8, 4.5, [expired], true);
   assert.deepEqual(played, [2, 5]);
+});
+
+test('native pirate cannon renders only displays, follows match time and cleans up after failed or late loads', async t => {
+  const originalSystem = globalThis.System;
+  t.after(() => { if (originalSystem) globalThis.System = originalSystem; else delete globalThis.System; });
+  const nodes = [], director = new EventEmitter();
+  const layer = { layer: 17, isValid: true, addChild: node => nodes.push(node) };
+  const point = { x: 300, y: 50, z: 0 };
+  const square = { getLnC: (_, col) => col === 0 ? { inLane: { prjLayer: layer }, plantPoint: { worldPosition: point } } : null };
+  class Display {
+    playAnimation(name, loops) { assert.deepEqual([name, loops], ['Idle', 0]); return true; }
+  }
+  class Node {
+    isValid = true;
+    addComponent(type) {
+      if (type === 'cc.UITransform') return {};
+      assert.equal(type, Display);
+      return new Display();
+    }
+    setScale() {}
+    setWorldPosition(x, y, z) { this.position = typeof x === 'object' ? x : { x, y, z }; }
+    destroy() { this.isValid = false; }
+  }
+  const prefab = { name: 'EgyptZombossMissilePRJ', data: { getComponent: () => ({ dragonAsset: {}, dragonAtlasAsset: {} }) } };
+  const projectileRes = { res: { freeLocator: prefab }, loadProjectile: async key => {
+    assert.equal(key, 'zomboss_missile_egypt');
+    return prefab;
+  } };
+  globalThis.System = { get: id => id.endsWith('/Projectiles.ts') ? { projectileRes } : null };
+  // GP-Next may expose the armature only through the class registry.
+  const cc = { Node, director, Director: { EVENT_AFTER_UPDATE: 'update' },
+    js: { getClassByName: name => ({ Square: square, 'dragonBones.ArmatureDisplay': Display })[name] } };
+  const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
+  await engine.init();
+  let age = 0;
+  const play = cells => engine.playCannonFlight(cells, () => age);
+  assert.equal(await play([[1, 0]]), true);
+  const [marker, rocket] = nodes;
+  assert.equal(marker.position, point);
+  assert.equal(rocket.angle, -90);
+  const start = rocket.position.y;
+  age = .6;
+  director.emit('update');
+  assert.ok(rocket.position.y > point.y && rocket.position.y < start);
+  const paused = rocket.position.y;
+  director.emit('update');
+  assert.equal(rocket.position.y, paused);
+  age = CANNON_FLIGHT_SECONDS;
+  director.emit('update');
+  assert.equal(director.listenerCount('update'), 0);
+  assert.ok(nodes.every(n => !n.isValid));
+  assert.equal(await play([[1, 0]]), true);
+  assert.equal(nodes.length, 2, 'expired flights do not restart');
+  age = 0;
+  assert.equal(await play([[1, 0], [1, 1]]), false);
+  assert.ok(nodes.every(n => !n.isValid), 'a partially built flight is rolled back');
+  prefab.name = 'Pea0PRJ';
+  assert.equal(await play([[1, 0]]), false);
+  assert.equal(nodes.length, 4);
 });
 
 test('native pirate cannon validates terrain and layers, rolls back pooled particles, and plays sound once', async t => {
@@ -1237,7 +1391,8 @@ test('pirate cannon refunds on empty lawns and when all plants are immune', asyn
   assert.ok(!sent.some(msg => msg.k === M.ITEM));
   assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
 
-  const immune = ['cherry_bomb', 'jalapeno', 'potatomine', 'iceburg'].map((type, i) => game.add('plant', type, 0, i));
+  game.ctx.plants.getProps = type => ({ SunCost: type === 'sunflower' ? 50 : 150 });
+  const immune = ['cherry_bomb', 'jalapeno', 'potatomine', 'iceburg', 'sunflower'].map((type, i) => game.add('plant', type, 0, i));
   await authority.onCommand({ seq: 2, op: 'useItem', id: 'pirate_cannon' });
   assert.equal(sent.at(-1).reason, 'no-target');
   assert.equal(authority.econ.energy, 3);

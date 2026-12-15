@@ -2,7 +2,7 @@
 // and streams entity events + snapshots to the replica.
 import { M, SIDES, SNAPSHOT_MS, packEntity } from '../../../shared/protocol.js';
 import { MatchEconomy, MAX_SPAWN_COL } from '../match/economy.js';
-import { SceneItems, isPotion } from './items.js';
+import { SceneItems, isPotion, plantSunCost } from './items.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
 export const NATIVE_MAX_COL = 8;
@@ -192,7 +192,7 @@ export class Authority {
   creditPlantKill({ id, codename }) {
     if (this.creditedPlants.has(id)) return;
     this.creditedPlants.add(id);
-    this.econ.onPlantKilled(this.plantSunCost(codename));
+    this.econ.onPlantKilled(plantSunCost(this.ctx.plants, codename));
   }
 
   watchProjectileImpacts() {
@@ -209,14 +209,6 @@ export class Authority {
       }, { targetKind: 'zombie', impactKind: 'direct' });
       if (off) this.offs.push(off);
     } catch (e) { this.log('projectile impact watch: ' + e.message); }
-  }
-
-  plantSunCost(codename) {
-    try {
-      const props = this.ctx.plants.getProps(codename);
-      const data = props?.objdata || props;
-      return Number(data?.SunCost) || 0;
-    } catch { return 0; }
   }
 
   onState(state) {

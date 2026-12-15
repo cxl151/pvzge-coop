@@ -143,7 +143,8 @@ export class MatchController extends Emitter {
 
   async playVisual(v) {
     const { authority, replica } = this;
-    const elapsed = v.handler === 'sandstorm' && Number.isFinite(v.at) ? () => {
+    const timed = v.handler === 'sandstorm' || (v.handler === 'bombardment' && v.phase === 'flight');
+    const elapsed = timed && Number.isFinite(v.at) ? () => {
       const source = authority || replica;
       if (!source?.running) return Infinity;
       const time = authority?.econ.t ?? replica?.playTime;
