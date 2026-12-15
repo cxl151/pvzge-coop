@@ -1,7 +1,7 @@
 // Lobby / room state machine. The room host owns the room state and pushes it to the guest.
 //   room -> (both ready) -> world -> (host confirms) -> match -> result -> room
 import { Emitter } from '../util/emitter.js';
-import { M, SIDES, otherSide, PROTOCOL_VERSION, MATCH_KINDS, RECONNECT_WINDOW_MS } from '../../../shared/protocol.js';
+import { M, SIDES, otherSide, isForfeit, PROTOCOL_VERSION, MATCH_KINDS, RECONNECT_WINDOW_MS } from '../../../shared/protocol.js';
 
 export { RECONNECT_WINDOW_MS };
 
@@ -120,7 +120,7 @@ export class LobbySession extends Emitter {
   }
 
   // Both players go straight into the level; each picks cards in the native seed chooser there
-  // (the zombie side's loadout reaches the authority as M.LOADOUT).
+  // (the zombie side's loadout reaches the referee as M.LOADOUT).
   confirmWorld() {
     this.changeWorld({ start: true });
   }
@@ -139,13 +139,17 @@ export class LobbySession extends Emitter {
     if (shouldStart !== true) { this.broadcast(); this.changed(); return; }
     if (!r.world || !this.isWorldEnabled(r.world)) return;
     r.phase = 'match';
+    r.hasStarted = true;
     r.matchId = Math.random().toString(36).slice(2, 10);
     r.result = null;
     r.refereeEnd = null;
     this.broadcast();
     const start = { k: M.START, matchId: r.matchId, world: r.world, hostSide: r.hostSide, testMode: r.testMode };
     // The rules stay on the host machine. The peer receives only the normal START.
-    this.link.sendPeer(start, this.getWorld(r.world));
+    if (this.link.sendPeer(start, this.getWorld(r.world)) === false) {
+      this.onLinkError({ failedStart: r.matchId });
+      return;
+    }
     this.emit('start', { ...start, side: this.mySide });
     this.changed();
   }
@@ -165,10 +169,20 @@ export class LobbySession extends Emitter {
   backToRoom({ force = false } = {}) {
     const r = this.room;
     if (!r?.isHost || !(r.phase === 'result' || (force && r.phase === 'match'))) return;
-    r.phase = 'room';
+    this.clearMatch();
     r.ready.host = r.ready.guest = false;
-    this.broadcast();
+    // Also release the local referee when the other player is still offline.
+    this.link.sendPeer({ k: M.ROOM, room: pickShared(r) });
     this.changed();
+  }
+
+  clearMatch() {
+    const r = this.room;
+    const previous = r.matchId;
+    Object.assign(r, { phase: 'room', matchId: null, result: null, refereeEnd: null, pendingExit: null });
+    this.disconnectedAt = null;
+    this.timers.clearTimeout(this.rejoinTimer);
+    if (previous) this.emit('matchClosed', previous);
   }
 
   // Either player may ask to go back to the room after a match; the host applies it.
@@ -184,7 +198,13 @@ export class LobbySession extends Emitter {
     if (!matchId || matchId !== r?.matchId) return false;
     const packet = { ...msg, matchId };
     if (msg.k === M.END) return false;
-    if (!r.hello || !r.dataOk) return false;
+    if (!r.dataOk) return false;
+    if (isForfeit(msg) && r.phase === 'match') {
+      // A host can always reach its own helper. A guest retries only on the same match.
+      if (r.isHost) return this.link.sendPeer(packet);
+      r.pendingExit = packet;
+    }
+    if (!r.hello) return false;
     return this.send(packet);
   }
 
@@ -223,7 +243,7 @@ export class LobbySession extends Emitter {
       r.names.guest = null;
       r.ready.guest = false;
       r.ready.host = false;
-      r.phase = 'room';
+      this.clearMatch();
       this.say(reason === 'leave' ? '对手离开了房间' : '对手断线了', 'warning');
     } else {
       this.room = null;
@@ -240,6 +260,11 @@ export class LobbySession extends Emitter {
   }
 
   onLinkError(e) {
+    if (e?.failedStart && this.room?.isHost && this.room.matchId === e.failedStart) {
+      this.backToRoom({ force: true });
+      this.say('对局未能开始，请确认对手已连接并重新准备。', 'error');
+      return;
+    }
     if (e?.for === 'join' || e?.code === 'connect') {
       this.joining = false;
       this.say('无法连接房间，请核对房主的 Wi-Fi 地址、热点设备隔离和助手防火墙权限。' + (e.message || ''), 'error');
@@ -257,7 +282,10 @@ export class LobbySession extends Emitter {
       // A disconnect verdict can reach the host through its local bridge while the guest is away.
       if ((r.hello || (r.isHost && msg.k === M.END)) && r.dataOk && msg.matchId && msg.matchId === r.matchId &&
           (r.phase === 'match' || (r.phase === 'result' && msg.k === M.END))) {
-        if (msg.k === M.END) r.refereeEnd = msg;
+        if (msg.k === M.END) {
+          r.refereeEnd = msg;
+          r.pendingExit = null;
+        }
         this.emit('match', msg);
       }
       return;
@@ -272,7 +300,7 @@ export class LobbySession extends Emitter {
         if (r.isHost) {
           r.names.guest = name;
           const sameMatch = r.dataOk && msg.matchId && msg.matchId === r.matchId;
-          if (sameMatch && (r.phase === 'match' || r.phase === 'result' || r.refereeEnd)) {
+          if (sameMatch && (r.phase === 'match' || r.phase === 'result')) {
             this.send({ k: M.START, matchId: r.matchId, world: r.world, hostSide: r.hostSide, testMode: r.testMode, resume: true });
             if (!r.refereeEnd) this.emit('peerBack');
           }
@@ -287,6 +315,7 @@ export class LobbySession extends Emitter {
       case M.ROOM:
         if (r.isHost) return;
         if (r.refereeEnd && msg.room?.matchId === r.matchId && msg.room.phase === 'match') return;
+        if (msg.room?.phase === 'room' || (r.matchId && r.matchId !== msg.room?.matchId)) this.clearMatch();
         Object.assign(r, pickShared(msg.room), { isHost: false });
         this.changed();
         return;
@@ -309,11 +338,16 @@ export class LobbySession extends Emitter {
       case M.START:
         if (r.isHost || !r.hello || !r.dataOk || (msg.resume && msg.matchId !== r.matchId)) return;
         if (!msg.resume || r.phase !== 'result') r.phase = 'match';
-        if (!msg.resume) { r.result = null; r.refereeEnd = null; }
+        if (!msg.resume) { r.result = null; r.refereeEnd = null; r.pendingExit = null; }
         r.matchId = msg.matchId;
         r.world = msg.world;
         r.hostSide = msg.hostSide;
         r.testMode = msg.testMode === true;
+        if (msg.resume && r.pendingExit?.matchId === r.matchId) {
+          this.send(r.pendingExit);
+          this.changed();
+          return;
+        }
         this.emit(msg.resume ? 'resume' : 'start', { ...msg, testMode: r.testMode, side: this.mySide });
         if (msg.resume && !r.refereeEnd) this.emit('peerBack');
         this.changed();
@@ -335,7 +369,7 @@ export class LobbySession extends Emitter {
     if (r?.isHost && r.phase === 'room' && r.peer && r.hello && r.dataOk && r.ready.host && r.ready.guest) {
       r.phase = 'world';
       r.world = r.world || this.defaultWorld;
-      if (r.matchId == null && r.peerTestMode && this.initialTestMode) r.testMode = true;
+      if (!r.hasStarted && r.peerTestMode && this.initialTestMode) r.testMode = true;
     }
   }
 

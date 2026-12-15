@@ -61,7 +61,7 @@
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower'`、攻击者生命 ID `source`、`position: [lane, boardX]`。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
 | `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，海盗炮 `{handler: 'bombardment', cells: [lane, col][], replayUntil}`。表示一次视觉事件。 |
-| `snap` | 房主助手 → 两端 | `baseline, ready, econ, ents, sceneItems, mowers, mowerFrames, sunDrops`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
+| `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
 
 ### 放置坐标、回执和经济字段
@@ -109,7 +109,9 @@ type EntityTuple = [
 
 | 字段 | 结构 | 语义 |
 | --- | --- | --- |
-| `ready` | `boolean` | 权威端卡组就绪，用作 `begin` 的补充入口。 |
+| `ready` | `boolean` | 房主助手已收到原生草坪就绪事件和僵尸卡组，可以开始计时。 |
+| `botLawn` | `boolean` | 草坪由联调机器人模拟。 |
+| `scannedZombies` | `boolean` | 为 `false` 时，扫描不完整，不能据此认定僵尸死亡。 |
 | `deaths` | `removed[]` | 最近 1 秒的僵尸死亡，最多 96 条，按生命 ID 去重补播。 |
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull][]` | 当前被 PvP 迷雾覆盖的格子，`null` 表示无限时长。空数组表示撤去当前覆盖。 |
@@ -139,7 +141,7 @@ type EntityTuple = [
 | `spawns.spawn({kind, type, at: {laneIndex, columnIndex}})` | 生成副本、药水和备用生成。成功时返回 `entities`，失败时可读取 `reason`。 |
 | `entities.list(query)`、`listInCell(lane, col, query)`、`watch(query, fn, options)`、`watchDeath(fn)` | 查询当前存活对象、检查目标格，订阅植物、墓碑增删和原生死亡。 |
 | `EntityHandle.snapshot/isAlive/damage/heal/eliminate/moveToCell` | 采样、调整副本和备用格移动。读血量使用 `health.totalCurrent`，扣血通过 `{flash: false, armorProtection: true}`。 |
-| `levels.onLevelLoaded(fn)`、`game.getState()`、`game.watchState(fn, options)` | 识别关卡载入、运行和原生胜负。 |
+| `levels.onLevelLoaded(fn)`、`game.getState()`、`game.watchState(fn, options)` | 识别关卡载入、运行和僵尸进屋，由助手确认胜负。 |
 | `clock.onTick(fn)`、`runtime.setInterval(fn, ms)`、`runtime.onDispose(cleanup)` | 用游戏时间驱动原生效果和插值，经济由助手时钟驱动，用定时器持续发快照，卸载时释放监听。 |
 | `player.setSun(value)`、`player.setPlantFood(value)` | 植物方设置初始阳光。僵尸方借用同一原生界面，显示脑子和场景资源。 |
 | `controls.definePanel(...)`、`ui.toast(...)`、`log.info/warn(...)` | 大厅和诊断入口、状态提示和日志。 |
@@ -191,7 +193,7 @@ type EntityTuple = [
 | 回调 | 约定 |
 | --- | --- |
 | `use(items, card, lane, col)` | 原生草坪执行效果，返回或异步返回 `{ok, reason?, visual?, snapshot?}`，可附业务结果。`card` 已合并选项。处理器可以调用 `items.visual(visual)` 通知两边播放。成功时可用 `snapshot: true` 请求立即下发快照。 |
-| `visual(engine, payload, textures)` | 播放一次视觉效果。返回布尔值或其 Promise。`true` 表示已处理，`false` 交给 HUD。带 `visual` 的成功返回也能发 `item` 事件，权威原生效果已经发生时只向副本发送该事件。 |
+| `visual(engine, payload, textures, elapsed)` | 播放一次视觉效果。`elapsed` 可选，返回自事件开始经过的对局秒数。返回布尔值或其 Promise，`true` 表示已处理，`false` 交给 HUD。原生效果已经发生时只在副本回放。 |
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
 

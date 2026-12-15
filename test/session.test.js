@@ -27,6 +27,61 @@ function linkPair() {
 
 const timers = { setInterval: () => 0, clearInterval: () => {}, setTimeout: () => 0, clearTimeout: () => {} };
 
+function playingPair(t) {
+  const { a, b, flush } = linkPair();
+  const host = new LobbySession(a, { dataHash: 'h', timers });
+  const guest = new LobbySession(b, { dataHash: 'h', timers });
+  t.after(() => { host.dispose(); guest.dispose(); });
+  host.hostRoom('test');
+  guest.joinRoom({ address: '127.0.0.1' }); flush();
+  host.setReady(true); guest.setReady(true); flush();
+  host.confirmWorld(); flush();
+  return { host, guest, a, b, flush, matchId: host.room.matchId };
+}
+
+test('returning to the room clears both terminals and rejects an old reconnect', t => {
+  const { host, guest, a, flush, matchId } = playingPair(t);
+  for (const session of [host, guest]) {
+    const msg = { k: M.END, matchId, winner: 'plant', reason: 'timer' };
+    session.onPeer(msg);
+    session.finishMatch(msg, { confirmed: true });
+  }
+  host.backToRoom(); flush();
+  for (const session of [host, guest]) {
+    assert.equal(session.room.matchId, null);
+    assert.equal(session.room.refereeEnd, null);
+    assert.equal(session.room.result, null);
+  }
+  a.emit('peer', { k: M.HELLO, protocol: PROTOCOL_VERSION, dataHash: 'h', matchId });
+  assert.ok(!a.sent.some(m => m.k === M.START && m.resume));
+});
+
+test('offline guest exit shows an unconfirmed result and retries only on the matching START', t => {
+  const { host, guest, a, b, matchId } = playingPair(t);
+  const engine = { cc: {}, sceneName: () => 'map' };
+  const match = new MatchController({ ctx: fakeGame().ctx, engine, session: guest, tables: {}, log() {} });
+  t.after(() => match.dispose());
+  match.state = { phase: 'running', matchId, side: 'zombie' };
+  a.emit('peerClose', 'timeout');
+  b.emit('peerClose', 'timeout');
+  match.checkLeftLevel();
+  assert.equal(match.state.phase, 'ended');
+  assert.equal(match.state.resultConfirmed, false);
+  const exits = () => b.sent.filter(m => m.op === 'left');
+  assert.equal(exits().length, 0);
+  assert.equal(host.sendMatch({ k: M.CMD, op: 'left', seq: 0 }), true);
+  assert.equal(a.sent.at(-1).matchId, matchId);
+  b.emit('peerOpen', { role: 'guest' });
+  guest.onPeer({ k: M.HELLO, dataHash: 'h', protocol: PROTOCOL_VERSION });
+  guest.onPeer({ k: M.START, resume: true, matchId: 'other' });
+  assert.equal(exits().length, 0);
+  guest.onPeer({ k: M.START, resume: true, matchId, hostSide: 'plant' });
+  assert.equal(exits().length, 1);
+  guest.onPeer({ k: M.END, winner: 'plant', matchId, reason: 'left' });
+  assert.equal(guest.room.pendingExit, null);
+  assert.equal(match.state.resultConfirmed, true);
+});
+
 test('full lobby flow: host, join, ready, world, start, result, back to room', () => {
   const { a, b, flush } = linkPair();
   const host = new LobbySession(a, { name: '甲', dataHash: 'h1', timers });

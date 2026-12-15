@@ -1,7 +1,8 @@
 // Mirrors the referee's accepted board, reports unexpected local deaths and native pause changes,
 // and pulls health/position back in line on every snapshot. Native entities the authority does not know
 // (summons from the local simulation) are removed after a short grace period.
-import { M, SNAPSHOT_MS, unpackEntity } from '../../../shared/protocol.js';
+import { M, SNAPSHOT_MS, unpackEntity, isZombieLife } from '../../../shared/protocol.js';
+import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -17,6 +18,7 @@ export class Replica {
     this.onVisual = onVisual;
     this.ctx = ctx;
     this.engine = engine;
+    this.pause = new MatchPause(engine, send);
     this.send = send;
     this.log = log;
     this.trace = trace;
@@ -50,18 +52,16 @@ export class Replica {
       // remove() forgets the mapping before playing a confirmed death. Do not echo it.
       if (this.running && id && !this.retired.has(id)) this.send({ k: M.NATIVE, event: 'death', id });
     });
-    this.paused = false;
+    this.pause.start(this.ctx);
     this.offMotion = this.ctx.clock?.onTick?.(({ deltaSeconds, paused }) => {
-      if (!!paused !== this.paused) {
-        this.paused = !!paused;
-        this.send({ k: M.NATIVE, event: 'pause', paused: this.paused });
-      }
-      this.advanceMotion(paused || this.peerPaused ? 0 : deltaSeconds);
+      this.pause.sample(paused);
+      this.advanceMotion(this.pause.held ? 0 : deltaSeconds);
     });
   }
   stop() {
     for (const msg of this.timeline) if (msg.k === M.REMOVED) this.applyFrame(msg);
     this.running = false;
+    this.pause.stop();
     this.offDeath?.();
     this.offDeath = null;
     this.offMotion?.();
@@ -378,12 +378,12 @@ export class Replica {
     const present = msg.entities ?? decodeEntities(msg);
     for (const e of present.values()) this.applyEntity(e, now);
     for (const [remoteId, entry] of [...this.byRemote]) {
-      if (msg.scannedZombies === false && remoteId.startsWith('z:')) continue;
+      if (msg.scannedZombies === false && isZombieLife(remoteId)) continue;
       if (!present.has(remoteId) && (msg.baseline || now - entry.lastSeen > MISSING_GRACE_MS)) this.remove(remoteId);
     }
     if (msg.baseline) {
       for (const id of this.pending.keys()) {
-        if (msg.scannedZombies === false && id.startsWith('z:')) continue;
+        if (msg.scannedZombies === false && isZombieLife(id)) continue;
         if (!present.has(id) && !this.pendingRemovals.has(id)) this.pendingRemovals.set(id, MISSING_FROM_BASELINE);
       }
     }
@@ -414,8 +414,8 @@ export class Replica {
 
   onMessage(msg) {
     if (msg.k === M.ACK) { this.onAck(msg); return; }
-    if (msg.k === M.PAUSE) { this.peerPaused = msg.paused; return; }
     if (!this.running) return;
+    if (msg.k === M.PAUSE) { this.pause.setPeer(msg.paused); return; }
     if (msg.k === M.BEGIN) { if (msg.econ) this.econ = msg.econ; return; }
     const timed = Number.isSafeInteger(msg.frame) && Number.isFinite(msg.at);
     if (timed && msg.frame <= this.latestFrame) {
@@ -524,7 +524,7 @@ export class Replica {
         this.positionAtImpact(msg.source ?? id, msg.position, msg.at);
         this.trace('removed', { id, frame: msg.frame, at: msg.at, playTime: this.playTime,
           position: msg.position, effect: msg.effect, animation: msg.animation });
-        if (id.startsWith('z:') || this.pending.get(id)?.kind === 'zombie') this.retired.add(id);
+        if (isZombieLife(id) || this.pending.get(id)?.kind === 'zombie') this.retired.add(id);
         if (this.pending.has(id)) this.pendingRemovals.set(id, msg);
         this.remove(id, msg);
         break;

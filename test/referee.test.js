@@ -9,6 +9,27 @@ import { Replica } from '../mod/src/game/replica.js';
 import { M } from '../shared/protocol.js';
 import { fakeGame, flush } from './fakeGame.js';
 
+test('same-named single-shot plant actions restart once per action id', t => {
+  const previous = globalThis.System;
+  t.after(() => { globalThis.System = previous; });
+  const state = { name: 'Shoot', totalTime: 1, currentTime: .9 };
+  const plays = [];
+  const body = {
+    db: { armature: () => ({ animation: { animationNames: ['Shoot'], lastAnimationState: state } }) },
+    playAnimation(name, times, fade, progress) { plays.push([name, progress]); state.currentTime = progress; },
+  };
+  globalThis.System = { get: () => ({ PlantPool: { cm: {}, pool: () => [{ uuid: 'p', body }] } }) };
+  const engine = createEngine({});
+  const sample = (id, progress) => engine.syncPlantAnimation('p', ['Shoot', id, 1, progress, 1]);
+  sample(1, 0);
+  sample(1, .6);
+  assert.equal(state.currentTime, .6);
+  sample(2, 0);
+  sample(2, .3);
+  assert.deepEqual(plays, [['Shoot', 0], ['Shoot', 0]]);
+  assert.equal(state.currentTime, .3);
+});
+
 const world = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([key, file]) =>
   [key, fs.readFileSync(new URL('../mod/' + file, import.meta.url), 'utf8')]))).world('egypt');
 
@@ -23,6 +44,102 @@ function setup(t, hostSide = 'zombie') {
   fromZombie({ k: M.LOADOUT, zombies: ['mummy'] });
   return { ref, plant, zombie, fromPlant, fromZombie };
 }
+
+test('offline host exit settles immediately, stops timers and replays the verdict after reconnect', t => {
+  const { ref, plant, zombie, fromPlant, fromZombie } = setup(t);
+  ref.startClock();
+  ref.disconnect();
+  fromPlant({ k: M.CMD, op: 'left' });
+  assert.equal(ref.terminal, null);
+  fromZombie({ k: M.CMD, op: 'left' });
+  assert.equal(ref.clock, null);
+  assert.equal(ref.timeout, null);
+  assert.equal(zombie.at(-1).winner, 'plant');
+  assert.equal(zombie.at(-1).reason, 'left');
+  assert.equal(plant.length, 0);
+  ref.resume();
+  assert.deepEqual(plant.at(-1), zombie.at(-1));
+});
+
+test('unknown deaths, repeated local reports and malformed replay timestamps are ignored', t => {
+  const { ref, plant, zombie, fromPlant, fromZombie } = setup(t);
+  fromPlant({ k: M.NATIVE, event: 'ready' });
+  fromPlant({ k: M.NATIVE, event: 'death', id: 'unknown', frame: 99 });
+  fromPlant({ k: M.ITEM, frame: 1, replayUntil: 4 });
+  assert.equal(ref.visuals.size, 0);
+  fromPlant({ k: M.SPAWNED, e: ['p', 'plant'], frame: 2 });
+  for (let i = 0; i < 10; i++) {
+    fromZombie({ k: M.NATIVE, event: 'death', id: 'p' });
+    fromPlant({ k: M.SNAP, ents: [['p', 'plant']], frame: 3 + i });
+  }
+  assert.equal(plant.filter(m => m.k === M.RESYNC).length, 1);
+  for (const frame of [13, 14]) fromPlant({ k: M.NATIVE, event: 'death', id: 'p', frame });
+  assert.deepEqual(zombie.filter(m => m.k === M.REMOVED).map(m => m.id), ['p']);
+});
+
+test('a stale pause expires, with renewals tracked separately for each player', t => {
+  const { ref, fromPlant, fromZombie } = setup(t);
+  fromPlant({ k: M.NATIVE, event: 'ready' });
+  const pause = { k: M.NATIVE, event: 'pause', paused: true };
+  fromPlant(pause);
+  fromZombie(pause);
+  ref.tick(5);
+  fromPlant(pause);
+  ref.tick(4);
+  assert.deepEqual([...ref.paused.keys()], ['plant']);
+  assert.equal(ref.econ.t, 0);
+  ref.tick(5);
+  ref.tick(.1);
+  assert.equal(ref.econ.t, .1);
+});
+
+test('overlapping native pauses hold both scenes, even when game ticks stop', t => {
+  const make = () => {
+    const game = fakeGame();
+    const reports = [];
+    const engine = {
+      paused: false,
+      isPaused() { return this.paused; },
+      holdPlantStart() {
+        if (this.paused) return;
+        this.paused = true;
+        return () => { this.paused = false; };
+      },
+    };
+    return { game, reports, options: { world, ctx: game.ctx, engine, send: m => {
+      if (m.event === 'pause') reports.push(m.paused);
+    } } };
+  };
+  const a = make(), b = make();
+  const lawn = new NativeLawn(a.options), replica = new Replica(b.options);
+  t.after(() => { lawn.stop(); replica.stop(); });
+  lawn.begin();
+  lawn.onMessage({ k: M.BEGIN });
+  replica.begin();
+  for (const side of [a, b]) {
+    side.options.engine.paused = true;
+    side.game.interval();
+    assert.deepEqual(side.reports, [true]);
+  }
+  for (const side of [lawn, replica]) side.onMessage({ k: M.PAUSE, paused: true });
+  a.options.engine.paused = false;
+  a.game.interval();
+  assert.equal(a.options.engine.paused, true);
+  assert.deepEqual(a.reports, [true, false]);
+  replica.onMessage({ k: M.PAUSE, paused: false });
+  assert.equal(b.options.engine.paused, true);
+  b.options.engine.paused = false;
+  b.game.interval();
+  assert.deepEqual(b.reports, [true, false]);
+  lawn.onMessage({ k: M.PAUSE, paused: false });
+  assert.equal(a.options.engine.paused, false);
+  replica.onMessage({ k: M.PAUSE, paused: true });
+  b.game.interval();
+  assert.equal(b.options.engine.paused, true);
+  assert.deepEqual(b.reports, [true, false]);
+  replica.stop();
+  assert.equal(b.options.engine.paused, false);
+});
 
 test('the host referee owns the clock, card validation, refunds, retries and final result', t => {
   const { ref, plant, zombie, fromPlant, fromZombie } = setup(t);

@@ -4,7 +4,17 @@ import { SIDES } from '../../../shared/protocol.js';
 
 const SIDE_TEXT = { plant: '植物方', zombie: '僵尸方' };
 const SIDE_ICON = { plant: '🌻', zombie: '🧟' };
-const REASON = { timer: '植物方守满了时间', house: '僵尸攻进了房子', native: '关卡结束', surrender: '一方认输', disconnect: '对手断线超时', left: '一方退出了关卡' };
+const REASON = { timer: '植物方守满了时间', house: '僵尸攻进了房子', surrender: '一方认输', disconnect: '对手断线超时', left: '一方退出了关卡' };
+
+export function parseJoinAddress(value) {
+  const match = /^(\[[\da-f:.]+\]|[\w.-]+)(?::(\d{1,5}))?$/i.exec(value.trim());
+  if (!match) return null;
+  const [, address, rawPort] = match;
+  const port = rawPort ? Number(rawPort) : undefined;
+  if (port != null && (port < 1 || port > 65535)) return null;
+  try { new URL(`ws://${address}`); } catch { return null; }
+  return { address, port };
+}
 
 export class PvpApp {
   constructor({ overlay, session, link, match, tables, log, exitLevel = () => false }) {
@@ -63,8 +73,9 @@ export class PvpApp {
         break;
       }
       case 'joinAddress': {
-        const [address, port] = this.inputs.address.trim().split(':');
-        if (address) s.joinRoom({ address, port: Number(port) || undefined, name: address });
+        const target = parseJoinAddress(this.inputs.address);
+        if (target) s.joinRoom({ ...target, name: target.address });
+        else s.say('请填写有效的房主地址，例如 192.168.1.23:47802 或 [::1]:47802。', 'error');
         break;
       }
       case 'leave':
@@ -175,7 +186,7 @@ export class PvpApp {
         <button class="btn" data-action="host">创建房间</button></div>
       <h2>加入房间</h2>
       <div class="rooms">${list}</div>
-      <div class="row" style="margin-top:10px"><input class="field grow" data-input="address" data-enter="joinAddress" value="${esc(this.inputs.address)}" placeholder="或输入房主 IP，例如 192.168.1.23">
+      <div class="row" style="margin-top:10px"><input class="field grow" data-input="address" data-enter="joinAddress" value="${esc(this.inputs.address)}" placeholder="房主 IP（可带端口），如 192.168.1.23:47802">
         <button class="btn secondary" data-action="joinAddress">直接加入</button></div>
       <div class="row" style="margin-top:16px"><button class="btn secondary" data-action="back">← 返回</button>
         <button class="btn secondary" data-action="refresh">重新搜索</button></div>`);

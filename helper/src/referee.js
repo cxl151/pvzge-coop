@@ -1,6 +1,6 @@
 // One referee per match, in the hosting helper. Sender identity comes from the
 // local bridge / guest socket, never from a side or winner supplied by a mod.
-import { M, SIDES, otherSide, RECONNECT_WINDOW_MS } from '../../shared/protocol.js';
+import { M, SIDES, otherSide, isForfeit, isZombieLife, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
 import { MatchEconomy } from '../../mod/src/match/economy.js';
 
 const { PLANT, ZOMBIE } = SIDES;
@@ -13,15 +13,16 @@ export class Referee {
     this.deliver = deliver;
     this.econ = new MatchEconomy(world, {}, { testMode });
     this.ready = false;
-    this.paused = new Set();
+    this.paused = new Map();
     this.commands = new Map();
     this.pendingItems = new Set();
     this.live = new Map();
     this.missing = new Set();
     this.localDeaths = new Set();
+    this.lastResync = -Infinity;
     this.retired = new Set();
     this.recentDeaths = [];
-    this.credited = new Set();
+    this.creditablePlants = new Set();
     this.visuals = new Map();
     this.frame = 0;
     this.sample = 0;
@@ -30,13 +31,40 @@ export class Referee {
   }
 
   both(packet) {
+    if (this.away) return this.deliver(this.hostSide, packet);
     this.deliver(PLANT, packet);
     this.deliver(ZOMBIE, packet);
   }
 
+  startClock() {
+    if (this.clock || this.terminal) return;
+    this.lastTick = performance.now();
+    this.clock = setInterval(() => this.syncClock(), SNAPSHOT_MS);
+  }
+
+  syncClock() {
+    if (!this.clock) return;
+    const now = performance.now();
+    const seconds = (now - this.lastTick) / 1000;
+    this.lastTick = now;
+    this.tick(seconds);
+  }
+
+  fromLink(local, packet) {
+    this.syncClock();
+    this.receive(local ? this.hostSide : otherSide(this.hostSide), packet);
+  }
+
   // Only the helper advances the match clock. Native pause reports cannot add time.
   tick(seconds) {
-    if (!this.ready || this.terminal || this.away || this.paused.size) return;
+    if (!this.ready || this.terminal || this.away) return;
+    if (this.paused.size) {
+      for (const [side, remaining] of this.paused) {
+        if (remaining <= seconds) this.setPause(side, false);
+        else this.paused.set(side, remaining - seconds);
+      }
+      return;
+    }
     this.econ.tick(seconds);
     if (this.econ.timeLeft <= 0) this.finish(PLANT, 'timer');
   }
@@ -49,10 +77,12 @@ export class Referee {
 
   resume() {
     clearTimeout(this.timeout);
+    this.syncClock();
     this.away = false;
     if (this.terminal) return this.both(this.terminal);
-    this.paused.clear();
-    this.both({ k: M.PAUSE, paused: false });
+    for (const side of [PLANT, ZOMBIE]) {
+      this.deliver(side, { k: M.PAUSE, paused: this.paused.has(otherSide(side)) });
+    }
     if (this.ready) this.begin();
     this.deliver(PLANT, { k: M.RESYNC });
     for (const request of this.commands.values()) {
@@ -60,7 +90,11 @@ export class Referee {
     }
   }
 
-  close() { clearTimeout(this.timeout); }
+  close() {
+    clearTimeout(this.timeout);
+    clearInterval(this.clock);
+    this.timeout = this.clock = null;
+  }
 
   begin() {
     this.ready = true;
@@ -68,10 +102,11 @@ export class Referee {
   }
 
   receive(side, msg) {
-    if (this.terminal || this.away || msg.matchId !== this.matchId) return;
-    if (msg.k === M.CMD && (msg.op === 'surrender' || msg.op === 'left')) {
+    if (this.terminal || msg.matchId !== this.matchId) return;
+    if (isForfeit(msg) && (!this.away || side === this.hostSide)) {
       return this.finish(otherSide(side), msg.op);
     }
+    if (this.away) return;
     if (msg.k === M.NATIVE) return this.observe(side, msg);
     if (side === ZOMBIE) {
       if (msg.k === M.LOADOUT && !this.hasCards && Array.isArray(msg.zombies)) {
@@ -85,25 +120,30 @@ export class Referee {
     if (BOARD.has(msg.k) && this.lawnReady) this.board(msg);
   }
 
+  setPause(side, paused) {
+    if (!this.ready || typeof paused !== 'boolean') return;
+    const previous = this.paused.has(side);
+    // A lost resume must not leave an otherwise healthy connection frozen forever.
+    if (paused) this.paused.set(side, (PEER_TIMEOUT_MS + PAUSE_REFRESH_MS) / 1000);
+    else this.paused.delete(side);
+    if (paused !== previous) this.deliver(otherSide(side), { k: M.PAUSE, paused });
+  }
+
   observe(side, msg) {
-    if (msg.event === 'pause') {
-      if (!this.ready || typeof msg.paused !== 'boolean' || this.paused.has(side) === msg.paused) return;
-      if (msg.paused) this.paused.add(side);
-      else this.paused.delete(side);
-      this.deliver(otherSide(side), { k: M.PAUSE, paused: msg.paused });
-      return;
-    }
+    if (msg.event === 'pause') return this.setPause(side, msg.paused);
     if (msg.event === 'death') {
-      if (!this.lawnReady || typeof msg.id !== 'string' || this.retired.has(msg.id)) return;
-      if (msg.id.startsWith('z:') && !this.live.has(msg.id)) return;
+      if (!this.lawnReady || !this.live.has(msg.id)) return;
       if (side === PLANT) {
         if (!this.acceptSample(msg)) return;
         this.remove(msg);
-      } else if (this.live.has(msg.id)) {
+      } else if (!this.localDeaths.has(msg.id)) {
         // A local disappearance can be a real death or an early model recycle.
         // Corroborate against the next native scan before committing a verdict.
         this.localDeaths.add(msg.id);
-        if (this.localDeaths.size === 1) this.deliver(PLANT, { k: M.RESYNC });
+        if (this.localDeaths.size === 1 && this.econ.t - this.lastResync >= SNAPSHOT_MS / 1000) {
+          this.lastResync = this.econ.t;
+          this.deliver(PLANT, { k: M.RESYNC });
+        }
       }
       return;
     }
@@ -114,9 +154,8 @@ export class Referee {
       if (this.hasCards) this.begin();
     } else if (this.ready && msg.event === 'house') {
       this.finish(ZOMBIE, 'house');
-    } else if (this.ready && msg.event === 'plantKilled' && typeof msg.id === 'string' &&
-        !this.credited.has(msg.id) && Number.isFinite(msg.cost) && msg.cost >= 0) {
-      this.credited.add(msg.id);
+    } else if (this.ready && msg.event === 'plantKilled' && Number.isFinite(msg.cost) && msg.cost >= 0 &&
+        this.creditablePlants.delete(msg.id)) {
       this.econ.onPlantKilled(msg.cost);
     }
   }
@@ -170,7 +209,7 @@ export class Referee {
     this.localDeaths.delete(id);
     const packet = { k: M.REMOVED, id, frame: ++this.frame, at: this.econ.t,
       effect, source, position, mower, direction, flags, animation };
-    if (id.startsWith('z:')) {
+    if (isZombieLife(id)) {
       this.retired.add(id);
       this.recentDeaths.push(packet);
       if (this.recentDeaths.length > 96) this.recentDeaths.shift();
@@ -193,29 +232,31 @@ export class Referee {
   }
 
   board(msg) {
-    if (!this.acceptSample(msg)) return;
     const { k, id } = msg;
     const at = this.econ.t;
     const valid = e => Array.isArray(e) && typeof e[0] === 'string' && !this.retired.has(e[0]);
+    if (k === M.ITEM && msg.replayUntil != null &&
+        (!Number.isFinite(msg.replayUntil) || !Number.isFinite(msg.at) || msg.replayUntil < msg.at ||
+         !Number.isFinite(msg.replayUntil - msg.at))) return;
+    if (!this.acceptSample(msg)) return;
     if (k === M.SNAP || k === M.MOVED) {
       if (!Array.isArray(msg.ents)) return;
       msg = { ...msg, ents: msg.ents.filter(valid) };
-      if (k === M.SNAP && msg.scannedZombies !== false) this.reconcile(msg.ents);
-      for (const e of msg.ents) this.live.set(e[0], e[1]);
     } else if (k === M.SPAWNED || k === M.IMPACT) {
       if (!valid(msg.e)) return;
       this.live.set(msg.e[0], msg.e[1]);
-      if (k === M.SPAWNED && msg.e[1] === 'plant') this.credited.delete(msg.e[0]);
+      if (k === M.SPAWNED && msg.e[1] === 'plant') this.creditablePlants.add(msg.e[0]);
     } else if (k === M.ANIMATION) {
       if (typeof id !== 'string' || this.retired.has(id)) return;
     }
-    const packet = { ...msg, frame: ++this.frame, at };
+    const packet = { ...msg, at };
     delete packet.matchId;
     if (k === M.ITEM) {
       if (Number.isFinite(msg.replayUntil)) packet.replayUntil = at + (msg.replayUntil - msg.at);
       this.visuals.set(msg.frame, packet);
     }
     if (k === M.SNAP) {
+      if (msg.scannedZombies !== false) this.reconcile(msg.ents);
       if (this.econ.rules.lawnmower && Array.isArray(msg.mowers)) {
         msg.mowers.slice(0, 5).forEach((idle, i) => {
           if (this.mowers?.[i] && idle === false) this.econ.onMowerTriggered();
@@ -234,12 +275,24 @@ export class Referee {
       }
       for (const [key, visual] of this.visuals) if (at - visual.at > 5) this.visuals.delete(key);
     }
+    if (k === M.SNAP || k === M.MOVED) for (const [entityId, kind] of msg.ents) {
+      if (kind === 'plant' && !this.live.has(entityId)) this.creditablePlants.add(entityId);
+      this.live.set(entityId, kind);
+    }
+    // Reconciliation can publish removals before this snapshot.
+    packet.frame = ++this.frame;
     this.both(packet);
   }
 
   finish(winner, reason) {
     if (this.terminal) return;
     this.close();
+    // A reservation is not a completed action. Cancel before copying the final stats.
+    for (const request of this.commands.values()) {
+      if (request.execute) this.econ.refund(request.card);
+    }
+    this.pendingItems.clear();
+    this.commands.clear();
     this.terminal = { k: M.END, winner, reason, t: Math.round(this.econ.t), stats: { ...this.econ.stats } };
     this.both(this.terminal);
   }

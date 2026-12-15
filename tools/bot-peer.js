@@ -160,7 +160,7 @@ function playPlant(start) {
   let previous = performance.now();
   loop = setInterval(() => {
     const now = performance.now();
-    if (native.ready && !native.peerPaused && session.room?.peer) lawn.step(Math.min((now - previous) / 1000, .25));
+    if (native.ready && !native.pause.held && session.room?.peer) lawn.step(Math.min((now - previous) / 1000, .25));
     previous = now;
   }, 50);
   return () => { clearInterval(loop); off(); onBack(); native.stop(); };

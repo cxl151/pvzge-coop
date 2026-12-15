@@ -58,16 +58,10 @@ export function startHelper(opts = {}) {
   // whose CSP blocks 127.0.0.1). Both are { kind, send(text), alive() }.
   let client = null;
   const toMod = msg => { if (client && client.alive()) client.send(encode(msg)); };
-  let referee, clock, lastTick;
+  let referee;
   const stopMatch = () => {
-    clearInterval(clock);
     referee?.close();
     referee = null;
-  };
-  const tick = () => {
-    const now = performance.now();
-    referee.tick((now - lastTick) / 1000);
-    lastTick = now;
   };
   const startMatch = (start, world) => {
     if (!world?.rules || world.id !== start.world || !Object.values(SIDES).includes(start.hostSide)) {
@@ -75,20 +69,21 @@ export function startHelper(opts = {}) {
     }
     stopMatch();
     const { matchId, hostSide, testMode } = start;
-    referee = new Referee({ matchId, hostSide, world, testMode, deliver(side, msg) {
+    const next = new Referee({ matchId, hostSide, world, testMode, deliver(side, msg) {
       const data = { ...msg, matchId };
       if (side === hostSide) toMod({ t: C.PEER, data });
-      else if (!referee.away) lan.send(encode(data));
+      else lan.send(encode(data));
     } });
-    lastTick = performance.now();
-    clock = setInterval(tick, 100);
+    sendToPeer(start);
+    referee = next;
+    referee.startClock();
   };
+  function sendToPeer(data) {
+    if (!lan.send(encode(data))) throw Object.assign(new Error('no peer'), { code: 'no-peer' });
+  }
   function arbitrate(data, local) {
     if (!lan.room || !MATCH_KINDS.has(data?.k)) return false;
-    if (referee) {
-      tick();
-      referee.receive(local ? referee.hostSide : otherSide(referee.hostSide), data);
-    }
+    referee?.fromLink(local, data);
     return true;
   }
   const dropClient = (endpoint, why) => {
@@ -101,7 +96,11 @@ export function startHelper(opts = {}) {
   const onModText = async text => {
     const msg = decode(text);
     if (!msg || typeof msg.t !== 'string' || msg.t === 'beat') return;
-    try { await handle(msg); } catch (e) { toMod({ t: C.ERROR, code: e.code || 'failed', message: e.message, for: msg.t }); }
+    try { await handle(msg); } catch (e) {
+      const failedStart = msg.data?.k === M.START && !msg.data.resume;
+      toMod({ t: C.ERROR, code: e.code || 'failed', message: e.message, for: msg.t,
+        ...(failedStart ? { failedStart: msg.data.matchId } : {}) });
+    }
   };
 
   let bridge = null;
@@ -215,9 +214,13 @@ export function startHelper(opts = {}) {
       case C.SEND: {
         if (arbitrate(msg.data, true)) return;
         const start = lan.room && msg.data?.k === M.START;
-        if (start && !msg.data.resume) startMatch(msg.data, msg.world);
+        if (start && !msg.data.resume) return startMatch(msg.data, msg.world);
         if (start && msg.data.resume && referee?.matchId !== msg.data.matchId) throw new Error('对局已失效');
-        if (!lan.send(encode(msg.data))) throw Object.assign(new Error('no peer'), { code: 'no-peer' });
+        if (lan.room && msg.data?.k === M.ROOM && msg.data.room?.phase === 'room') {
+          stopMatch();
+          if (!lan.peer) return;
+        }
+        sendToPeer(msg.data);
         if (start && msg.data.resume) referee.resume();
         return;
       }

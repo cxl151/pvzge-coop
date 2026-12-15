@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import WebSocket from 'ws';
 import { startHelper } from '../helper/src/index.js';
+import { Referee } from '../helper/src/referee.js';
 import { HelperClient } from '../mod/src/net/helperClient.js';
 import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
@@ -74,5 +75,41 @@ test('real helper sockets, swapped sides, placement, reconnect, death and confir
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'verdict');
   assert.deepEqual(host.match.state.result, guest.match.state.result);
   assert.equal(host.match.state.result.stats.zombiesPlaced, 1);
+  assert.equal(host.match.state.result.winner, 'zombie');
+});
+
+test('a failed START creates no ticking referee and releases the failed match', async t => {
+  const host = await player(t, 47960, 47962);
+  const clock = t.mock.method(Referee.prototype, 'startClock');
+  host.session.hostRoom('test');
+  await until(() => host.session.room.hosting, 'room');
+  // Simulate the socket disappearing just before the host sends START.
+  Object.assign(host.session.room, { phase: 'world', world: 'egypt', peer: true, hello: true });
+  host.session.confirmWorld();
+  await until(() => host.session.room.phase === 'room', 'failed start rollback');
+  assert.equal(clock.mock.callCount(), 0);
+  assert.equal(host.session.room.matchId, null);
+  assert.equal(host.match.active, false);
+});
+
+test('the local host can quit a level while the guest socket is absent', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('test');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'levels');
+  guest.session.lastJoin = null;
+  guest.helper.lan.peer.terminate();
+  await until(() => host.match.state.peerLost, 'disconnect');
+  Object.assign(host.match.engine, { cc: {}, sceneName: () => 'map' });
+  host.match.checkLeftLevel();
+  await until(() => host.match.state.resultConfirmed, 'local verdict');
+  assert.equal(host.match.state.result.reason, 'left');
   assert.equal(host.match.state.result.winner, 'zombie');
 });

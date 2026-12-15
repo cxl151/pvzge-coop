@@ -30,6 +30,7 @@ export function createEngine(ctx, log = () => {}) {
   let cc = null;
   let loading = null;
   const characterAnimations = new WeakMap();
+  const mirroredPlantActions = new WeakMap();
   let animationSequence = 0;
 
   async function init() {
@@ -447,11 +448,13 @@ export function createEngine(ctx, log = () => {}) {
     if (!Array.isArray(animation)) return;
     const body = findPlant(id)?.body;
     const controller = body?.db?.armature?.()?.animation;
-    const [name, , times, progress] = animation;
+    const [name, actionId, times, progress] = animation;
     if (!controller || !controller.animationNames?.includes(name)) return;
     const state = controller.lastAnimationState;
-    if (state?.name === name) alignAnimation(state, progress, !times);
+    const repeat = times > 0 && actionId != null && mirroredPlantActions.get(body) !== actionId;
+    if (state?.name === name && !repeat) alignAnimation(state, progress, !times);
     else body.playAnimation?.(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
+    mirroredPlantActions.set(body, actionId);
   }
 
   // Capture the native choice before the dead component leaves its lane or goes back to the pool.

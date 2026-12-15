@@ -13,6 +13,10 @@ export const PEER_HEARTBEAT_MS = 2000;
 export const PEER_TIMEOUT_MS = 6000;
 export const SNAPSHOT_MS = 100;
 export const RECONNECT_WINDOW_MS = 30000;
+export const PAUSE_REFRESH_MS = 2000;
+export const zombieLifeId = sequence => `z:${sequence}`;
+export const isZombieLife = id => typeof id === 'string' && id.startsWith('z:');
+export const isForfeit = msg => msg?.k === M.CMD && (msg.op === 'left' || msg.op === 'surrender');
 
 // Control messages between the mod and its local helper ({ t: <type>, ... }).
 export const C = Object.freeze({
@@ -52,13 +56,14 @@ export const M = Object.freeze({
   RESYNC: 'resync',          // referee -> native lawn: request a fresh baseline
   PAUSE: 'pause',            // referee -> peer: { paused }
   ACK: 'ack',                // referee -> player: { seq, ok, reason, econ }
-  SPAWNED: 'spawned',        // authority -> replica: { e: EntityTuple }
-  ANIMATION: 'animation',    // authority -> replica: { id, animation }
-  MOVED: 'moved',            // authority -> replica: { ents: EntityTuple[] } (discontinuous movement)
-  IMPACT: 'impact',          // authority -> replica: { e: EntityTuple } (observed projectile damage)
-  REMOVED: 'removed',        // { id, effect?, source?, position?, mower?, flags?, animation? }
-  ITEM: 'item',              // authority -> replica: { handler, type, lane, col } (visual copy, e.g. a dinosaur)
-  SNAP: 'snap',              // { econ, ents: EntityTuple[], sceneItems?, mowerFrames?: ([x, moving] | null)[] }
+  // The native lawn reports observations. The referee sequences and sends them to both clients.
+  SPAWNED: 'spawned',        // { e: EntityTuple }
+  ANIMATION: 'animation',    // { id, animation }
+  MOVED: 'moved',            // { ents: EntityTuple[] } (discontinuous movement)
+  IMPACT: 'impact',          // { e: EntityTuple } (observed projectile damage)
+  REMOVED: 'removed',        // referee only: { id, effect?, source?, position?, mower?, flags?, animation? }
+  ITEM: 'item',              // { handler, type, lane, col, replayUntil? }
+  SNAP: 'snap',              // { ready, econ, ents, deaths, botLawn, scannedZombies, sceneItems?, mowerFrames? }
   END: 'end',                // referee -> both: { winner, reason, stats }
   LEAVE: 'leave',            // either -> other
   PING: 'ping',

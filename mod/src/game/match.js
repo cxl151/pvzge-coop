@@ -39,6 +39,9 @@ export class MatchController extends Emitter {
       session.on('match', m => this.onMessage(m)),
       session.on('peerLost', () => this.onPeerLost()),
       session.on('peerBack', () => this.onPeerBack()),
+      session.on('matchClosed', id => {
+        if (this.active && this.state.matchId === id) this.dismiss();
+      }),
     ];
   }
 
@@ -133,9 +136,10 @@ export class MatchController extends Emitter {
     if (!scene || scene === 'inGameScene') return;
     this.log('left the level during the match');
     this.set({ phase: 'leaving' });
-    this.session.sendMatch({ k: M.CMD, seq: 0, op: 'left' });
+    const sent = this.session.sendMatch({ k: M.CMD, seq: 0, op: 'left' }, this.state.matchId);
     this.replica?.stop();
     this.lawn?.stop();
+    if (sent === false) this.unconfirmed();
   }
 
   async playVisual(v) {
@@ -207,12 +211,17 @@ export class MatchController extends Emitter {
   // Network messages may arrive while the native level is still loading.
   bufferEarly(msg) {
     if (!this.active || !this.early) return;
+    if (msg.k === M.PAUSE) {
+      this.early = this.early.filter(m => m.k !== M.PAUSE);
+      this.early.push(msg);
+      return;
+    }
     if (this.state.role === ROLE_LAWN) {
       if (msg.k === M.BEGIN || msg.k === M.EXECUTE || msg.k === M.RESYNC) this.early.push(msg);
       return;
     }
     // Each snapshot supersedes the older board. Keep the changes since it in wire order.
-    if (msg.k === M.SNAP) this.early = this.early.filter(m => m.k === M.BEGIN);
+    if (msg.k === M.SNAP) this.early = this.early.filter(m => m.k === M.BEGIN || m.k === M.PAUSE);
     if (msg.k === M.BEGIN) this.early = this.early.filter(m => m.k !== M.BEGIN);
     if ([M.BEGIN, M.SNAP, M.SPAWNED, M.ANIMATION, M.MOVED, M.IMPACT, M.REMOVED, M.ITEM].includes(msg.k)) {
       this.early.push(msg);
@@ -290,15 +299,19 @@ export class MatchController extends Emitter {
 
   onPeerLost() {
     if (!this.active) return;
+    if (this.state.phase === 'leaving' && !this.session.room?.isHost) return this.unconfirmed();
     this.clearForfeit();
     this.set({ peerLost: true });
-    if (this.lawn?.running && this.lawn.ready) this.releaseDisconnect = this.engine.holdPlantStart?.();
+    if (this.lawn?.ready) this.lawn.pause.setDisconnected(true);
+    if (this.replica?.running) this.replica.pause.setDisconnected(true);
     // Only the helper can award a win. A disconnected client can show a provisional status.
-    this.forfeitTimer = setTimeout(() => {
-      this.replica?.stop();
-      this.lawn?.stop();
-      this.finish({ winner: null, reason: 'disconnect-unconfirmed' }, { localOnly: true });
-    }, RECONNECT_WINDOW_MS + 1500);
+    this.forfeitTimer = setTimeout(() => this.unconfirmed(), RECONNECT_WINDOW_MS + 1500);
+  }
+
+  unconfirmed() {
+    this.replica?.stop();
+    this.lawn?.stop();
+    this.finish({ winner: null, reason: 'disconnect-unconfirmed' }, { localOnly: true });
   }
 
   onPeerBack() {
@@ -307,9 +320,10 @@ export class MatchController extends Emitter {
       this.session.sendMatch({ k: M.CMD, seq: 0, op: 'left' });
       return;
     }
-    if (this.lawn) this.lawn.paused = false;
-    if (this.replica) this.replica.paused = false;
-    if (this.active) this.replica?.resume();
+    if (!this.active) return;
+    if (this.lawn?.ready) this.lawn.pause.setDisconnected(false);
+    if (this.replica?.running) this.replica.pause.setDisconnected(false);
+    this.replica?.resume();
     if (this.replica && this.state?.phase === 'choosing' && this.state.loadoutSent) {
       // A loadout chosen while offline may have been dropped by the lobby.
       this.session.sendMatch({ k: M.LOADOUT, ...this.state.loadout });
@@ -318,8 +332,6 @@ export class MatchController extends Emitter {
   }
 
   clearForfeit() {
-    this.releaseDisconnect?.();
-    this.releaseDisconnect = null;
     clearTimeout(this.forfeitTimer);
     this.forfeitTimer = null;
     if (this.state?.peerLost) this.set({ peerLost: false });

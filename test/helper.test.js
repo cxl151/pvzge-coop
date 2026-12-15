@@ -1,9 +1,60 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
+import dgram from 'node:dgram';
+import { EventEmitter } from 'node:events';
+import { parseJoinAddress } from '../mod/src/ui/app.js';
 import { startHelper, originAllowed } from '../helper/src/index.js';
 import { LanTransport, localIPv4 } from '../helper/src/lan.js';
 import { C, MULTICAST_GROUP } from '../shared/protocol.js';
+
+test('direct join accepts a custom port and bracketed IPv6 and rejects malformed input', () => {
+  assert.deepEqual(parseJoinAddress(' 172.20.10.3:47900 '), { address: '172.20.10.3', port: 47900 });
+  assert.deepEqual(parseJoinAddress('[2001:db8::1]:47802'), { address: '[2001:db8::1]', port: 47802 });
+  assert.deepEqual(parseJoinAddress('localhost'), { address: 'localhost', port: undefined });
+  for (const s of ['::1', '[::1]:', 'host:0', 'host:65536', 'host:nan', '[z:1]', 'ws://x']) {
+    assert.equal(parseJoinAddress(s), null);
+  }
+});
+
+test('UDP bind failures fall back silently and address changes remain visible', async t => {
+  const socket = Object.assign(new EventEmitter(), {
+    bind() { this.emit('error', new Error('port occupied')); }, close() {},
+  });
+  t.mock.method(dgram, 'createSocket', () => socket);
+  const lan = new LanTransport();
+  const errors = [], updates = [];
+  lan.on('error', e => errors.push(e));
+  lan.on('addresses', list => updates.push(list));
+  await lan.startDiscovery();
+  assert.equal(lan.udp, null);
+  assert.deepEqual(errors, []);
+  lan.interfaces = [{ address: 'obsolete' }];
+  lan.room = { id: 'room' };
+  lan.announce();
+  assert.deepEqual(updates.at(-1), localIPv4().map(i => i.address));
+  lan.room = null;
+  lan.interfaces = [{ address: 'obsolete' }];
+  lan.discover();
+  assert.ok(!lan.interfaces.some(i => i.address === 'obsolete'));
+  await lan.close();
+});
+
+test('closing during an asynchronous UDP bind never installs another discovery timer', async t => {
+  let bound, closed = 0;
+  const socket = Object.assign(new EventEmitter(), {
+    bind(port, done) { bound = done; }, close() { closed++; },
+  });
+  t.mock.method(dgram, 'createSocket', () => socket);
+  const lan = new LanTransport();
+  const opening = lan.startDiscovery();
+  const closing = lan.close();
+  bound();
+  await Promise.all([opening, closing]);
+  assert.equal(closed, 1);
+  assert.equal(lan.timers.length, 0);
+  assert.equal(lan.udp, null);
+});
 
 test('hotspot discovery goes out on Wi-Fi as well as the default adapter, and receives a unicast answer', () => {
   const iface = (address, netmask) => [{ family: 'IPv4', address, netmask }];
