@@ -77,7 +77,7 @@ export function syncSceneItems(engine, scene) {
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
     now = () => 0, stepMs = SANDSTORM_STEP_MS }) {
-    this.visual = visual;     // plays an effect here and on the replica (Authority.emitVisual)
+    this.visual = visual;     // plays an effect here and reports it to the referee (NativeLawn.emitVisual)
     this.stepMs = stepMs;
     this.ctx = ctx;
     this.engine = engine;

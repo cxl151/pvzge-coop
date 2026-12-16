@@ -29,7 +29,8 @@ function alignAnimation(state, progress, looping) {
 export function createEngine(ctx, log = () => {}) {
   let cc = null;
   let loading = null;
-  const zombieAnimations = new WeakMap();
+  const characterAnimations = new WeakMap();
+  const mirroredPlantActions = new WeakMap();
   let animationSequence = 0;
 
   async function init() {
@@ -404,14 +405,14 @@ export function createEngine(ctx, log = () => {}) {
     return row?.zombiePool?.()?.find(z => z.uuid === id) || row?.hypnoZombiePool?.()?.find(z => z.uuid === id);
   }
 
-  function zombieAnimation(z, event) {
+  function characterAnimation(z, event) {
     const db = z?.body?.db;
     const state = event?.animationState ?? db?.armature?.()?.animation?.lastAnimationState;
     if (!state?.name || !(state.totalTime > 0)) return;
-    let tracked = zombieAnimations.get(z);
+    let tracked = characterAnimations.get(z);
     if (tracked?.state !== state || tracked?.name !== state.name || (event && tracked.started)) {
       tracked = { state, name: state.name, id: ++animationSequence, started: false };
-      zombieAnimations.set(z, tracked);
+      characterAnimations.set(z, tracked);
     }
     if (event) tracked.started = true;
     return [state.name, tracked.id, state.playTimes || 0,
@@ -421,19 +422,71 @@ export function createEngine(ctx, log = () => {}) {
 
   function watchZombieAnimation(id, lane, onStart) {
     const z = findLaneZombie(findClass('Square'), lane, id) || characterPool('zombie').find(z => z.uuid === id);
+    return watchAction(z, onStart);
+  }
+
+  function watchAction(z, onStart) {
     const display = z?.body?.db;
     if (typeof display?.addEventListener !== 'function' || typeof display.removeEventListener !== 'function') return;
     const start = cc?.dragonBones?.EventObject?.START ?? 'start';
     const listener = event => {
       try {
-        const animation = zombieAnimation(z, event || {});
+        const animation = characterAnimation(z, event || {});
         if (animation) onStart(animation);
-      } catch (e) { log('zombie animation start: ' + e.message); }
+      } catch (e) { log('character animation start: ' + e.message); }
     };
     display.addEventListener(start, listener, z);
     return () => {
-      zombieAnimations.delete(z);
+      characterAnimations.delete(z);
       if (display.isValid !== false) display.removeEventListener(start, listener, z);
+    };
+  }
+
+  const findPlant = id => characterPool('plant').find(p => p.uuid === id);
+
+  function syncPlantAnimation(id, animation) {
+    if (!Array.isArray(animation)) return;
+    const body = findPlant(id)?.body;
+    const controller = body?.db?.armature?.()?.animation;
+    const [name, actionId, times, progress] = animation;
+    if (!controller || !controller.animationNames?.includes(name)) return;
+    const state = controller.lastAnimationState;
+    const repeat = times > 0 && actionId != null && mirroredPlantActions.get(body) !== actionId;
+    if (state?.name === name && !repeat) alignAnimation(state, progress, !times);
+    else body.playAnimation?.(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
+    mirroredPlantActions.set(body, actionId);
+  }
+
+  // Capture the native choice before the dead component leaves its lane or goes back to the pool.
+  // Only primitive flags are portable. Never serialize the attacker, a Cocos object or a callback.
+  function watchZombieDeath(id, lane, onDeath) {
+    const square = findClass('Square');
+    const z = findLaneZombie(square, lane, id) || characterPool('zombie').find(z => z.uuid === id);
+    const original = z?.playDie;
+    if (typeof original !== 'function') return;
+    const own = Object.getOwnPropertyDescriptor(z, 'playDie');
+    function observed(...args) {
+      let position, previous;
+      try {
+        const row = z.lIndex ?? lane;
+        const x = (z.worldPositionX - square.getSquareWorldPosition(row, 0).x) / square.SquareWidth;
+        if (Number.isFinite(x)) position = [row, Math.round(x * 1000) / 1000];
+        previous = characterAnimation(z);
+      } catch {}
+      const result = original.apply(this, args);
+      try {
+        const current = characterAnimation(z);
+        const animation = current && current[1] !== previous?.[1] ? current : undefined;
+        const flags = args.slice(0, 7).map(v => typeof v === 'boolean' || Number.isFinite(v) ? v : null);
+        onDeath({ position, animation, flags }, z.isAlive?.() === false);
+      } catch (e) { log('zombie death: ' + e.message); }
+      return result;
+    }
+    z.playDie = observed;
+    return () => {
+      if (z.playDie !== observed) return;
+      if (own) Object.defineProperty(z, 'playDie', own);
+      else delete z.playDie;
     };
   }
 
@@ -447,7 +500,7 @@ export function createEngine(ctx, log = () => {}) {
       boardX: ((z?.worldPositionX ?? x) - origin) / Square.SquareWidth,
       pose: z?.isEating ? 'eat' : z?.isWalking ? 'walk' : z?.isIdling ? 'idle' : null,
       nativeType: type,
-      animation: zombieAnimation(z),
+      animation: characterAnimation(z),
       ignited: typeof z?.ignited === 'boolean' ? z.ignited : undefined,
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
       potions: z && [z.potionSpeedLevel || 0, z.potionToughnessLevel || 0, !!z.potionInvisible],
@@ -515,7 +568,7 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   function playPlantDefeat(id, effect, sourceId) {
-    const plant = characterPool('plant').find(p => p.uuid === id);
+    const plant = findPlant(id);
     if (!plant?.isAlive()) return false;
     if (effect === 'burn') plant.burn();
     else if (effect === 'smash') {
@@ -651,7 +704,20 @@ export function createEngine(ctx, log = () => {}) {
         }
         if (z.node?.isValid && z.isAlive()) {
           if (message?.effect === 'mower' && typeof z.meetMower === 'function') z.meetMower(message.direction);
-          else playDie.call(z, true, null, false, undefined, false, false, false);
+          else if (typeof playDie === 'function') {
+            const flags = message?.flags;
+            const args = Array.isArray(flags) ? flags.slice(0, 7).map((v, i) =>
+              typeof v === 'boolean' || Number.isFinite(v) ? v : i === 1 ? null : undefined)
+              : [];
+            playDie.apply(z, args);
+            // Random variants can differ even with identical flags. Keep the native death lifecycle.
+            const animation = message?.animation;
+            const controller = z.node?.isValid && z.body?.db?.armature?.()?.animation;
+            if (Array.isArray(animation) && controller?.animationNames?.includes(animation[0]) &&
+                controller.lastAnimationState?.name !== animation[0]) {
+              z.body.playAnimation(animation[0], animation[2] || 1, 0, animation[3] || 0);
+            }
+          }
         }
       },
     };
@@ -800,7 +866,9 @@ export function createEngine(ctx, log = () => {}) {
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, zombieFrame,
-    trackReplicaZombie, watchZombieAnimation, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
+    plantAnimation: id => characterAnimation(findPlant(id)), syncPlantAnimation,
+    watchPlantAnimation: (id, start) => watchAction(findPlant(id), start),
+    trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
     cannonTargetAvailable, playCannonImpact,
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),
     mirrorSunDrops: () => mirrorSunDrops(cc, findClass('Square'), findClass('sun')),

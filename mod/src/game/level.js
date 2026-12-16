@@ -1,37 +1,37 @@
 // Builds the PvP level (PvZ2 RTID level format) and gets both players into it.
-// Authority (plant side) plays the real level. The replica (zombie side) mirrors its sun drops and mowers,
+// The plant side reports events from the native lawn. The replica (zombie side) mirrors its sun drops and mowers,
 // and its native seed chooser offers placeholder plants that nativeCards.js
 // shows as zombie cards (its sun counter shows brains).
 import { zombieCardMap, MAX_ZOMBIE_SLOTS } from './placeholders.js';
 
-export const ROLE_AUTHORITY = 'authority';
+export const ROLE_LAWN = 'lawn';
 export const ROLE_REPLICA = 'replica';
 
 export function buildLevelObjects(world, role) {
   const r = world.rules;
-  const authority = role === ROLE_AUTHORITY;
+  const lawn = role === ROLE_LAWN;
   const modules = ['RTID(StandardIntro@LevelModules)', 'RTID(SeedBank@CurrentLevel)'];
-  if (authority && !r.night) modules.push('RTID(DefaultSunDropper@LevelModules)');
+  if (lawn && !r.night) modules.push('RTID(DefaultSunDropper@LevelModules)');
   if (r.lawnmower && r.mowers) modules.push(`RTID(${r.mowers}@LevelModules)`);
-  // Only the authority can lose to a zombie reaching the house; the replica never ends on its own.
-  if (authority) modules.push('RTID(DefaultZombieWinCondition@LevelModules)');
+  // The native loss condition supplies the house observation to the referee.
+  if (lawn) modules.push('RTID(DefaultZombieWinCondition@LevelModules)');
   return [
     {
       objclass: 'LevelDefinition',
       objdata: {
         Name: `PvP · ${world.name}`,
-        Description: authority ? '守住草坪直到倒计时结束！' : '用脑子召唤僵尸攻进房子！',
+        Description: lawn ? '守住草坪直到倒计时结束！' : '用脑子召唤僵尸攻进房子！',
         WrittenBy: 'pvzge-pvp',
         StageModule: `RTID(${r.stage}@LevelModules)`,
         Loot: 'RTID(NoLoot@LevelModules)',
-        StartingSun: authority ? r.sun_start : r.brain_start,
+        StartingSun: lawn ? r.sun_start : r.brain_start,
         Modules: modules,
       },
     },
     {
       objclass: 'SeedBankProperties',
       aliases: ['SeedBank'],
-      objdata: authority
+      objdata: lawn
         ? { SelectionMethod: 'chooser', UnlockAll: true, PlantExcludeList: ['imitater'] }
         : { SelectionMethod: 'chooser', UnlockAll: true, OverrideSeedSlotsCount: MAX_ZOMBIE_SLOTS,
           PlantIncludeList: zombieCardMap(world).map(m => m.placeholder) },

@@ -10,15 +10,22 @@ import {
   decode, isAnnouncement,
 } from '../../shared/protocol.js';
 
-export function localIPv4() {
+function interfaceRank({ name, address }) {
+  if (address.startsWith('169.254.')) return 4;
+  if (/virtual|vmware|vethernet|vbox|vpn|tun(?:nel)?\b|loopback|蓝牙|bluetooth/i.test(name)) return 3;
+  if (/wi-?fi|wlan|wireless|无线/i.test(name)) return 0;
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address) ? 1 : 2;
+}
+
+export function localIPv4(interfaces = os.networkInterfaces()) {
   const out = [];
-  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+  for (const [name, list] of Object.entries(interfaces)) {
     for (const a of list || []) {
       if (a.family !== 'IPv4' || a.internal) continue;
-      out.push({ name, address: a.address, broadcast: broadcastOf(a.address, a.netmask) });
+      out.push({ name, address: a.address, netmask: a.netmask, broadcast: broadcastOf(a.address, a.netmask) });
     }
   }
-  return out;
+  return out.sort((a, b) => interfaceRank(a) - interfaceRank(b));
 }
 
 function broadcastOf(address, netmask) {
@@ -34,6 +41,9 @@ export class LanTransport extends EventEmitter {
     this.peerPort = peerPort;
     this.log = log;
     this.rooms = new Map();          // id -> room
+    this.interfaces = [];
+    this.searching = false;
+    this.lastSearch = 0;
     this.udp = null;
     this.server = null;              // WebSocketServer when hosting
     this.room = null;                // our announced room
@@ -44,37 +54,119 @@ export class LanTransport extends EventEmitter {
 
   // ---------- discovery ----------
   async startDiscovery() {
-    if (this.udp) return;
+    if (this.closed) return;
+    if (!this.opening) {
+      this.opening = this.bindDiscovery().catch(error => {
+        // A blocked or occupied UDP port must not disable direct TCP joining or hosting.
+        try { this.udp?.close(); } catch {}
+        this.udp = null;
+        this.opening = null;
+        if (this.closed) return;
+        this.refreshInterfaces();
+        this.log('discovery unavailable, direct IP still available:', error.message);
+      });
+    }
+    return this.opening;
+  }
+
+  async bindDiscovery() {
     const udp = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     this.udp = udp;
-    udp.on('error', e => this.emit('error', { code: 'udp', message: e.message }));
-    udp.on('message', (buf, rinfo) => this.onDatagram(buf, rinfo));
     await new Promise((resolve, reject) => {
       udp.once('error', reject);
       udp.bind(this.discoveryPort, () => { udp.off('error', reject); resolve(); });
     });
+    if (this.closed || udp !== this.udp) return;
+    udp.on('error', e => this.emit('error', { code: 'udp', message: e.message }));
+    udp.on('message', (buf, rinfo) => this.onDatagram(buf, rinfo));
     udp.setBroadcast(true);
     udp.setMulticastLoopback(true);
     udp.setMulticastTTL(1);
-    for (const iface of [{ address: undefined }, ...localIPv4()]) {
-      try { udp.addMembership(MULTICAST_GROUP, iface.address); } catch { /* interface may not support multicast */ }
-    }
-    this.timers.push(setInterval(() => this.expireRooms(), 1000));
+    this.interfaces = [];
+    this.refreshInterfaces();
+    if (this.closed) return;
+    this.timers.push(setInterval(() => {
+      this.expireRooms();
+      if (this.searching && !this.room && !this.peer && Date.now() - this.lastSearch >= 2000) this.discover();
+    }, 1000));
     this.log('discovery listening on udp', this.discoveryPort);
+  }
+
+  refreshInterfaces() {
+    const current = localIPv4();
+    if (JSON.stringify(current) === JSON.stringify(this.interfaces)) return;
+    for (const iface of this.interfaces) {
+      if (!current.some(i => i.address === iface.address)) {
+        try { this.udp?.dropMembership(MULTICAST_GROUP, iface.address); } catch {}
+      }
+    }
+    for (const iface of current) {
+      if (this.interfaces.some(i => i.address === iface.address)) continue;
+      try { this.udp?.addMembership(MULTICAST_GROUP, iface.address); } catch {}
+    }
+    this.interfaces = current;
+    this.emit('addresses', current.map(i => i.address));
+  }
+
+  // The OS default route may be a VPN or Ethernet even while both players share a phone hotspot.
+  broadcast(payload) {
+    this.refreshInterfaces();
+    const udp = this.udp;
+    if (!udp) return;
+    const targets = new Set(['255.255.255.255']);
+    for (const iface of this.interfaces) {
+      if (iface.broadcast !== iface.address && !['255.255.255.254', '255.255.255.255'].includes(iface.netmask)) {
+        targets.add(iface.broadcast);
+      }
+    }
+    for (const address of targets) udp.send(payload, this.discoveryPort, address, () => {});
+    // send() resolves even numeric destinations asynchronously. Leave the interface
+    // selected until the datagram has actually left the shared socket.
+    const interfaces = this.interfaces.values();
+    let sent = false;
+    const next = () => {
+      if (this.udp !== udp) return;
+      for (const iface of interfaces) {
+        try { udp.setMulticastInterface(iface.address); } catch { continue; }
+        sent = true;
+        udp.send(payload, this.discoveryPort, MULTICAST_GROUP, next);
+        return;
+      }
+      if (!sent) udp.send(payload, this.discoveryPort, MULTICAST_GROUP, () => {});
+    };
+    next();
+  }
+
+  discover(on = true) {
+    this.searching = on;
+    if (!on || this.closed || this.room || this.peer) return;
+    this.lastSearch = Date.now();
+    this.broadcast(Buffer.from(JSON.stringify({ app: APP_ID, protocol: PROTOCOL_VERSION, query: 'rooms' })));
   }
 
   onDatagram(buf, rinfo) {
     const msg = decode(buf.toString('utf8'));
-    if (!isAnnouncement(msg) || msg.protocol !== PROTOCOL_VERSION) return;
+    if (msg?.app !== APP_ID || msg.protocol !== PROTOCOL_VERSION) return;
+    if (msg.query === 'rooms') {
+      if (this.room && rinfo.port === this.discoveryPort) this.announce(rinfo.address);
+      return;
+    }
+    if (!isAnnouncement(msg) || msg.port < 1 || msg.port > 65535) return;
     if (this.room && msg.id === this.room.id) return;
-    const existed = this.rooms.has(msg.id);
+    const previous = this.rooms.get(msg.id);
+    // Prefer an address on the shared Wi-Fi subnet over later announcements from virtual adapters.
+    if (previous && previous.address !== rinfo.address && Date.now() - previous.seen < ROOM_EXPIRE_MS) {
+      const rank = ip => this.interfaces.findIndex(i => broadcastOf(ip, i.netmask) === i.broadcast);
+      const old = rank(previous.address), next = rank(rinfo.address);
+      if (old >= 0 && (next < 0 || old <= next)) return;
+    }
     const room = {
       id: msg.id, name: String(msg.name || '').slice(0, 40), hostName: String(msg.hostName || '').slice(0, 24),
       address: rinfo.address, port: msg.port, players: msg.players | 0, meta: msg.meta || {}, seen: Date.now(),
     };
-    const before = existed ? JSON.stringify({ ...this.rooms.get(msg.id), seen: 0 }) : '';
+    const before = previous ? JSON.stringify({ ...previous, seen: 0 }) : '';
     this.rooms.set(msg.id, room);
-    if (!existed || before !== JSON.stringify({ ...room, seen: 0 })) this.emit('rooms', this.listRooms());
+    if (before !== JSON.stringify({ ...room, seen: 0 })) this.emit('rooms', this.listRooms());
   }
 
   expireRooms() {
@@ -88,26 +180,28 @@ export class LanTransport extends EventEmitter {
     return [...this.rooms.values()].map(({ seen, ...room }) => room).sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  announce() {
-    if (!this.room || !this.udp) return;
+  announce(replyTo) {
+    if (!this.room || this.closed) return;
     const payload = Buffer.from(JSON.stringify({
       app: APP_ID, protocol: PROTOCOL_VERSION, id: this.room.id, name: this.room.name,
       hostName: this.room.hostName, port: this.peerPort, players: this.peer ? 2 : 1, meta: this.room.meta,
     }));
-    const targets = new Set([MULTICAST_GROUP, '255.255.255.255', ...localIPv4().map(i => i.broadcast)]);
-    for (const address of targets) this.udp.send(payload, this.discoveryPort, address, () => {});
+    if (replyTo) this.udp?.send(payload, this.discoveryPort, replyTo, () => {});
+    else this.broadcast(payload);
   }
 
   // ---------- hosting ----------
   async host({ name, hostName, meta }) {
     if (this.peer) throw Object.assign(new Error('already connected'), { code: 'busy' });
     await this.startDiscovery();
+    if (this.closed) throw new Error('transport closed');
     this.stopHosting();
-    const server = new WebSocketServer({ port: this.peerPort, host: '0.0.0.0', maxPayload: 1 << 20 });
+    const server = new WebSocketServer({ port: this.peerPort, maxPayload: 1 << 20 });
     await new Promise((resolve, reject) => {
       server.once('listening', resolve);
       server.once('error', e => reject(Object.assign(new Error(e.message), { code: e.code === 'EADDRINUSE' ? 'port-in-use' : 'listen' })));
     });
+    if (this.closed) { server.close(); throw new Error('transport closed'); }
     server.on('connection', (ws, req) => {
       if (this.peer) { ws.close(4001, 'room full'); return; }
       this.attachPeer(ws, 'host', req.socket.remoteAddress);
@@ -117,7 +211,11 @@ export class LanTransport extends EventEmitter {
     this.announceTimer = setInterval(() => this.announce(), ANNOUNCE_INTERVAL_MS);
     this.announce();
     this.log('hosting room', this.room.name, 'on tcp', this.peerPort);
-    return { port: this.peerPort, roomId: this.room.id, addresses: localIPv4().map(i => i.address) };
+    return this.hostingInfo();
+  }
+
+  hostingInfo() {
+    return { port: this.peerPort, roomId: this.room.id, addresses: this.interfaces.map(i => i.address) };
   }
 
   stopHosting() {
@@ -182,9 +280,13 @@ export class LanTransport extends EventEmitter {
   }
 
   async close() {
+    this.closed = true;
     this.leave();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
+    this.interfaces = [];
+    await this.opening;
+    this.opening = null;
     if (this.udp) { try { this.udp.close(); } catch {} this.udp = null; }
   }
 }

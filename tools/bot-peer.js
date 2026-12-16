@@ -6,7 +6,7 @@
 //   options: --world egypt (initial selection), --auto-start (skip guest selection), --test, --name Bot
 //            --mod-port 47900 --peer-port 47903 --rate 1.5 (zombie commands per second) --zombies <id[,id...]>
 //
-// As the zombie side it really sends placement commands, so the game (authority) spawns them.
+// As the zombie side it sends placement commands to the host helper.
 // As the plant side it collects sun, grows an economy and defends threatened lanes on a simulated lawn.
 import fs from 'node:fs';
 import WebSocket from 'ws';
@@ -14,7 +14,7 @@ import { startHelper } from '../helper/src/index.js';
 import { HelperClient } from '../mod/src/net/helperClient.js';
 import { LobbySession } from '../mod/src/net/session.js';
 import { buildTables, dataHash, DATA_FILES } from '../mod/src/data/tables.js';
-import { Authority } from '../mod/src/game/authority.js';
+import { NativeLawn } from '../mod/src/game/nativeLawn.js';
 import { MAX_LOADOUT } from '../mod/src/match/economy.js';
 import { M, SIDES, PEER_PORT } from '../shared/protocol.js';
 import { createBotLawn } from './bot-lawn.js';
@@ -55,7 +55,7 @@ const helper = startHelper({ modPort, peerPort, quiet: true });
 await helper.ready;
 const link = new HelperClient({ url: `ws://127.0.0.1:${modPort}/`, name, WebSocketImpl: WebSocket });
 const session = new LobbySession(link, { name, modVersion, dataHash: hash,
-  defaultWorld: prefersWorld, isWorldEnabled: id => !!tables.world(id)?.enabled,
+  defaultWorld: prefersWorld, isWorldEnabled: id => !!tables.world(id)?.enabled, getWorld: tables.world,
   guestChoosesWorld: hosting && !autoStart, initialTestMode: testMode });
 link.connect();
 await new Promise(r => link.on('status', s => s === 'online' && r()));
@@ -137,33 +137,33 @@ function playZombie(start) {
   return stop;
 }
 
-// ---------- plant side: simulated authority ----------
+// ---------- plant side: simulated native event source ----------
 function playPlant(start) {
   const world = tables.world(start.world);
   const lawn = createBotLawn(world);
   let loop;
-  const authority = new Authority({ ctx: lawn.ctx, engine: lawn.engine, world, testMode: start.testMode, botLawn: true,
-    send: m => session.sendMatch(m, start.matchId), log: m => say(m),
-    onEnd: r => {
-      clearInterval(loop);
-      off();
-      onBack();
-      say('END', r.winner, r.reason, 'sun collected:', lawn.sunCollected);
-      session.finishMatch(r);
-    } });
-  const off = session.on('match', msg => { if (msg.k === M.CMD) authority.onCommand(msg); else if (msg.k === M.LOADOUT) authority.onLoadout(msg); });
-  const onBack = session.on('peerBack', () => {
-    if (authority.ready) authority.sendBegin();
-    authority.sendSnapshot(true);
+  const native = new NativeLawn({ ctx: lawn.ctx, engine: lawn.engine, world, botLawn: true,
+    send: m => session.sendMatch(m, start.matchId), log: m => say(m) });
+  const off = session.on('match', msg => {
+    native.onMessage(msg);
+    if (msg.k !== M.END) return;
+    clearInterval(loop);
+    off();
+    onBack();
+    say('END', msg.winner, msg.reason, 'sun collected:', lawn.sunCollected);
+    session.finishMatch(msg);
   });
-  authority.begin();
+  const onBack = session.on('peerBack', () => {
+    session.sendMatch({ k: M.NATIVE, event: 'ready', botLawn: true }, start.matchId);
+  });
+  native.begin();
   let previous = performance.now();
   loop = setInterval(() => {
     const now = performance.now();
-    if (authority.ready) lawn.step(Math.min((now - previous) / 1000, .25));
+    if (native.ready && !native.pause.held && session.room?.peer) lawn.step(Math.min((now - previous) / 1000, .25));
     previous = now;
   }, 50);
-  return () => { clearInterval(loop); off(); onBack(); authority.stop(); };
+  return () => { clearInterval(loop); off(); onBack(); native.stop(); };
 }
 
 process.on('SIGINT', async () => { session.leave(); await helper.close(); process.exit(0); });
