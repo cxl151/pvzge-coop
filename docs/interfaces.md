@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.5.1**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **3**，联机助手 **0.3.0**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，海盗炮桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.5.3**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **3**，联机助手 **0.3.0**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，海盗炮桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -137,7 +137,7 @@ type EntityTuple = [
 | 项目实际调用 | 用途 |
 | --- | --- |
 | `files.own().readText(path)`、`settings.defineSchema(schema)`、`settings.get(key)` | 读模组内 CSV、加载玩家昵称。贴图也经模组文件 API 读取。 |
-| `zombies.listTypeEntries()`、`plants.getProps(type)`、`plants.getFeature(type)` | 启动时校验僵尸 ID 及别名。海盗炮选取和击杀奖励共用 `SunCost`。费用未知、低于 100 或原生 `TAGS` 带 `losingPlant` 的植物不参与选取。 |
+| `zombies.listTypeEntries()`、`plants.getProps(type)`、`plants.getFeature(type)` | 启动时校验僵尸 ID 及别名。海盗炮按格累加有效的非负 `SunCost`，击杀奖励仍按单株计算。费用为 0 的非一次性植物可使格子入选。费用未知的植物跳过计价，原生 `TAGS` 带 `losingPlant` 的植物只贡献费用。 |
 | `spawns.spawn({kind, type, at: {laneIndex, columnIndex}})` | 生成副本、药水和备用生成。成功时返回 `entities`，失败时可读取 `reason`。 |
 | `entities.list(query)`、`listInCell(lane, col, query)`、`watch(query, fn, options)`、`watchDeath(fn)` | 查询当前存活对象、检查目标格，订阅植物、墓碑增删和原生死亡。 |
 | `EntityHandle.snapshot/isAlive/damage/heal/eliminate/moveToCell` | 采样、调整副本和备用格移动。读血量使用 `health.totalCurrent`，扣血通过 `{flash: false, armorProtection: true}`。海盗炮调用 `eliminate()` 后通过 `isAlive()` 确认死亡，房主助手对同一株植物的移除和 `watchDeath` 上报去重。 |
@@ -198,6 +198,8 @@ type EntityTuple = [
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
 
-海盗炮的 `param` 为目标株数（1–3，默认 3）。依次在最高价、最低价和两者之间的合格植物中各随机选择一株，名额不足时从剩余合格植物中随机补齐。发射时锁定实体，落地前消失或移动的目标不再结算。成功后，`eliminated` 以 `{id, codename}[]` 返回已确认消灭的植物，供原生草坪上报击杀和移除事件，房主助手按实体去重记账。该字段仅在本地使用。`item.cells` 在飞行阶段传递锁定位置，在命中阶段只传递实际击杀位置。同格的其他植物仍按各自的实体 ID 同步。
+海盗炮的 `param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
+
+`item.cells` 在飞行阶段传递锁定位置，在命中阶段只传递实际击杀位置，每格只出现一次。成功后，本地字段 `eliminated` 以 `{id, codename}[]` 返回已确认消灭的全部植物，数量可超过 3 株。原生草坪逐株上报击杀和移除事件，房主助手按实体去重记账。
 
 例如增加一个迷雾宽度只涉及既有 `fog` 处理器可接受的配置范围。增加新的持续道具时，先确定权威状态可如何快照，再把原生执行与画面方法封装到 `engine.js`。仅需一次性播放的表现可走 `item`，实体位置和生死继续走实体同步。道具测试可覆盖有效目标、无效目标、扣费与失败回退、副本重建，以及状态在重新收到快照时能否恢复。 [场景道具测试](../test/sync.test.js) · [道具栏测试](../test/match.test.js)

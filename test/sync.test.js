@@ -1028,13 +1028,51 @@ test('ending the match mid-flight rolls back the reservation before either playe
   assert.equal(sent.at(-1), end);
 });
 
-test('pirate cannon chooses highest, lowest and an intermediate cost, randomizing ties', async () => {
+test('pirate cannon ranks distinct tiles by total sun, counting each plant once including single-use layers', async () => {
+  const game = fakeGame(), events = [];
+  const costs = { pumpkin: 150, sunflower: 50, potatomine: 25, repeater: 200, peashooter: 100,
+    free: 0, cherry_bomb: 500, zombiepotion_speed: 1000 };
+  game.ctx.plants.getProps = type => ({ objdata: { SunCost: costs[type] } });
+  game.ctx.clock.sleep = async () => {};
+  const stack = ['pumpkin', 'sunflower', 'potatomine'].map(type => game.add('plant', type, 1, 1));
+  const middle = game.add('plant', 'repeater', 1, 2);
+  const zero = game.add('plant', 'free', 2, 1);
+  const other = game.add('plant', 'peashooter', 1, 3);
+  const potion = game.add('plant', 'zombiepotion_speed', 1, 3);
+  const instant = game.add('plant', 'cherry_bomb', 1, 4);
+  const list = game.ctx.entities.list;
+  game.ctx.entities.list = q => [...list(q), middle];
+  const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), random: () => 0,
+    visual: e => { events.push(e); } });
+  assert.deepEqual(items.cannonCandidates().map(t => [t.cell, t.cost]), [
+    [[1, 1], 225], [[1, 2], 200], [[2, 1], 0], [[1, 3], 100],
+  ]);
+  const result = await items.bombardment(3);
+  assert.deepEqual(events[0].cells, [[1, 1], [2, 1], [1, 2]], '225, 0, 200 in high, low, middle order');
+  assert.deepEqual(events[1].cells, events[0].cells);
+  assert.deepEqual(result.eliminated.map(p => p.id).sort(), [...stack, middle, zero].map(p => p.id).sort());
+  assert.ok(other.isAlive() && potion.isAlive() && instant.isAlive());
+});
+
+test('pirate cannon gives each tile one slot and fills three different tiles when all totals are zero', async () => {
+  const game = fakeGame(), events = [];
+  game.ctx.plants.getProps = () => ({ SunCost: 0 });
+  game.ctx.clock.sleep = async () => {};
+  const plants = [0, 0, 0, 1, 2, 3].map(col => game.add('plant', 'free', 0, col));
+  const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), random: () => 0, visual: e => { events.push(e); } });
+  const result = await items.bombardment(3);
+  assert.equal(result.eliminated.length, 5);
+  assert.deepEqual(events[0].cells, [[0, 0], [0, 1], [0, 2]]);
+  assert.ok(plants[5].isAlive());
+});
+
+test('pirate cannon chooses highest, lowest and intermediate tile totals, randomizing ties', async () => {
   async function shoot(random) {
     const game = fakeGame();
-    const costs = { sunflower: 50, cheap: 99, top: 500, low: 100, middle: 125, middle2: 300, cherry_bomb: 700 };
-    game.ctx.plants.getProps = type => type === 'low' ? { SunCost: 100 } : { objdata: { SunCost: costs[type] } };
+    const costs = { top: 500, middle: 50, middle2: 300, cherry_bomb: 700, invalid: -1, blank: '', empty: null };
+    game.ctx.plants.getProps = type => type === 'low' ? { SunCost: 0 } : { objdata: { SunCost: costs[type] } };
     game.ctx.clock.sleep = async () => {};
-    const names = ['top', 'low', 'middle', 'middle2', 'top', 'low', 'cheap', 'sunflower', 'cherry_bomb', 'missing'];
+    const names = ['top', 'low', 'middle', 'middle2', 'top', 'low', 'invalid', 'blank', 'empty', 'cherry_bomb', 'missing'];
     const plants = names.map((type, i) => game.add('plant', type, i % 5, Math.floor(i / 5)));
     const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), random });
     const result = await items.bombardment(3);
@@ -1045,7 +1083,7 @@ test('pirate cannon chooses highest, lowest and an intermediate cost, randomizin
   assert.deepEqual(await shoot(() => .99), [3, 4, 5]);
 });
 
-test('pirate cannon fills missing price tiers from remaining distinct eligible plants', () => {
+test('pirate cannon fills missing price tiers from remaining distinct eligible tiles', () => {
   const items = new SceneItems({ random: () => .99 });
   for (const costs of [[100, 100, 100, 100], [125, 125, 125, 500], [100, 150, 150, 150], [100], [125, 200]]) {
     const candidates = costs.map(cost => ({ cost }));
@@ -1056,6 +1094,44 @@ test('pirate cannon fills missing price tiers from remaining distinct eligible p
     if (targets.length > 1) assert.equal(targets[1].cost, Math.min(...costs));
   }
   assert.deepEqual(cannonEffectCells([[2, 3], [2, 3], [4, 8]]), [[2, 3], [4, 8]]);
+});
+
+test('one pirate cannon target clears all original layers including cheap and single-use plants', async () => {
+  const game = fakeGame(), events = [];
+  const costs = { sunflower: 50, pumpkin: 150, potatomine: 25, cherry_bomb: 2000 };
+  game.ctx.plants.getProps = type => ({ SunCost: costs[type] });
+  const stack = ['sunflower', 'pumpkin', 'potatomine'].map(type => game.add('plant', type, 1, 2));
+  const safe = ['potatomine', 'cherry_bomb'].map(type => game.add('plant', type, 1, 3));
+  const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), visual: e => { events.push(e); } });
+  let added;
+  game.ctx.clock.sleep = async () => { added = game.add('plant', 'sunflower', 1, 2); };
+  const result = await items.bombardment(1);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.eliminated.map(p => p.id).sort(), stack.map(p => p.id).sort());
+  assert.ok(stack.every(p => !p.isAlive()));
+  assert.ok(added.isAlive() && safe.every(p => p.isAlive()));
+  assert.deepEqual(events.map(e => [e.phase, e.cells]), [['flight', [[1, 2]]], ['impact', [[1, 2]]]]);
+  game.kill(added.id);
+  assert.equal((await items.bombardment(3)).reason, 'no-target', 'an ineligible stack cannot attract a rocket');
+});
+
+test('pirate cannon fires once per occupied tile and credits a dependent plant removed by its base only once', async () => {
+  const game = fakeGame(), events = [];
+  game.ctx.clock.sleep = async () => {};
+  const base = game.add('plant', 'base', 2, 1);
+  const top = game.add('plant', 'pumpkin', 2, 1);
+  const third = game.add('plant', 'wintermelon', 4, 0);
+  game.ctx.entities.list = () => [base, top, third, top];
+  const removeBase = base.eliminate;
+  base.eliminate = () => { game.kill(top.id); return removeBase(); };
+  let attempts = 0;
+  top.eliminate = () => { attempts++; return { ok: false }; };
+  const items = new SceneItems({ ctx: game.ctx, engine: fakeEngine(), random: () => 0,
+    visual: e => { events.push(e); } });
+  const result = await items.bombardment(3);
+  assert.deepEqual(result.eliminated.map(p => p.id).sort(), [base.id, top.id, third.id].sort());
+  assert.equal(attempts, 0);
+  assert.deepEqual(events.map(e => e.cells), [[[2, 1], [4, 0]], [[2, 1], [4, 0]]]);
 });
 
 test('pirate cannon locks the original plants until impact, never hitting a replacement', async () => {
@@ -1116,7 +1192,7 @@ test('pirate cannon refunds a miss when all locked plants leave their tiles', as
   assert.equal(a.items.snapshot().recentVisuals, undefined);
 });
 
-test('pirate cannon charges once, kills only three selected plants and mirrors their impacts', async t => {
+test('pirate cannon clears all plants on three selected tiles and mirrors each death once', async t => {
   const card = 'pirate_cannon';
   assert.deepEqual(tables.worlds.filter(w => w.items.some(i => i.id === card)).map(w => w.id), ['pirate']);
 
@@ -1142,16 +1218,19 @@ test('pirate cannon charges once, kills only three selected plants and mirrors t
 
   authority.items.random = () => .99;
   const unaffected = [
-    host.add('plant', 'peashooter', 1, 3, 800),
+    host.add('plant', 'peashooter', 1, 4, 800),
     host.add('zombie', 'pirate', 1, 3, 800), host.add('armor', 'helmet', 1, 3, 800),
     host.add('plant', 'peashooter', 3, 2, 800), host.add('plant', 'peashooter', 1, 9, 800),
     host.add('plant', 'zombiepotion_speed', 1, 3, 800),
     host.add('plant', 'peashooter', 1, 3, 800, 'zombie'),
+    host.add('plant', 'peashooter', 1, 3, 800, 'neutral'),
   ];
+  const stacked = host.add('plant', 'peashooter', 1, 3, 800);
   const plants = [
     host.add('plant', 'pumpkin', 1, 3, 800, 'unknown'),
     host.add('plant', 'tallnut', 2, 6, 8000),
     host.add('plant', 'wintermelon', 4, 7, 4000),
+    stacked,
   ];
   const cherry = host.add('plant', 'cherry_bomb', 0, 0);
   const list = host.ctx.entities.list;
@@ -1171,15 +1250,17 @@ test('pirate cannon charges once, kills only three selected plants and mirrors t
   await authority.onCommand({ ...command, seq: 3 });
   assert.equal(sent.at(-1).reason, 'cooldown');
   assert.equal(authority.econ.cooldownLeft(card), 40);
-  assert.equal(authority.econ.energy, 3, 'one payment and three kill rewards');
-  assert.equal(authority.econ.stats.plantsKilled, 3);
+  assert.equal(authority.econ.energy, 4, 'one payment and four kill rewards');
+  assert.equal(authority.econ.stats.plantsKilled, 4);
   assert.equal(authority.econ.stats.itemsUsed, 1);
 
   const events = sent.filter(msg => msg.k === M.ITEM);
   assert.deepEqual(events.map(v => v.phase), ['flight', 'impact']);
   const [flight, event] = events;
   assert.equal(event.handler, 'bombardment');
-  assert.deepEqual(event.cells, [[4, 7], [2, 6], [1, 3]]);
+  assert.deepEqual(event.cells, [[1, 3], [4, 7], [2, 6]]);
+  assert.deepEqual(flight.cells, event.cells);
+  assert.deepEqual(sent.filter(m => m.k === M.REMOVED).map(m => m.id).sort(), plants.map(p => p.id).sort());
   assert.deepEqual(hostImpacts, event.cells);
   assert.ok(plants.every(p => !p.isAlive()));
   assert.ok(cherry.isAlive());
@@ -1198,7 +1279,7 @@ test('pirate cannon charges once, kills only three selected plants and mirrors t
   sent.forEach(msg => replica.onMessage(msg));
   await flush();
   assert.ok(plants.every(p => !replica.byRemote.has(p.id)));
-  assert.ok(replica.byRemote.get(unaffected[0].id).handle.isAlive(), 'the other plant on the same tile survives');
+  assert.ok(replica.byRemote.get(unaffected[0].id).handle.isAlive(), 'the adjacent tile survives');
   assert.deepEqual(clientImpacts, event.cells, 'the snapshot does not replay an already displayed impact');
   for (let i = 0; i < 39; i++) host.tick(1);
   assert.equal(authority.econ.validate(card).reason, 'cooldown');
@@ -1445,7 +1526,7 @@ test('native pirate cannon validates terrain and layers, rolls back pooled parti
   }
 });
 
-test('pirate cannon refunds on empty lawns and when all plants are immune', async t => {
+test('pirate cannon refunds on empty lawns and when only single-use plants remain', async t => {
   const game = fakeGame();
   const world = tables.world('pirate');
   const sent = [];
@@ -1462,8 +1543,8 @@ test('pirate cannon refunds on empty lawns and when all plants are immune', asyn
   assert.ok(!sent.some(msg => msg.k === M.ITEM));
   assert.equal(authority.econ.cooldownLeft('pirate_cannon'), 0);
 
-  game.ctx.plants.getProps = type => ({ SunCost: type === 'sunflower' ? 50 : 150 });
-  const immune = ['cherry_bomb', 'jalapeno', 'potatomine', 'iceburg', 'sunflower'].map((type, i) => game.add('plant', type, 0, i));
+  game.ctx.plants.getProps = type => ({ SunCost: type === 'iceburg' ? 0 : 150 });
+  const immune = ['cherry_bomb', 'jalapeno', 'potatomine', 'iceburg'].map((type, i) => game.add('plant', type, 0, i));
   await authority.onCommand({ seq: 2, op: 'useItem', id: 'pirate_cannon' });
   assert.equal(sent.at(-1).reason, 'no-target');
   assert.equal(authority.econ.energy, 3);
