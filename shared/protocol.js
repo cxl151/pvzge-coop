@@ -1,6 +1,6 @@
 // Shared by the mod, the helper and the bot peer. Keep it dependency-free.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const APP_ID = 'pvzge-pvp';
 
 export const HELPER_PORT = 47800;        // 127.0.0.1, mod <-> helper (HTTP + WebSocket)
@@ -16,6 +16,8 @@ export const RECONNECT_WINDOW_MS = 30000;
 export const PAUSE_REFRESH_MS = 2000;
 export const zombieLifeId = sequence => `z:${sequence}`;
 export const isZombieLife = id => typeof id === 'string' && id.startsWith('z:');
+export const plantLifeId = sequence => `p:${sequence}`;
+export const isPlantLife = id => typeof id === 'string' && id.startsWith('p:');
 export const isForfeit = msg => msg?.k === M.CMD && (msg.op === 'left' || msg.op === 'surrender');
 
 // Control messages between the mod and its local helper ({ t: <type>, ... }).
@@ -63,7 +65,7 @@ export const M = Object.freeze({
   IMPACT: 'impact',          // { e: EntityTuple } (observed projectile damage)
   REMOVED: 'removed',        // referee only: { id, effect?, source?, position?, mower?, flags?, animation? }
   ITEM: 'item',              // { handler, type, lane, col, replayUntil? }
-  SNAP: 'snap',              // { ready, econ, ents, deaths, botLawn, scannedZombies, sceneItems?, mowerFrames? }
+  SNAP: 'snap',              // { ready, econ, ents, deaths, botLawn, scannedZombies, scannedPlants, projectiles?, sceneItems?, mowerFrames? }
   END: 'end',                // referee -> both: { winner, reason, stats }
   LEAVE: 'leave',            // either -> other
   PING: 'ping',

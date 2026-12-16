@@ -2,14 +2,16 @@
 // Everything here is best effort and guarded: a missing class or method returns null/false instead of throwing.
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
+import { mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
+import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
+import { PVP_FOG, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
 const LANES = 5;
 const COLS = 9;
-const PVP_FOG = 'PvPSceneFog';
 const ANIMATION_DRIFT_SECONDS = .08;
 
 // Seek once per incoming sample. Reusing its progress on every render tick would freeze the pose.
@@ -31,7 +33,6 @@ export function createEngine(ctx, log = () => {}) {
   let cc = null;
   let loading = null;
   const characterAnimations = new WeakMap();
-  const mirroredPlantActions = new WeakMap();
   let animationSequence = 0;
 
   async function init() {
@@ -406,8 +407,11 @@ export function createEngine(ctx, log = () => {}) {
     return row?.zombiePool?.()?.find(z => z.uuid === id) || row?.hypnoZombiePool?.()?.find(z => z.uuid === id);
   }
 
+  // Plant.body is a Cocos Node. Its display lives on AnimationController.
+  const displayOf = character => character?.anmControl?.db ?? character?.body?.db ?? character?.db;
+
   function characterAnimation(z, event) {
-    const db = z?.body?.db;
+    const db = displayOf(z);
     const state = event?.animationState ?? db?.armature?.()?.animation?.lastAnimationState;
     if (!state?.name || !(state.totalTime > 0)) return;
     let tracked = characterAnimations.get(z);
@@ -427,7 +431,7 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   function watchAction(z, onStart) {
-    const display = z?.body?.db;
+    const display = displayOf(z);
     if (typeof display?.addEventListener !== 'function' || typeof display.removeEventListener !== 'function') return;
     const start = cc?.dragonBones?.EventObject?.START ?? 'start';
     const listener = event => {
@@ -444,19 +448,6 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   const findPlant = id => characterPool('plant').find(p => p.uuid === id);
-
-  function syncPlantAnimation(id, animation) {
-    if (!Array.isArray(animation)) return;
-    const body = findPlant(id)?.body;
-    const controller = body?.db?.armature?.()?.animation;
-    const [name, actionId, times, progress] = animation;
-    if (!controller || !controller.animationNames?.includes(name)) return;
-    const state = controller.lastAnimationState;
-    const repeat = times > 0 && actionId != null && mirroredPlantActions.get(body) !== actionId;
-    if (state?.name === name && !repeat) alignAnimation(state, progress, !times);
-    else body.playAnimation?.(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
-    mirroredPlantActions.set(body, actionId);
-  }
 
   // Capture the native choice before the dead component leaves its lane or goes back to the pool.
   // Only primitive flags are portable. Never serialize the attacker, a Cocos object or a callback.
@@ -566,20 +557,6 @@ export function createEngine(ctx, log = () => {}) {
       restore.push(() => { if (proto[method] === watched) proto[method] = original; });
     }
     return () => restore.reverse().forEach(fn => fn());
-  }
-
-  function playPlantDefeat(id, effect, sourceId) {
-    const plant = findPlant(id);
-    if (!plant?.isAlive()) return false;
-    if (effect === 'burn') plant.burn();
-    else if (effect === 'smash') {
-      const source = characterPool('zombie').find(z => z.uuid === sourceId);
-      plant.normalSmash(source);
-      if (source?.smashSounds?.length) {
-        globalThis.System?.get?.('chunks:///_virtual/SoundRescourses.ts')?.sounds?.playArray(source.smashSounds, 1, .4);
-      }
-    }
-    return !plant.isAlive();
   }
 
   // Keep the real renderer, armors and collision bounds, but drive movement and damage from the authority.
@@ -858,13 +835,21 @@ export function createEngine(ctx, log = () => {}) {
     init, get cc() { return cc; }, findClass, sceneName, isInGame, canvas, projection, gridRects, screenToCell,
     forceWin, forceLose, exitLevel, startCustomLevel, findLevelHolder, spawnDinosaur, hasPlantInCell,
     setFogColumns, fogSnapshot, syncFog, mowerCount, mowerLanes, isPaused, LANES, COLS,
+    gamingSpeed: () => globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed,
+    watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
+      globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
+    lightenReplicaFog: () => lightenReplicaFog(findClass('Fog')),
     watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'),
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, zombieFrame,
-    plantAnimation: id => characterAnimation(findPlant(id)), syncPlantAnimation,
+    plantAnimation: id => characterAnimation(findPlant(id)),
+    ...createPlantReplica({ findPlant, findZombie: id => characterPool('zombie').find(z => z.uuid === id),
+      displayOf, alignAnimation, log }),
+    watchProjectiles: () => watchProjectiles(findClass('Square'), log),
+    mirrorProjectiles: () => mirrorProjectiles(cc, findClass('Square'), log),
     watchPlantAnimation: (id, start) => watchAction(findPlant(id), start),
-    trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
+    trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playSandstorm, holdPlantStart,
     cannonTargetAvailable, playCannonImpact,
     playCannonFlight: (cells, elapsed) => playCannonFlight(cc, findClass('Square'), cells, elapsed, log),
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),

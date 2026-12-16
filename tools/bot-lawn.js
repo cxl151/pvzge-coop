@@ -21,6 +21,7 @@ const DEFAULT_SUN_VALUE = 50;
 // The CLI peer has no game process: it runs a small authoritative lawn and sends regular game snapshots.
 export function createBotLawn(world) {
   const entities = new Map(), plants = new Map(), drops = [];
+  const peas = [], hits = [];
   const watches = new Set(), deathWatches = new Set(), stateWatches = new Set();
   const plantDefeats = new Set(), mowerImpacts = new Set();
   const ticks = new Set(), intervals = new Set(), availableAt = new Map();
@@ -194,6 +195,23 @@ export function createBotLawn(world) {
     });
   }
 
+  const peaFrame = p => [p.id, 'pea', p.lane, p.x, .31, 0, .42, .42, 'Idle'];
+  function advancePeas(rows, dt) {
+    for (let i = peas.length - 1; i >= 0; i--) {
+      const pea = peas[i];
+      const next = pea.x + dt * 7;
+      const target = rows[pea.lane].find(z => z.x >= pea.x - .25 && z.x <= next + .25 && entities.has(z.id));
+      if (target) {
+        pea.x = target.x;
+        hits.push([...peaFrame(pea), true]);
+        target.hp -= 25;
+        if (target.hp <= 0) remove(target, { team: 'plant' });
+      }
+      if (target || next > 9) peas.splice(i, 1);
+      else pea.x = next;
+    }
+  }
+
   function step(dt) {
     if (ended || !(dt > 0)) return;
     t += dt;
@@ -211,6 +229,7 @@ export function createBotLawn(world) {
     const rows = Array.from({ length: LANES }, () => []);
     for (const e of entities.values()) if (e.kind === 'zombie') rows[e.lane].push(e);
     for (const row of rows) row.sort((a, b) => a.x - b.x);
+    advancePeas(rows, dt);
     if (t >= nextAction) {
       choosePlant(rows);
       nextAction = t + .7;
@@ -221,10 +240,11 @@ export function createBotLawn(world) {
         dropSun(p.col, p.lane, false);
         p.next = t + PLANTS.sunflower.interval;
       } else if (p.type === 'peashooter') {
-        const target = rows[p.lane].find(z => z.x > p.x && entities.has(z.id));
+        const target = rows[p.lane].find(z => z.x > p.x && entities.has(z.id)
+          && !fog.some(([lane, col]) => z.lane === lane && z.col === col));
         if (target) {
-          target.hp -= 25;
-          if (target.hp <= 0) remove(target, { team: 'plant' });
+          p.shot = { id: ++seq, at: t };
+          peas.push({ id: p.shot.id, lane: p.lane, x: p.x + .4 });
           p.next = t + PLANTS.peashooter.interval;
         }
       }
@@ -291,6 +311,13 @@ export function createBotLawn(world) {
     },
     watchPlantDefeats: fn => subscribe(plantDefeats, fn),
     watchSunDrops: () => ({ snapshot: sunSnapshot }),
+    watchProjectiles: () => ({ snapshot: () => hits.splice(0).concat(peas.map(peaFrame)), close() {} }),
+    plantAnimation(id) {
+      const plant = entities.get(id);
+      if (plant?.type !== 'peashooter') return;
+      const shot = plant.shot;
+      return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
+    },
     zombieFrame(id, _lane, x) {
       const zombie = entities.get(id);
       const attack = zombie?.smash;

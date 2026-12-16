@@ -98,6 +98,7 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     const [p, z] = await begin;
     assert.deepEqual(p, z);
     assert.equal(p.econ.brains, 150);
+    assert.equal(p.econ.rate, 4.5);
     const cmd = { seq: 1, op: 'placeZombie', id: 'mummy', lane: 0, col: 8 };
     const execute = receive(plant, M.EXECUTE);
     send(plant, M.END, { winner: 'plant' }); // neither client can issue a verdict
@@ -114,8 +115,9 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     const death = both(M.REMOVED);
     const last = waitFor(zombie, 'peer', msg => msg.k === M.SNAP && msg.ents.length === 0);
     const e = ['z:1', 'zombie', 'mummy', 0, 7, 540, 30, 6.75];
+    const projectiles = [[21, 'pea', 0, 5.4, .3, 0, .42, .42, 'Idle']];
     const snap = (frame, baseline = false) => send(plant, M.SNAP, { frame, at: 999,
-      baseline, econ: { brains: 999 }, ents: [e] });
+      baseline, econ: { brains: 999 }, ents: [e], projectiles, scannedPlants: true });
     snap(1, true);
     snap(2);
     snap(3);
@@ -126,6 +128,8 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     assert.deepEqual(left, right);
     assert.deepEqual(left.position, [0, 6.72]);
     const final = await last;
+    assert.deepEqual(final.projectiles, projectiles);
+    assert.equal(final.scannedPlants, true);
     assert.ok(final.at < 10 && final.econ.brains < 150);
     assert.deepEqual(final.deaths[0].flags, left.flags);
     const end = both(M.END);

@@ -17,7 +17,7 @@ import {
   PROTOCOL_VERSION, HELPER_PORT, PEER_PORT, DISCOVERY_PORT, C, M, MATCH_KINDS, SIDES, otherSide, decode, encode,
 } from '../../shared/protocol.js';
 
-export const HELPER_VERSION = '0.3.0';
+export const HELPER_VERSION = '0.3.2';
 
 export function parseArgs(argv) {
   const opts = { modPort: HELPER_PORT, peerPort: PEER_PORT, discoveryPort: DISCOVERY_PORT, allowOrigins: [], quiet: false, dumpDir: 'probe-dumps', bridge: true, bridgeDir: null };
@@ -57,7 +57,11 @@ export function startHelper(opts = {}) {
   // The single connected mod: a WebSocket (browser builds, tests, bot) or the file bridge (desktop game,
   // whose CSP blocks 127.0.0.1). Both are { kind, send(text), alive() }.
   let client = null;
-  const toMod = msg => { if (client && client.alive()) client.send(encode(msg)); };
+  const toMod = msg => {
+    if (!client?.alive()) return;
+    if (client.protocol !== PROTOCOL_VERSION && msg.t !== C.WELCOME && msg.t !== C.ERROR) return;
+    client.send(encode(msg));
+  };
   let referee;
   const stopMatch = () => {
     referee?.close();
@@ -109,6 +113,7 @@ export function startHelper(opts = {}) {
     const endpoint = { kind: 'file', send: text => bridge.send(text), alive: () => bridge.alive };
     bridge.on('session', () => {
       if (client && client !== endpoint) { log('file bridge session replaces', client.kind); client.close?.(); }
+      endpoint.protocol = null;
       client = endpoint;
       log('mod connected via file bridge');
     });
@@ -175,19 +180,32 @@ export function startHelper(opts = {}) {
     const endpoint = { kind: 'ws', send: text => ws.send(text), alive: () => ws.readyState === 1, close: () => ws.close(4000, 'replaced') };
     client = endpoint;
     log('mod connected', req.headers.origin || '(no origin)');
-    ws.on('message', raw => onModText(raw.toString()));
+    ws.on('message', raw => { if (client === endpoint) onModText(raw.toString()); });
     ws.on('close', () => dropClient(endpoint, '(websocket closed)'));
   });
 
   async function handle(msg) {
+    if (msg.t !== C.HELLO && client?.protocol !== PROTOCOL_VERSION) {
+      toMod({ t: C.ERROR, code: 'protocol', message: '联机协议不匹配，请更新模组和联机助手' });
+      return;
+    }
     switch (msg.t) {
-      case C.HELLO:
+      case C.HELLO: {
+        const endpoint = client;
+        endpoint.protocol = msg.protocol;
+        if (msg.protocol !== PROTOCOL_VERSION) {
+          // Even older mods check the protocol in WELCOME before enabling their lobby.
+          toMod({ t: C.WELCOME, helperVersion: HELPER_VERSION, protocol: PROTOCOL_VERSION, transports: {}, addresses: [] });
+          return;
+        }
         await lan.startDiscovery();
+        if (client !== endpoint || endpoint.protocol !== PROTOCOL_VERSION) return;
         toMod({ t: C.WELCOME, helperVersion: HELPER_VERSION, protocol: PROTOCOL_VERSION,
           transports: { lan: true, steam: SteamTransport.available() }, addresses: localIPv4().map(i => i.address) });
         toMod({ t: C.ROOMS, rooms: lan.listRooms() });
         if (lan.peer) toMod({ t: C.PEER_OPEN, role: lan.peerRole, remote: null, resumed: true });
         return;
+      }
       case C.DISCOVER:
         await lan.startDiscovery();
         lan.discover(msg.on !== false);

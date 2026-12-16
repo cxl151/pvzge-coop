@@ -59,15 +59,17 @@ export class HelperClient extends Emitter {
 
   onMessage(msg) {
     if (!msg || typeof msg.t !== 'string') return;
+    // Older helpers can still send rooms and a resumed peer after an incompatible welcome.
+    if (this.status !== 'online' && msg.t !== C.WELCOME && msg.t !== C.ERROR) return;
     switch (msg.t) {
       case C.WELCOME:
-        this.transports = msg.transports || {};
-        this.addresses = msg.addresses || [];
         if (msg.protocol !== PROTOCOL_VERSION) {
           this.setStatus('offline');
           this.emit('error', { code: 'protocol', message: '联机助手版本与模组不匹配，请更新并重启联机助手' });
           break;
         }
+        this.transports = msg.transports || {};
+        this.addresses = msg.addresses || [];
         this.setStatus('online');
         break;
       case C.ROOMS:
@@ -84,6 +86,7 @@ export class HelperClient extends Emitter {
   }
 
   raw(msg) {
+    if (msg.t !== C.HELLO && this.status !== 'online') return false;
     if (!this.socket || this.socket.readyState !== 1) return false;
     this.socket.send(encode(msg));
     return true;

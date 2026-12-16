@@ -9,12 +9,14 @@
 // (0.4.0 test) although getComponent(cc.Sprite) works. Icons come from the mod's textures (textures.js) and
 // fall back to the drawings below.
 import { squared } from './textures.js';
+import { patchMethod } from './nativePatch.js';
 
 const PATHS = {
   sunSlot: 'Canvas/UIInGame/SunSlot',
   foodSlot: 'Canvas/UIInGame/PlantFoodSlot',
   powerUps: 'Canvas/UIInGameUpper/PowerUpSlots/PowerUps',
   plantFoodKey: 'Canvas/UIInGameUpper/KeyTip/KeyF',
+  speed: 'Canvas/UIInGameUpper/2x',
 };
 
 // ---------- icons drawn on a canvas (the game has no brain or bandage sprite to borrow) ----------
@@ -125,13 +127,27 @@ export class NativeHud {
     if (typeof cc?.director?.on !== 'function' || !cc.Director) return false;
     cc.director.on(cc.Director.EVENT_AFTER_UPDATE, this.frame);
     this.attached = true;
+    this.guard('speed', () => this.disableSpeed());
     return true;
   }
 
   detach() {
     if (!this.attached) return;
     try { this.engine.cc.director.off(this.engine.cc.Director.EVENT_AFTER_UPDATE, this.frame); } catch {}
+    this.restoreSpeed?.();
+    this.restoreSpeed = this.speedUI = null;
     this.attached = false;
+  }
+
+  disableSpeed() {
+    const ui = this.engine.findClass?.('UIInGame')?.component;
+    hide(ui?.s2xButton?.node ?? this.engine.cc.find(PATHS.speed));
+    if (!ui || ui === this.speedUI || typeof ui.speedUp !== 'function') return;
+    this.restoreSpeed?.();
+    // Native mouse and Game_SpeedUp key handlers both call this instance method.
+    if (this.engine.gamingSpeed?.() > 1) ui.speedUp(false);
+    this.restoreSpeed = patchMethod(ui, 'speedUp', () => () => {});
+    if (this.restoreSpeed) this.speedUI = ui;
   }
 
   guard(step, fn) {
@@ -147,6 +163,7 @@ export class NativeHud {
     // coin "+" buttons are not part of a PvP match
     this.guard('add', () => { hide(sun?.getChildByName('add')); hide(food?.getChildByName('add')); });
     this.guard('powerups', () => hide(power?.parent));
+    this.guard('speed', () => this.disableSpeed());
     if (this.side !== 'zombie') return;
     this.guard('brain', () => {
       const icon = sun?.getChildByName('SunSlotIcon');

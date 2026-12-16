@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { parseJoinAddress } from '../mod/src/ui/app.js';
 import { startHelper, originAllowed } from '../helper/src/index.js';
 import { LanTransport, localIPv4 } from '../helper/src/lan.js';
-import { C, MULTICAST_GROUP } from '../shared/protocol.js';
+import { C, MULTICAST_GROUP, PROTOCOL_VERSION } from '../shared/protocol.js';
 
 test('direct join accepts a custom port and bracketed IPv6 and rejects malformed input', () => {
   assert.deepEqual(parseJoinAddress(' 172.20.10.3:47900 '), { address: '172.20.10.3', port: 47900 });
@@ -141,6 +141,20 @@ test('origin filter accepts the game and rejects other sites', () => {
   assert.equal(originAllowed('https://evil.example', ['https://evil.example']), true);
 });
 
+test('the helper refuses room commands from a protocol 3 mod', async t => {
+  const helper = startHelper({ modPort: 47990, peerPort: 47992, discoveryPort: 47991, quiet: true });
+  t.after(() => helper.close());
+  await helper.ready;
+  const mod = modClient(47990);
+  await mod.open;
+  mod.send({ t: C.HELLO, protocol: 3 });
+  const welcome = await mod.waitFor(m => m.t === C.WELCOME);
+  assert.equal(welcome.protocol, PROTOCOL_VERSION);
+  mod.send({ t: C.HOST, transport: 'lan', room: { name: 'old' } });
+  const result = await mod.waitFor(m => m.t === C.ERROR || m.t === C.HOSTING);
+  assert.equal(result.code, 'protocol');
+});
+
 test('two helpers discover each other, connect and relay both ways', async t => {
   const discoveryPort = 47911;
   const a = startHelper({ modPort: 47910, peerPort: 47912, discoveryPort, quiet: true, dumpDir: 'probe-dumps-test' });
@@ -150,9 +164,10 @@ test('two helpers discover each other, connect and relay both ways', async t => 
 
   const ma = modClient(47910), mb = modClient(47920);
   await Promise.all([ma.open, mb.open]);
-  ma.send({ t: C.HELLO, name: 'A' });
-  mb.send({ t: C.HELLO, name: 'B' });
+  ma.send({ t: C.HELLO, name: 'A', protocol: PROTOCOL_VERSION });
+  mb.send({ t: C.HELLO, name: 'B', protocol: PROTOCOL_VERSION });
   const welcome = await ma.waitFor(m => m.t === C.WELCOME);
+  assert.equal(welcome.protocol, PROTOCOL_VERSION);
   assert.equal(welcome.transports.lan, true);
   assert.equal(welcome.transports.steam, false);
   await mb.waitFor(m => m.t === C.WELCOME);

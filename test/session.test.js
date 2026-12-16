@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Emitter } from '../mod/src/util/emitter.js';
 import { LobbySession } from '../mod/src/net/session.js';
-import { M, PROTOCOL_VERSION } from '../shared/protocol.js';
+import { HelperClient } from '../mod/src/net/helperClient.js';
+import { C, M, PROTOCOL_VERSION } from '../shared/protocol.js';
 import { MatchController } from '../mod/src/game/match.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { fakeGame } from './fakeGame.js';
@@ -200,6 +201,39 @@ test('nothing is sent to the peer while it is away', () => {
   const before = a.sent.length;
   assert.equal(host.sendMatch({ k: M.SNAP, ents: [] }), false);
   assert.equal(a.sent.length, before);
+});
+
+test('a 0.3.0 helper cannot resume a peer or accept commands after an incompatible welcome', () => {
+  const client = new HelperClient();
+  const sent = [], errors = [], events = [];
+  client.socket = { readyState: 1, send: msg => sent.push(msg) };
+  client.on('error', e => errors.push(e.code));
+  client.on('peerOpen', e => events.push(e));
+  client.on('peer', e => events.push(e));
+  client.onMessage({ t: C.WELCOME, helperVersion: '0.3.0', protocol: 3, transports: { lan: true } });
+  client.onMessage({ t: C.ROOMS, rooms: ['old'] });
+  client.onMessage({ t: C.PEER_OPEN, role: 'host', resumed: true });
+  client.onMessage({ t: C.PEER, data: { k: M.START } });
+  assert.deepEqual(errors, ['protocol']);
+  assert.equal(client.status, 'offline');
+  assert.equal(client.host('old'), false);
+  assert.equal(client.sendPeer({ k: M.HELLO }), false);
+  assert.deepEqual(client.rooms, []);
+  assert.deepEqual(events, []);
+  assert.deepEqual(sent, []);
+});
+
+test('a protocol 3 peer with the same tables cannot start a match', () => {
+  const { a } = linkPair();
+  const host = new LobbySession(a, { name: '甲', dataHash: 'h', timers });
+  host.hostRoom('x');
+  a.emit('peerOpen', { role: 'host' });
+  a.emit('peer', { k: M.HELLO, protocol: 3, dataHash: 'h' });
+  assert.equal(host.room.dataOk, false);
+  host.setReady(true);
+  a.emit('peer', { k: M.READY, ready: true });
+  assert.equal(host.room.phase, 'room');
+  host.dispose();
 });
 
 test('mismatched data blocks the ready -> world transition', () => {

@@ -74,25 +74,37 @@ test('dataHash changes with content and ignores CR', () => {
 
 test('economy: new rates start at 1, 2, 3, 5 and 7 minutes, including ticks across a boundary', () => {
   const e = new MatchEconomy(buildTables(texts).world('egypt'));
-  const steps = [[60, 3, 4], [120, 4, 5.5], [180, 5.5, 7], [300, 7, 8.5], [420, 8.5, 10]];
+  const steps = [[60, 4.5, 6], [120, 6, 8.25], [180, 8.25, 10.5], [300, 10.5, 12.75], [420, 12.75, 15]];
   for (const [at, before, after] of steps) {
     assert.equal(e.rate(at - .01), before);
     assert.equal(e.rate(at), after);
     assert.equal(e.brainsBetween(at - .25, at + .75), .25 * before + .75 * after);
   }
-  assert.equal(e.brainsBetween(0, 480), 3210);
+  assert.equal(e.brainsBetween(0, 480), 4815);
   for (let i = 0; i < 480 * 10; i++) e.tick(0.1);
   assert.equal(e.t, 480);
-  assert.ok(Math.abs(e.brains - 3360) < 1e-6);
+  assert.ok(Math.abs(e.brains - 4965) < 1e-6);
 });
 
-test('economy: validation of zone, unlock, cooldown, cost', () => {
+test('all zombie cards are unlocked at time zero, including bosses', () => {
+  for (const world of buildTables(texts).worlds) {
+    for (const card of world.zombies.filter(z => z.enabled)) {
+      const econ = new MatchEconomy(world, { zombies: [card.id] });
+      assert.equal(card.unlock, 0, card.id);
+      econ.brains = card.cost;
+      assert.equal(econ.validate(card.id, 2, 8).ok, true, card.id);
+    }
+  }
+});
+
+test('economy: validation of zone, cooldown, cost', () => {
   const world = buildTables(texts).world('egypt');
   const e = new MatchEconomy(world, { zombies: ['mummy', 'mummy_armor2', 'egypt_gargantuar'] });
   assert.equal(e.validate('mummy', 2, 5).reason, 'outside-zone');
   assert.equal(e.validate('mummy', 5, 8).reason, 'bad-lane');
   assert.equal(e.validate('pharaoh', 2, 8).reason, 'unknown-card');
-  assert.equal(e.validate('mummy_armor2', 2, 8).reason, 'locked');
+  assert.equal(e.validate('mummy_armor2', 2, 8).ok, true);
+  assert.equal(e.validate('egypt_gargantuar', 2, 8).reason, 'brains');
   const ok = e.validate('mummy', 2, 9);
   assert.equal(ok.ok, true);
   e.commit(ok.card);
