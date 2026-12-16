@@ -144,10 +144,10 @@ export class MatchController extends Emitter {
 
   async playVisual(v) {
     const { lawn, replica } = this;
-    const elapsed = v.handler === 'sandstorm' && Number.isFinite(v.at) ? () => {
+    const elapsed = Number.isFinite(v.at) ? () => {
       const source = lawn || replica;
       if (!source?.running) return Infinity;
-      const time = lawn?.time ?? replica?.playTime;
+      const time = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
       return Number.isFinite(time) ? time - v.at : undefined;
     } : null;
     try { if (await playItemVisual(this.engine, v, this.textures, elapsed)) return; }

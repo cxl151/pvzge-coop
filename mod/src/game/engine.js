@@ -4,6 +4,7 @@
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
+import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
 const LANES = 5;
@@ -808,16 +809,11 @@ export function createEngine(ctx, log = () => {}) {
     let pools;
     try {
       const square = findClass('Square');
-      const placements = [];
-      for (const [lane, col] of cells) {
-        const cell = square?.getLnC?.(lane, col);
-        const layer = cell?.inLane?.prjLayer;
-        const point = cell?.plantPoint?.worldPosition ?? cell?.node?.worldPosition;
-        if (!layer?.isValid || !point) return false;
-        placements.push({ layer, point });
-      }
+      const placements = cells.map(([lane, col]) => cannonPlacement(square, lane, col));
       // The particle is cosmetic. The native explosion action would also damage the lawn.
-      const prefab = globalThis.System?.get?.('chunks:///_virtual/Particles.ts')?.particle?.explosion?.(false);
+      const prefab = cc?.assetManager?.assets?.find?.(a => a?.name === 'zombossMissileExplodePAR' &&
+        typeof cc.Prefab === 'function' && a instanceof cc.Prefab)
+        ?? globalThis.System?.get?.('chunks:///_virtual/Particles.ts')?.particle?.explosion?.(false);
       const nativePools = globalThis.System?.get?.('chunks:///_virtual/NodePools.ts');
       pools = nativePools?.NodePools;
       if (!prefab || !nativePools?.instantiatePooly || !pools?.destroyPooly || !placements.length) return false;
@@ -870,6 +866,7 @@ export function createEngine(ctx, log = () => {}) {
     watchPlantAnimation: (id, start) => watchAction(findPlant(id), start),
     trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
     cannonTargetAvailable, playCannonImpact,
+    playCannonFlight: (cells, elapsed) => playCannonFlight(cc, findClass('Square'), cells, elapsed, log),
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),
     mirrorSunDrops: () => mirrorSunDrops(cc, findClass('Square'), findClass('sun')),
   };

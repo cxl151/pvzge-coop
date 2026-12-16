@@ -2,7 +2,7 @@
 import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
-import { cannonImpactCells, MAX_FOG_COLUMNS } from '../game/items.js';
+import { cannonEffectCells, cannonFlightProgress, effectClock, MAX_FOG_COLUMNS } from '../game/items.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 
@@ -25,7 +25,7 @@ export class Hud {
       match.on('notice', (reason, level = 'warning') => overlay.toast(REASON_TEXT[reason] || reason || '无法使用', level, 1600)),
       match.on('visual', v => {
         if (v.handler === 'sandstorm') this.sandstorm(v);
-        else if (v.handler === 'bombardment') this.cannonImpact(v);
+        else if (v.handler === 'bombardment') this.cannonEffect(v);
       }),
       overlay.onAction('hud', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('hudCards', (action, arg, el) => this.act(action, arg, el)),
@@ -309,6 +309,19 @@ export class Hud {
     this.update();
   }
 
+  animateEffect(element, update) {
+    this.effectFrames ??= new Map();
+    const draw = () => {
+      if (!element.isConnected || !this.active || !update()) {
+        this.effectFrames.delete(element);
+        element.remove();
+        return;
+      }
+      this.effectFrames.set(element, requestAnimationFrame(draw));
+    };
+    draw();
+  }
+
   // Fallback sandstorm when the game's own particle could not be used: a sand cloud sweeping the lane.
   sandstorm(v) {
     const rects = this.rects();
@@ -321,39 +334,56 @@ export class Hud {
     this.overlay.layers.effects.appendChild(el);
     const distance = to.left - from.left;
     if (v.elapsed && v.seconds > 0) {
-      const draw = () => {
-        if (!el.isConnected) return;
+      this.animateEffect(el, () => {
         const time = Math.max(0, v.elapsed() ?? 0);
-        if (time >= v.seconds + 0.35) { el.remove(); return; }
+        if (time >= v.seconds + 0.35) return false;
         el.style.transform = `translateX(${distance * Math.min(1, time / v.seconds)}px)`;
         el.style.opacity = String(0.9 * (1 - Math.max(0, time - v.seconds) / 0.35));
-        requestAnimationFrame(draw);
-      };
-      draw();
+        return true;
+      });
       return;
     }
     el.animate([{ transform: 'translateX(0)', opacity: 0.9 }, { transform: `translateX(${distance}px)`, opacity: 0.9 }, { opacity: 0 }],
       { duration: 1800, easing: 'ease-in' }).onfinish = () => el.remove();
   }
 
-  cannonImpact(v) {
+  cannonEffect(v) {
     if (this.state?.phase !== 'running') return;
     const rects = this.rects();
-    for (const [lane, col] of cannonImpactCells(v.cells)) {
+    const flight = v.phase === 'flight';
+    const age = flight && effectClock(v.elapsed);
+    for (const [lane, col] of cannonEffectCells(v.cells)) {
       const rect = rects?.[lane]?.[col];
       if (!rect || !(rect.right > rect.left && rect.bottom > rect.top)) continue;
-      const impact = document.createElement('div');
-      impact.className = 'cannon-impact';
-      impact.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.right - rect.left}px;height:${rect.bottom - rect.top}px`;
-      this.overlay.layers.effects.appendChild(impact);
-      impact.animate([
+      const effect = document.createElement('div');
+      effect.className = flight ? 'cannon-target' : 'cannon-impact';
+      effect.style.cssText = `left:${rect.left}px;top:${rect.top}px;width:${rect.right - rect.left}px;height:${rect.bottom - rect.top}px`;
+      this.overlay.layers.effects.appendChild(effect);
+      if (flight) {
+        const rocket = document.createElement('div');
+        rocket.className = 'cannon-rocket';
+        effect.appendChild(rocket);
+        this.animateEffect(effect, () => {
+          const progress = cannonFlightProgress(age());
+          if (progress >= 1) return false;
+          rocket.style.transform = `translateY(${-(rect.top + 180) * (1 - progress)}px)`;
+          return true;
+        });
+        continue;
+      }
+      effect.animate([
         { transform: 'scale(.35)', opacity: 1 },
         { transform: 'scale(1.18)', opacity: 0 },
-      ], { duration: 420, easing: 'ease-out' }).onfinish = () => impact.remove();
+      ], { duration: 420, easing: 'ease-out' }).onfinish = () => effect.remove();
     }
   }
 
   dispose() {
+    for (const [element, frame] of this.effectFrames || []) {
+      cancelAnimationFrame(frame);
+      element.remove();
+    }
+    this.effectFrames?.clear();
     cancelAnimationFrame(this.frame);
     window.removeEventListener('keydown', this.onKey, true);
     this.offs.forEach(off => off());

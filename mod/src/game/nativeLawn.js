@@ -2,7 +2,7 @@
 import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId } from '../../../shared/protocol.js';
 import { MatchPause } from './matchPause.js';
 import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
-import { SceneItems, isPotion } from './items.js';
+import { SceneItems, isPotion, plantSunCost } from './items.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
 export const NATIVE_MAX_COL = 8;
@@ -220,7 +220,11 @@ export class NativeLawn {
     if (isPotion(before.codename)) return;
     const sourceTeam = ev.source && (ev.source.team || (typeof ev.source.snapshot === 'function' ? ev.source.snapshot().team : null));
     if (sourceTeam && sourceTeam !== 'zombie') return;
-    this.send({ k: M.NATIVE, event: 'plantKilled', id: before.id, cost: this.plantSunCost(before.codename) });
+    this.reportPlantKill(before);
+  }
+
+  reportPlantKill({ id, codename }) {
+    this.send({ k: M.NATIVE, event: 'plantKilled', id, cost: plantSunCost(this.ctx.plants, codename) });
   }
 
   queueDeath(rawId, life) {
@@ -246,14 +250,6 @@ export class NativeLawn {
       }, { targetKind: 'zombie', impactKind: 'direct' });
       if (off) this.offs.push(off);
     } catch (e) { this.log('projectile impact watch: ' + e.message); }
-  }
-
-  plantSunCost(codename) {
-    try {
-      const props = this.ctx.plants.getProps(codename);
-      const data = props?.objdata || props;
-      return Number(data?.SunCost) || 0;
-    } catch { return 0; }
   }
 
   onState(state) {
@@ -284,6 +280,11 @@ export class NativeLawn {
     } catch (e) {
       this.log('command failed: ' + e.message);
       result = { ok: false, reason: 'spawn-failed' };
+    }
+    // GP-Next eliminate() can remove the plant without emitting watchDeath.
+    for (const plant of result.eliminated || []) {
+      this.reportPlantKill(plant);
+      if (this.forgetEntity(plant.id)) this.reportDeath({ id: plant.id });
     }
     if (result.ok && result.visual) this.emitVisual(result.visual, false);
     if (result.ok && result.snapshot) {

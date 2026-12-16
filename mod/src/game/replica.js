@@ -37,6 +37,7 @@ export class Replica {
     this.waiting = new Map();      // seq -> command and its pending result
     this.latestFrame = 0;
     this.playedVisuals = new Set();
+    this.deferredVisuals = new Map();
     this.traceSnapshotAt = -Infinity;
     this.stats = { snapshots: 0, animations: 0, stale: 0, resets: 0, stalls: 0, seeks: 0 };
     this.resetTimeline();
@@ -80,6 +81,8 @@ export class Replica {
     this.waiting.clear();
     this.resetTimeline();
     this.playedVisuals.clear();
+    this.deferredVisuals.clear();
+    this.frozenTime = null;
   }
 
   // ---------- commands to the authority ----------
@@ -110,6 +113,7 @@ export class Replica {
 
   resume() {
     const timed = this.playTime != null || this.waitingForBaseline;
+    this.frozenTime = this.playTime ?? this.frozenTime;
     this.resetTimeline();
     this.waitingForBaseline = timed;
     this.playbackScale = timed ? 0 : 1;
@@ -446,12 +450,15 @@ export class Replica {
           queued: this.timeline.length, reason: msg.baseline ? 'authority' : this.playTime == null ? 'first-snapshot' : 'lag' });
         this.timeline = [];
         this.playTime = msg.at;
+        this.frozenTime = null;
         this.bufferWait = POSITION_BLEND_SECONDS;
         this.waitingForBaseline = false;
         this.playbackScale = 0;
         this.stallSeconds = 0;
         this.stallReported = false;
         this.onSnapshot({ ...msg, baseline: true });
+        for (const visual of this.deferredVisuals.values()) this.playVisual(visual);
+        this.deferredVisuals.clear();
         return;
       }
       if (msg.at - this.traceSnapshotAt >= 2) {
@@ -482,6 +489,10 @@ export class Replica {
   playVisual(msg) {
     const until = msg.handler === 'sandstorm' ? msg.at + msg.seconds + SANDSTORM_TAIL_SECONDS : msg.replayUntil;
     if (Number.isSafeInteger(msg.frame) && Number.isFinite(until)) {
+      if (this.waitingForBaseline) {
+        this.deferredVisuals.set(msg.frame, msg);
+        return;
+      }
       if (this.playedVisuals.has(msg.frame) || this.playTime >= until) return;
       this.playedVisuals.add(msg.frame);
     }
