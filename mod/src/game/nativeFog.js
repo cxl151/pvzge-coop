@@ -2,6 +2,24 @@ import { patchMethod, patchMethods } from './nativePatch.js';
 
 export const PVP_FOG = 'PvPSceneFog';
 
+// Blover, explosions and lanterns add native FogLight masks. They leave the
+// underlying fog in place. Follow the expanding/shrinking mask in world units.
+export function isFogLit(square, fog) {
+  const lights = square.component?.fogLightLayer?.children;
+  if (!lights?.length) return false;
+  const point = fog.node?.worldPosition ?? square.getSquareWorldPosition?.(fog.lIndex, fog.cIndex);
+  if (!point) return false;
+  return lights.some(node => {
+    try {
+      if (!node || node.isValid === false || node.activeInHierarchy === false) return false;
+      const light = node.getComponent?.('FogLight');
+      if (!(light?.lifeCD > 0) || !(light.currentRadius > 0) || light.currentAlpha <= 0) return false;
+      const dx = point.x - light.x, dy = point.y - light.y;
+      return dx * dx + dy * dy <= light.currentRadius * light.currentRadius;
+    } catch { return false; } // A pooled light can disappear during a native update.
+  });
+}
+
 function plantPrototypes(Plant, modules) {
   const prototypes = new Set([Plant.prototype]);
   // SystemJS can expose partially initialized namespaces and throwing getters.
@@ -31,7 +49,7 @@ export function watchFogTargets(square, Plant, Lane, pool, modules) {
     const col = z.inLnC?.cIndex ?? z.cIndex;
     if (!Number.isInteger(lane) || !Number.isInteger(col)) return true;
     const fog = square.getFog(lane, col);
-    return fog?.FogName !== PVP_FOG || !(fog.lifeCD > 0);
+    return fog?.FogName !== PVP_FOG || !(fog.lifeCD > 0) || isFogLit(square, fog);
   };
   const filter = original => function (...args) {
     const zombies = original.apply(this, args);
@@ -59,9 +77,10 @@ export function watchFogTargets(square, Plant, Lane, pool, modules) {
 
 // Fog.specialUpdate eases toward shouldAlpha() and writes the actual
 // DragonBones colour. Keep tile lifetimes and light effects intact.
-export function lightenReplicaFog(Fog) {
+export function lightenReplicaFog(Fog, isLit = () => false) {
   return patchMethod(Fog?.prototype, 'shouldAlpha', original => function (...args) {
     const alpha = original.apply(this, args);
-    return this.FogName === PVP_FOG ? Math.min(.25, alpha) : alpha;
+    if (this.FogName !== PVP_FOG) return alpha;
+    return isLit(this) ? 0 : Math.min(.25, alpha);
   });
 }

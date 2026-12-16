@@ -74,16 +74,39 @@ test('dataHash changes with content and ignores CR', () => {
 
 test('economy: new rates start at 1, 2, 3, 5 and 7 minutes, including ticks across a boundary', () => {
   const e = new MatchEconomy(buildTables(texts).world('egypt'));
-  const steps = [[60, 4.5, 6], [120, 6, 8.25], [180, 8.25, 10.5], [300, 10.5, 12.75], [420, 12.75, 15]];
+  const steps = [[60, 9, 12], [120, 12, 16.5], [180, 16.5, 21], [300, 21, 25.5], [420, 25.5, 30]];
   for (const [at, before, after] of steps) {
     assert.equal(e.rate(at - .01), before);
     assert.equal(e.rate(at), after);
     assert.equal(e.brainsBetween(at - .25, at + .75), .25 * before + .75 * after);
   }
-  assert.equal(e.brainsBetween(0, 480), 4815);
+  assert.equal(e.brainsBetween(0, 480), 9630);
   for (let i = 0; i < 480 * 10; i++) e.tick(0.1);
   assert.equal(e.t, 480);
-  assert.ok(Math.abs(e.brains - 4965) < 1e-6);
+  assert.ok(Math.abs(e.brains - 9780) < 1e-6);
+});
+
+test('all zombie cards recover 30% faster without changing item or option cooldowns', () => {
+  const current = buildTables(texts);
+  const base = buildTables({ ...texts, rules: texts.rules.replace(/,1\.3$/m, ',1') });
+  for (const world of current.worlds) {
+    const original = base.world(world.id);
+    assert.equal(world.rules.zombie_cooldown_rate, 1.3);
+    assert.deepEqual(world.items, original.items);
+    for (const [index, card] of world.zombies.entries()) {
+      assert.equal(card.cooldown, original.zombies[index].cooldown / 1.3, card.id);
+    }
+  }
+  const economy = new MatchEconomy(current.world('egypt'), { zombies: ['mummy'] });
+  economy.commit(economy.validate('mummy', 1, 8).card);
+  assert.equal(economy.cooldownLeft('mummy'), 5 / 1.3);
+  for (let i = 0; i < 3; i++) economy.tick(1);
+  economy.tick(.84);
+  assert.equal(economy.validate('mummy', 1, 8).reason, 'cooldown');
+  assert.ok(economy.state().cd.mummy > 0);
+  economy.tick(.01);
+  assert.equal(economy.validate('mummy', 1, 8).ok, true);
+  assert.equal(economy.state().cd.mummy, undefined);
 });
 
 test('all zombie cards are unlocked at time zero, including bosses', () => {

@@ -75,8 +75,10 @@ export function watchProjectiles(square, log) {
 
 export function mirrorProjectiles(cc, square, log) {
   const api = resources(square);
-  const Display = cc?.dragonBones?.ArmatureDisplay;
-  if (!api?.projectileRes?.loadProjectile || !Display) return;
+  // GP-Next can expose the global cc without the dragonBones namespace.
+  // The prefab still uses the display class registered with Cocos.
+  const Display = cc?.dragonBones?.ArmatureDisplay ?? cc?.js?.getClassByName?.('dragonBones.ArmatureDisplay');
+  if (!api?.projectileRes?.loadProjectile || !Display || !cc?.Node) return;
   const { types, projectileRes, Shot } = api;
   const allowed = new Set(types.values());
   const mirrors = new Map();
@@ -110,7 +112,8 @@ export function mirrorProjectiles(cc, square, log) {
   }
 
   function mount(entry, prefab) {
-    if (mirrors.get(entry.frame[0]) !== entry || types.get(prefab?.name) !== entry.frame[1]) return;
+    if (mirrors.get(entry.frame[0]) !== entry) return;
+    if (!prefab?.data || types.get(prefab.name) !== entry.frame[1]) throw new Error('missing prefab for ' + entry.frame[1]);
     const [, , lane, x, y, , , , , hit] = entry.frame;
     if (hit) {
       const particle = Shot && prefab.data.getComponent(Shot)?.PopParticle?.[0];
@@ -121,8 +124,9 @@ export function mirrorProjectiles(cc, square, log) {
       return;
     }
     const source = prefab.data.getComponent(Display);
-    if (!source?.dragonAsset || !source.dragonAtlasAsset) return;
+    if (!source?.dragonAsset || !source.dragonAtlasAsset) throw new Error('missing animation for ' + prefab.name);
     const node = entry.node = new cc.Node('PvP-' + prefab.name);
+    node.layer = square.getLane(lane)?.prjLayer?.layer ?? prefab.data.layer;
     node.addComponent('cc.UITransform');
     const display = entry.display = node.addComponent(Display);
     display.dragonAsset = source.dragonAsset;
@@ -150,11 +154,14 @@ export function mirrorProjectiles(cc, square, log) {
         }
         entry = { frame, at };
         mirrors.set(id, entry);
-        if (!loading.has(type)) loading.set(type, Promise.resolve(projectileRes.loadProjectile(type)));
-        loading.get(type).then(prefab => mount(entry, prefab)).catch(e => {
+        if (!loading.has(type)) loading.set(type, Promise.resolve().then(() => projectileRes.loadProjectile(type)));
+        const pending = loading.get(type);
+        pending.then(prefab => mount(entry, prefab)).catch(e => {
           if (mirrors.get(id) === entry) release(entry);
-          loading.delete(type);
-          log('projectile visual: ' + e.message);
+          if (loading.get(type) === pending) {
+            loading.delete(type);
+            log('projectile visual: ' + e.message);
+          }
         });
       }
       for (const [id, entry] of mirrors) if (!present.has(id)) release(entry);

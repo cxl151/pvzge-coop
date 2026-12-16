@@ -7,7 +7,7 @@ import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
-import { PVP_FOG, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
+import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
 const LANES = 5;
@@ -255,22 +255,30 @@ export function createEngine(ctx, log = () => {}) {
     return !!(cell?.plantSpawning || cell?.getAllPlants?.().some(plant => plant.isAlive()));
   }
 
+  let litFogs = new WeakSet();
+
   function fogSnapshot() {
     const Square = findClass('Square');
     return Square?.getFogs?.()?.filter(fog => fog.FogName === PVP_FOG && fog.lifeCD > 0)
-      .map(fog => [fog.lIndex, fog.cIndex, Number.isFinite(fog.lifeCD) ? fog.lifeCD : null]);
+      .map(fog => {
+        const tile = [fog.lIndex, fog.cIndex, Number.isFinite(fog.lifeCD) ? fog.lifeCD : null];
+        // A temporary light clears vision without freeing a purchased column.
+        if (isFogLit(Square, fog)) tile.push(true);
+        return tile;
+      });
   }
 
   function syncFog(tiles) {
     const Square = findClass('Square');
     if (!Square?.component || typeof Square.setFog !== 'function' || typeof Square.getFogs !== 'function' || !Array.isArray(tiles)) return false;
     const next = new Set();
+    const lit = new WeakSet();
     const changed = new Map();
     try {
       const previous = Square.getFogs().filter(fog => fog.FogName === PVP_FOG);
       for (const tile of tiles) {
         if (!Array.isArray(tile)) continue;
-        const [lane, col, seconds] = tile;
+        const [lane, col, seconds, revealed] = tile;
         if (!Number.isInteger(lane) || lane < 0 || lane >= LANES || !Number.isInteger(col) || col < 0 || col >= COLS) continue;
         const life = seconds == null ? Infinity : seconds;
         const existing = Square.getFog(lane, col);
@@ -279,10 +287,12 @@ export function createEngine(ctx, log = () => {}) {
         if (!changed.has(fog)) changed.set(fog, existing ? [fog.FogName, fog.lifeCD] : [PVP_FOG, 0]);
         fog.FogName = PVP_FOG;
         fog.lifeCD = life;
+        if (revealed === true) lit.add(fog);
         next.add(fog);
       }
       if (next.size !== tiles.length) throw new Error('incomplete fog coverage');
       for (const fog of previous) if (!next.has(fog)) fog.lifeCD = 0;
+      litFogs = lit;
     } catch (e) {
       for (const [fog, [name, life]] of changed) {
         fog.FogName = name;
@@ -838,7 +848,7 @@ export function createEngine(ctx, log = () => {}) {
     gamingSpeed: () => globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed,
     watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
       globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
-    lightenReplicaFog: () => lightenReplicaFog(findClass('Fog')),
+    lightenReplicaFog: () => lightenReplicaFog(findClass('Fog'), fog => litFogs.has(fog)),
     watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'),
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),

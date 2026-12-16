@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.5.5**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.5.6**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -75,7 +75,7 @@
 ```jsonl
 {"t":"send","data":{"k":"cmd","matchId":"m1","seq":7,"op":"placeZombie","id":"mummy_armor2","lane":3,"col":8}}
 {"t":"peer","data":{"k":"spawned","matchId":"m1","frame":132,"at":31.4,"e":["z:4","zombie","mummy_armor2",3,8,null,null,8,"idle"]}}
-{"t":"peer","data":{"k":"ack","matchId":"m1","seq":7,"ok":true,"reason":null,"econ":{"testMode":false,"t":31.4,"brains":166,"rate":4.5,"energy":1,"timeLeft":449,"cd":{"mummy_armor2":12}}}}
+{"t":"peer","data":{"k":"ack","matchId":"m1","seq":7,"ok":true,"reason":null,"econ":{"testMode":false,"t":31.4,"brains":307,"rate":9,"energy":1,"timeLeft":449,"cd":{"mummy_armor2":9.2}}}}
 ```
 
 规则见 [房主助手](../helper/src/referee.js) · [原生执行器](../mod/src/game/nativeLawn.js) · [经济状态](../mod/src/match/economy.js) · [副本命令实现](../mod/src/game/replica.js)。
@@ -116,7 +116,7 @@ type EntityTuple = [
 | `deaths` | `removed[]` | 最近 1 秒的植物和僵尸死亡，最多 96 条，按生命 ID 去重补播。 |
 | `projectiles` | `[id, type, lane, x, y, angle, scaleX, scaleY, animation, hit?][]` | 相对同行首格中心的横向格数和向上行高。命中帧的 `hit` 为真，播放粒子后回收。空数组表示当前没有子弹。 |
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
-| `sceneItems.fog` | `[lane, col, secondsOrNull][]` | 当前被 PvP 迷雾覆盖的格子，`null` 表示无限时长。空数组表示撤去当前覆盖。 |
+| `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖格子时追加 `true`，允许植物索敌并隐藏副本雾层。省略时恢复遮蔽。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
 | `sceneItems.recentVisuals` | 带 `frame`、`at` 和 `replayUntil` 的 `item` 消息数组 | 海盗炮的飞行消息保留至落地（0.8 秒），命中消息保留 1 秒。按原帧号去重，补播时沿用对局时钟。 |
 | `mowers` | `boolean[] \| null`，通常 5 项 | `true` 表示该行仍有待命小推车。`false` 表示没有待命车，可能已发车或退场。 |
@@ -126,7 +126,7 @@ type EntityTuple = [
 快照中标出有一份在空中的 50 点阳光和第四行的移动小推车。随后同一行一次独立的碰撞事件只移除 `z:4`。
 
 ```jsonl
-{"k":"snap","matchId":"m1","frame":189,"at":44.8,"ready":true,"scannedZombies":true,"scannedPlants":true,"econ":{"testMode":false,"t":44.8,"brains":226,"rate":4.5,"energy":2,"timeLeft":436,"cd":{}},"ents":[["z:4","zombie","mummy_armor2",3,0,null,null,0.45,"walk"]],"sceneItems":{},"mowers":[true,true,true,false,true],"mowerFrames":[null,null,null,[-0.35,true],null],"sunDrops":[[3,4,1,1.5,50,null,[0.42,0.42]]],"projectiles":[]}
+{"k":"snap","matchId":"m1","frame":189,"at":44.8,"ready":true,"scannedZombies":true,"scannedPlants":true,"econ":{"testMode":false,"t":44.8,"brains":428,"rate":9,"energy":2,"timeLeft":436,"cd":{}},"ents":[["z:4","zombie","mummy_armor2",3,0,null,null,0.45,"walk"]],"sceneItems":{},"mowers":[true,true,true,false,true],"mowerFrames":[null,null,null,[-0.35,true],null],"sunDrops":[[3,4,1,1.5,50,null,[0.42,0.42]]],"projectiles":[]}
 {"k":"removed","matchId":"m1","frame":190,"at":44.95,"id":"z:4","effect":"mower","position":[3,0.45],"mower":[0.12,true],"direction":true}
 ```
 
@@ -184,7 +184,7 @@ type EntityTuple = [
 
 | 文件 | 关键列 |
 | --- | --- |
-| [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`brain_rates` 用 `\|` 分隔六档每秒收入。`plant_max_col` 当前用于机器人种植。 |
+| [`rules.csv`](../mod/data/rules.csv) | `world, stage, mowers, enabled, night` 及起始资源、计时和放置配置。`brain_rates` 用 `\|` 分隔六档每秒收入。`zombie_cooldown_rate` 为僵尸卡冷却速度倍率，当前为 1.3。加载卡表时用 `cooldown_s` 除以该倍率，助手和客户端使用同一结果。`plant_max_col` 当前用于机器人种植。 |
 | [`zombies.csv`](../mod/data/zombies.csv) | `world, zombie_id, brain_cost, cooldown_s, unlock_s, order, enabled`。 |
 | [`scene_resources.csv`](../mod/data/scene_resources.csv) | `world, resource_id, start, max, passive_per_30s, kill_plant_ratio, mower_bonus, icon, texture`，另有显示名。场景道具世界采用 `0–5` 格能量。 |
 | [`scene_items.csv`](../mod/data/scene_items.csv) | `world, item_id, target, min_col, handler, entity_type, param, cost, cooldown_s, unlock_s, order, texture, placements, option_cooldowns`，另有显示名和 `icon`。配置了资源的世界才可使用这些道具卡。 |

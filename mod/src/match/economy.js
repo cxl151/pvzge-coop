@@ -5,7 +5,7 @@ export const MAX_SPAWN_COL = 10;
 export const MAX_LOADOUT = 8;
 
 const BRAIN_RATE_TIMES = [0, 60, 120, 180, 300, 420];
-const DEFAULT_BRAIN_RATES = [4.5, 6, 8.25, 10.5, 12.75, 15];
+const DEFAULT_BRAIN_RATES = [9, 12, 16.5, 21, 25.5, 30];
 
 export function itemChoice(card, optionId) {
   if (!card.options?.length) return optionId == null ? card : null;
@@ -184,7 +184,8 @@ export class MatchEconomy {
     const cd = {};
     for (const id of this.readyAt.keys()) {
       const left = this.cooldownLeft(id);
-      if (left > 0) cd[id] = Math.round(left * 10) / 10;
+      // Fractional cooldowns can still be active with less than half a tick left.
+      if (left > 0) cd[id] = Math.max(.1, Math.round(left * 10) / 10);
     }
     return {
       testMode: this.testMode,
