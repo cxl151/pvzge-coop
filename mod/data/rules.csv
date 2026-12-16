@@ -4,7 +4,7 @@
 # plant_max_col / zombie_min_col: 列号从 0 开始（0-8 为草坪内，9 以上为场外出生区）
 # night=1 表示没有天降阳光
 world,name_zh,name_en,stage,mowers,sun_start,brain_start,brain_rates,match_s,plant_max_col,zombie_min_col,lawnmower,night,enabled
-*,,,,,150,150,3|4|5.5|7|8.5|10,480,7,8,0,0,1
+*,,,,,150,150,4.5|6|8.25|10.5|12.75|15,480,7,8,0,0,1
 egypt,神秘埃及,Ancient Egypt,EgyptStage,EgyptMowers,,,,,,,,,
 pirate,海盗港湾,Pirate Seas,PirateStage,PirateMowers,,,,,,,,,
 cowboy,狂野西部,Wild West,WestStage,WestMowers,,,,,,,,,

@@ -2,14 +2,15 @@
 // Everything here is best effort and guarded: a missing class or method returns null/false instead of throwing.
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
+import { mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
+import { PVP_FOG, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
 const LANES = 5;
 const COLS = 9;
-const PVP_FOG = 'PvPSceneFog';
 const ANIMATION_DRIFT_SECONDS = .08;
 
 // Seek once per incoming sample. Reusing its progress on every render tick would freeze the pose.
@@ -406,8 +407,11 @@ export function createEngine(ctx, log = () => {}) {
     return row?.zombiePool?.()?.find(z => z.uuid === id) || row?.hypnoZombiePool?.()?.find(z => z.uuid === id);
   }
 
+  // Plant.body is a Cocos Node. Its display lives on AnimationController.
+  const displayOf = character => character?.anmControl?.db ?? character?.body?.db ?? character?.db;
+
   function characterAnimation(z, event) {
-    const db = z?.body?.db;
+    const db = displayOf(z);
     const state = event?.animationState ?? db?.armature?.()?.animation?.lastAnimationState;
     if (!state?.name || !(state.totalTime > 0)) return;
     let tracked = characterAnimations.get(z);
@@ -427,7 +431,7 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   function watchAction(z, onStart) {
-    const display = z?.body?.db;
+    const display = displayOf(z);
     if (typeof display?.addEventListener !== 'function' || typeof display.removeEventListener !== 'function') return;
     const start = cc?.dragonBones?.EventObject?.START ?? 'start';
     const listener = event => {
@@ -445,17 +449,61 @@ export function createEngine(ctx, log = () => {}) {
 
   const findPlant = id => characterPool('plant').find(p => p.uuid === id);
 
-  function syncPlantAnimation(id, animation) {
+  function syncPlantAnimation(id, animation, playbackScale = 1) {
     if (!Array.isArray(animation)) return;
-    const body = findPlant(id)?.body;
-    const controller = body?.db?.armature?.()?.animation;
-    const [name, actionId, times, progress] = animation;
+    const plant = findPlant(id);
+    const body = plant?.anmControl ?? plant?.body;
+    const db = displayOf(plant);
+    const controller = db?.armature?.()?.animation;
+    const [name, actionId, times, progress, rate] = animation;
     if (!controller || !controller.animationNames?.includes(name)) return;
     const state = controller.lastAnimationState;
-    const repeat = times > 0 && actionId != null && mirroredPlantActions.get(body) !== actionId;
-    if (state?.name === name && !repeat) alignAnimation(state, progress, !times);
-    else body.playAnimation?.(name, times || 0, 0, Math.min(.999, Math.max(0, progress || 0)));
-    mirroredPlantActions.set(body, actionId);
+    const repeat = times > 0 && actionId != null && mirroredPlantActions.get(db) !== actionId;
+    const speed = (Number.isFinite(rate) ? rate : 1) * playbackScale;
+    if (state?.name !== name || repeat) {
+      // Plant.playAnimation's fourth parameter is speed, not a seek position.
+      if (plant.anmControl) body.playAnimation(name, times || 0, 0, speed);
+      else if (body?.playAnimation) body.playAnimation(name, times || 0, 0, progress || 0);
+      else db.playAnimation(name, times || 0);
+    }
+    for (const part of plant.anmControl?.bodyPartsDB ?? [db]) {
+      if (!part) continue;
+      const current = part.armature?.()?.animation?.lastAnimationState;
+      if (current?.name === name) alignAnimation(current, progress, !times);
+      part.timeScale = speed;
+    }
+    mirroredPlantActions.set(db, actionId);
+  }
+
+  function trackReplicaPlant(id) {
+    const plant = findPlant(id);
+    const control = plant?.anmControl;
+    if (!control?.db) return;
+    // FRAME_EVENT calls plant.animationListener dynamically. Let the renderer
+    // run while preventing a second attack, summoned plant or projectile.
+    const noop = () => {};
+    const previous = ['specialPlantUpdate', 'animationListener'].map(key =>
+      [key, Object.getOwnPropertyDescriptor(plant, key)]);
+    for (const [key] of previous) plant[key] = noop;
+    const originalSpeed = control.timeScale;
+    return {
+      speed(rate) {
+        if (control.timeScale === rate) return;
+        control.timeScale = rate;
+        control.fixTimeScale?.(1);
+      },
+      close() {
+        for (const [key, descriptor] of previous) {
+          if (plant[key] !== noop) continue;
+          if (descriptor) Object.defineProperty(plant, key, descriptor);
+          else delete plant[key];
+        }
+        mirroredPlantActions.delete(control.db);
+        if (!plant.node?.isValid) return;
+        if (plant.dead) plant.node.destroy();
+        else this.speed(originalSpeed || 1);
+      },
+    };
   }
 
   // Capture the native choice before the dead component leaves its lane or goes back to the pool.
@@ -580,6 +628,18 @@ export function createEngine(ctx, log = () => {}) {
       }
     }
     return !plant.isAlive();
+  }
+
+  // The normal die() may leave a visible node waiting for a Death animation's
+  // COMPLETE event. A replacement can already be occupying this exact layer.
+  function discardReplicaPlant(id) {
+    const plant = findPlant(id);
+    if (!plant?.node?.isValid || typeof plant.die !== 'function') return false;
+    plant.die(false, false, false, false, true);
+    if (plant.isAlive()) return false;
+    plant.anmControl?.throwAllBackNFront?.();
+    plant.node.destroy();
+    return true;
   }
 
   // Keep the real renderer, armors and collision bounds, but drive movement and damage from the authority.
@@ -858,13 +918,18 @@ export function createEngine(ctx, log = () => {}) {
     init, get cc() { return cc; }, findClass, sceneName, isInGame, canvas, projection, gridRects, screenToCell,
     forceWin, forceLose, exitLevel, startCustomLevel, findLevelHolder, spawnDinosaur, hasPlantInCell,
     setFogColumns, fogSnapshot, syncFog, mowerCount, mowerLanes, isPaused, LANES, COLS,
+    watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
+      globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
+    lightenReplicaFog: () => lightenReplicaFog(findClass('Fog')),
     watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'),
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, zombieFrame,
-    plantAnimation: id => characterAnimation(findPlant(id)), syncPlantAnimation,
+    plantAnimation: id => characterAnimation(findPlant(id)), syncPlantAnimation, trackReplicaPlant,
+    watchProjectiles: () => watchProjectiles(findClass('Square'), log),
+    mirrorProjectiles: () => mirrorProjectiles(cc, findClass('Square'), log),
     watchPlantAnimation: (id, start) => watchAction(findPlant(id), start),
-    trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playPlantDefeat, playSandstorm, holdPlantStart,
+    trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playPlantDefeat, discardReplicaPlant, playSandstorm, holdPlantStart,
     cannonTargetAvailable, playCannonImpact,
     playCannonFlight: (cells, elapsed) => playCannonFlight(cc, findClass('Square'), cells, elapsed, log),
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),

@@ -1,6 +1,6 @@
 // One referee per match, in the hosting helper. Sender identity comes from the
 // local bridge / guest socket, never from a side or winner supplied by a mod.
-import { M, SIDES, otherSide, isForfeit, isZombieLife, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
+import { M, SIDES, otherSide, isForfeit, isZombieLife, isPlantLife, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
 import { MatchEconomy } from '../../mod/src/match/economy.js';
 
 const { PLANT, ZOMBIE } = SIDES;
@@ -209,7 +209,7 @@ export class Referee {
     this.localDeaths.delete(id);
     const packet = { k: M.REMOVED, id, frame: ++this.frame, at: this.econ.t,
       effect, source, position, mower, direction, flags, animation };
-    if (isZombieLife(id)) {
+    if (isZombieLife(id) || isPlantLife(id)) {
       this.retired.add(id);
       this.recentDeaths.push(packet);
       if (this.recentDeaths.length > 96) this.recentDeaths.shift();
@@ -217,18 +217,19 @@ export class Referee {
     this.both(packet);
   }
 
-  reconcile(ents) {
+  reconcile({ ents, scannedZombies, scannedPlants }) {
     const present = new Set(ents.map(e => e[0]));
     for (const [id, kind] of this.live) {
+      if (kind === 'plant' ? scannedPlants === false : scannedZombies === false) continue;
       if (present.has(id)) {
         this.missing.delete(id);
-      } else if (this.localDeaths.has(id) || this.missing.has(id)) {
-        // Matching death + absence, or two clean scans missing the same lifetime.
+      } else if (kind === 'plant' || this.localDeaths.has(id) || this.missing.has(id)) {
+        // Replace plants on the first complete scan. Zombies need corroboration.
         this.remove({ id });
       } else if (kind === 'zombie') this.missing.add(id);
       else this.live.delete(id);
+      this.localDeaths.delete(id);
     }
-    this.localDeaths.clear();
   }
 
   board(msg) {
@@ -256,7 +257,7 @@ export class Referee {
       this.visuals.set(msg.frame, packet);
     }
     if (k === M.SNAP) {
-      if (msg.scannedZombies !== false) this.reconcile(msg.ents);
+      this.reconcile(msg);
       if (this.econ.rules.lawnmower && Array.isArray(msg.mowers)) {
         msg.mowers.slice(0, 5).forEach((idle, i) => {
           if (this.mowers?.[i] && idle === false) this.econ.onMowerTriggered();

@@ -516,8 +516,68 @@ test('plant bot collects sun, plants in an attacked lane, and kills the approach
   assert.ok(drops.some(([, , , height]) => height > 4));
   assert.ok(drops.some(([, col, , height]) => col <= 1 && height < 1));
   assert.ok(sent.some(msg => msg.k === M.SNAP && msg.ents.some(e => e[1] === 'zombie' && e[7] > 7 && e[7] < 8)));
+  assert.ok(sent.some(msg => msg.ents?.some(e => e[1] === 'plant' && e[9]?.[0] === 'Shoot')));
+  assert.ok(sent.some(msg => msg.projectiles?.some(f => f[1] === 'pea' && f[3] > 2)));
+  assert.ok(sent.some(msg => msg.projectiles?.some(f => f[9] === true)));
   assert.deepEqual(sent.filter(msg => msg.k === M.REMOVED).map(msg => msg.id), ['z:1']);
   authority.stop();
+});
+
+test('bot shooters wait for the zombie to leave the rightmost fog columns', async () => {
+  const bot = createBotLawn(tables.world('dark'));
+  const spawn = (kind, type, columnIndex) => bot.ctx.spawns.spawn({ kind, type, at: { laneIndex: 2, columnIndex } });
+  await spawn('plant', 'peashooter', 1);
+  const result = await spawn('zombie', 'dark', 8);
+  assert.ok(result.ok);
+  bot.engine.setFogColumns(2);
+  const shots = bot.engine.watchProjectiles();
+  for (let i = 0; i < 110; i++) {
+    bot.step(.05);
+    assert.deepEqual(shots.snapshot(), []);
+  }
+  assert.equal(result.entities[0].snapshot().columnIndex, 7);
+  for (let i = 0; i < 12; i++) bot.step(.05);
+  assert.equal(result.entities[0].snapshot().columnIndex, 6);
+  assert.equal(shots.snapshot()[0][1], 'pea');
+});
+
+test('a plant discovered by snapshot has a unique lifetime even if a native UUID is reused', async t => {
+  const s = setup();
+  t.after(() => { s.authority.stop(); s.replica.stop(); });
+  let watch;
+  s.authority.engine.watchPlantAnimation = (_id, fn) => { watch = fn; return () => { watch = null; }; };
+  const h = s.A.add('plant', 'peashooter', 1, 1);
+  const old = h.snapshot();
+  s.replica.begin();
+  s.authority.begin();
+  await s.pump();
+  const first = s.authority.plantIds.get(h.id);
+  assert.ok(s.replica.byRemote.has(first));
+  watch(['Shoot', 4, 1, 0, 1]);
+  assert.equal(s.toReplica.at(-1).id, first);
+  const list = s.A.ctx.entities.list;
+  s.A.ctx.entities.list = q => {
+    if (q.kind === 'plant') throw new Error('incomplete scan');
+    return list(q);
+  };
+  s.authority.sendSnapshot(true);
+  await s.pump();
+  assert.ok(s.replica.byRemote.has(first));
+  s.A.ctx.entities.list = list;
+  s.A.ents.delete(h.id); // No watchDeath or removed callback.
+  s.authority.sendSnapshot();
+  const death = s.toReplica.find(m => m.k === M.REMOVED);
+  assert.equal(death.id, first);
+  assert.equal(watch, null);
+  assert.equal(s.toReplica.at(-1).deaths[0].id, first);
+  const replacement = { id: h.id, snapshot: () => old, signal: new AbortController().signal };
+  s.authority.onEntity({ type: 'added', handle: replacement, current: old }, 'plant');
+  await s.pump();
+  const second = s.authority.plantIds.get(h.id);
+  assert.notEqual(second, first);
+  assert.equal(s.replica.byRemote.has(first), false);
+  assert.equal(s.replica.byRemote.has(second), true);
+  assert.equal(s.R.find('plant').length, 1);
 });
 
 test('sun snapshots mirror native drops including airborne suns, and only the authority can collect them', async () => {
@@ -1010,6 +1070,7 @@ test('ending the match mid-flight rolls back the reservation before either playe
   const cmd = { op: 'useItem', id: 'pirate_cannon', seq: 1 };
   const flight = a.onCommand(cmd);
   await flush();
+  assert.equal(a.econ.energy, 1);
   assert.equal(a.econ.stats.itemsUsed, 1);
   assert.equal(sent.at(-1).phase, 'flight');
   await a.onCommand(cmd);
@@ -1243,14 +1304,15 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   authority.sendSnapshot(true);
   sent.splice(0).forEach(msg => replica.onMessage(msg));
   await flush();
-  assert.ok(plants.every(p => replica.byRemote.has(p.id)));
+  const targetIds = plants.map(p => authority.plantIds.get(p.id));
+  assert.ok(targetIds.every(id => replica.byRemote.has(id)));
   await authority.onCommand({ ...command, seq: 2 });
   assert.equal(sent.at(-1).ok, true);
   await authority.onCommand({ ...command, seq: 2 });  // retry after a missing ACK
   await authority.onCommand({ ...command, seq: 3 });
   assert.equal(sent.at(-1).reason, 'cooldown');
-  assert.equal(authority.econ.cooldownLeft(card), 40);
-  assert.equal(authority.econ.energy, 4, 'one payment and four kill rewards');
+  assert.equal(authority.econ.cooldownLeft(card), 30);
+  assert.equal(authority.econ.energy, 5, 'one payment and four kill rewards');
   assert.equal(authority.econ.stats.plantsKilled, 4);
   assert.equal(authority.econ.stats.itemsUsed, 1);
 
@@ -1260,7 +1322,7 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   assert.equal(event.handler, 'bombardment');
   assert.deepEqual(event.cells, [[1, 3], [4, 7], [2, 6]]);
   assert.deepEqual(flight.cells, event.cells);
-  assert.deepEqual(sent.filter(m => m.k === M.REMOVED).map(m => m.id).sort(), plants.map(p => p.id).sort());
+  assert.deepEqual(sent.filter(m => m.k === M.REMOVED).map(m => m.id).sort(), targetIds.slice().sort());
   assert.deepEqual(hostImpacts, event.cells);
   assert.ok(plants.every(p => !p.isAlive()));
   assert.ok(cherry.isAlive());
@@ -1272,16 +1334,16 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   replica.onMessage(event);
   await flush();
   assert.deepEqual(clientImpacts, event.cells);
-  assert.ok(plants.every(p => replica.byRemote.get(p.id).handle.isAlive()), 'visuals alone never kill');
+  assert.ok(targetIds.every(id => replica.byRemote.get(id).handle.isAlive()), 'visuals alone never kill');
   const snapshot = sent.find(msg => msg.k === M.SNAP && msg.frame > event.frame);
   assert.ok(snapshot);
   assert.deepEqual(snapshot.sceneItems.recentVisuals, [event]);
   sent.forEach(msg => replica.onMessage(msg));
   await flush();
-  assert.ok(plants.every(p => !replica.byRemote.has(p.id)));
-  assert.ok(replica.byRemote.get(unaffected[0].id).handle.isAlive(), 'the adjacent tile survives');
+  assert.ok(targetIds.every(id => !replica.byRemote.has(id)));
+  assert.ok(replica.byRemote.get(authority.plantIds.get(unaffected[0].id)).handle.isAlive(), 'the adjacent tile survives');
   assert.deepEqual(clientImpacts, event.cells, 'the snapshot does not replay an already displayed impact');
-  for (let i = 0; i < 39; i++) host.tick(1);
+  for (let i = 0; i < 29; i++) host.tick(1);
   assert.equal(authority.econ.validate(card).reason, 'cooldown');
   host.tick(1);
   assert.equal(authority.econ.validate(card).ok, true);
@@ -1306,7 +1368,7 @@ test('pirate cannon is free and repeatable in test mode, and its kill is credite
   await authority.onCommand({ ...command, seq: 1 });
   assert.equal(sent.at(-1).ok, true);
   assert.equal(plant.isAlive(), false);
-  assert.ok(sent.some(msg => msg.k === M.REMOVED && msg.id === plant.id));
+  assert.ok(sent.some(msg => msg.k === M.REMOVED && msg.id === authority.plantIds.get(plant.id)));
   assert.equal(client.find('plant').length, 0);
   assert.equal(authority.econ.stats.plantsKilled, 1);
   assert.equal(authority.econ.energy, 1, 'only the kill reward changes the balance');
@@ -1338,7 +1400,7 @@ test('pirate cannon credits silent eliminations once even with delayed death eve
   assert.equal(sent.at(-1).econ.energy, 2);
   death({ before });
   assert.equal(authority.econ.stats.plantsKilled, 1);
-  assert.equal(sent.filter(m => m.k === M.REMOVED && m.id === plant.id).length, 1);
+  assert.equal(sent.filter(m => m.k === M.REMOVED && m.id === authority.plantIds.get(plant.id)).length, 1);
   authority.onEntity({ type: 'added', current: before, handle: { snapshot: () => before } }, 'plant');
   death({ before });
   assert.equal(authority.econ.stats.plantsKilled, 2);

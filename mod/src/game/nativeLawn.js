@@ -1,5 +1,5 @@
 // Native lawn adapter. Reports observations and runs only commands approved by the host helper.
-import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId } from '../../../shared/protocol.js';
+import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId, plantLifeId } from '../../../shared/protocol.js';
 import { MatchPause } from './matchPause.js';
 import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
@@ -32,8 +32,9 @@ export class NativeLawn {
     this.offs = [];
     this.running = false;
     this.ended = false;
-    this.known = new Map();   // entity id -> packed tuple last sent
-    this.plantActions = new Map();
+    this.known = new Map();   // native plant or tomb id -> current lifetime
+    this.plantSequence = 0;
+    this.plantIds = new Map(); // retained for delayed kill credit after removal
     // Cocos can reuse a pooled component UUID after a death. Each lifetime gets its own wire id.
     this.zombies = new Map();
     this.deadZombies = new Set();
@@ -44,6 +45,10 @@ export class NativeLawn {
   begin() {
     const { ctx } = this;
     this.running = true;
+    if (this.world.id === 'dark') {
+      const off = this.engine.watchFogTargets?.();
+      if (off) this.offs.push(off);
+    }
     try { ctx.player.setSun(this.world.rules.sun_start); } catch (e) { this.log('setSun failed: ' + e.message); }
     this.releasePlantStart = this.engine.holdPlantStart?.();
     this.send({ k: M.NATIVE, event: 'ready', botLawn: this.botLawn });
@@ -54,10 +59,10 @@ export class NativeLawn {
     }
     const stopPlantDefeats = this.engine.watchPlantDefeats?.((id, effect, source, position, before) => {
       if (!this.running) return;
-      if (!this.forgetEntity(id) && before?.codename) {
+      if (!this.known.has(id) && before?.codename) {
         this.publish({ k: M.SPAWNED, e: packEntity(this.describeHandle(null, 'plant', before)) });
       }
-      this.reportDeath({ id, effect, source: this.zombies.get(source)?.id, position });
+      this.forgetEntity(id, { effect, source: this.zombies.get(source)?.id, position });
     }, id => !this.known.has(id));
     if (stopPlantDefeats) this.offs.push(stopPlantDefeats);
     if (this.world.rules.lawnmower) this.mowerWatch = this.engine.watchMowers?.((id, position, mower, direction) => {
@@ -135,6 +140,7 @@ export class NativeLawn {
   describeHandle(h, kind, snap = h.snapshot()) {
     let life, frame;
     if (kind === 'plant') {
+      life = this.trackPlant(snap, h);
       try {
         const animation = this.engine.plantAnimation?.(snap.id);
         if (animation) frame = { animation, boardX: snap.columnIndex };
@@ -170,33 +176,55 @@ export class NativeLawn {
     };
   }
 
-  forgetEntity(id) {
-    try { this.plantActions.get(id)?.(); } catch {}
-    this.plantActions.delete(id);
-    return this.known.delete(id);
+  trackPlant(snap, handle) {
+    const raw = snap.id;
+    let life = this.known.get(raw);
+    if (life && (life.type !== snap.codename || life.removing || life.signal?.aborted)) {
+      this.forgetEntity(raw);
+      life = null;
+    }
+    if (!life) {
+      life = { id: plantLifeId(++this.plantSequence), kind: 'plant', type: snap.codename, signal: handle?.signal };
+      this.known.set(raw, life);
+      this.plantIds.set(raw, life.id);
+    }
+    // The first observation can be a snapshot, or precede creation of the armature.
+    if (!life.unwatch) {
+      try {
+        life.unwatch = this.engine.watchPlantAnimation?.(raw, animation => {
+          if (this.running && this.known.get(raw) === life) this.publish({ k: M.ANIMATION, id: life.id, animation });
+        });
+      } catch (e) { this.log('plant animation watch: ' + e.message); }
+    }
+    return life;
+  }
+
+  forgetEntity(raw, details) {
+    const life = this.known.get(raw);
+    if (!life) return;
+    this.known.delete(raw);
+    try { life.unwatch?.(); } catch {}
+    if (this.running) this.reportDeath({ id: life.id, ...details });
   }
 
   onEntity(ev, kind) {
     if (!this.running) return;
-    if (ev.type === 'added' && ev.current?.alive && ev.current.codename && !this.known.has(ev.current.id)) {
+    if (ev.type === 'added' && ev.current?.alive && ev.current.codename) {
+      const previous = this.known.get(ev.current.id);
+      if (kind !== 'plant' && previous) return;
       let tuple;
       try { tuple = packEntity(this.describeHandle(ev.handle, kind)); } catch { return; }
-      this.known.set(ev.current.id, tuple);
+      if (previous?.id === tuple[0]) return;
+      if (kind !== 'plant') this.known.set(ev.current.id, { id: tuple[0], kind });
       this.publish({ k: M.SPAWNED, e: tuple });
-      if (kind === 'plant') {
-        const id = ev.current.id;
-        try {
-          const off = this.engine.watchPlantAnimation?.(id, animation => {
-            if (this.running && this.known.get(id) === tuple) this.publish({ k: M.ANIMATION, id, animation });
-          });
-          if (off) this.plantActions.set(id, off);
-        } catch (e) { this.log('plant animation watch: ' + e.message); }
-      }
     } else if (ev.type === 'removed' || (ev.type === 'changed' && ev.current && !ev.current.alive)) {
       const id = (ev.previous || ev.current).id;
       const current = this.known.get(id);
+      if (!current) return;
+      if (ev.handle?.signal?.aborted && current.signal && !current.signal.aborted) return;
+      current.removing = true;
       const remove = () => {
-        if (this.running && this.known.get(id) === current && this.forgetEntity(id)) this.reportDeath({ id });
+        if (this.running && this.known.get(id) === current) this.forgetEntity(id);
       };
       if (kind === 'plant') queueMicrotask(remove);  // A synchronous native burn or smash supplies the effect first.
       else remove();
@@ -215,8 +243,11 @@ export class NativeLawn {
       this.queueDeath(before.id, life);
       return;
     }
-    if (before?.kind !== 'plant') return;
-    this.onEntity({ type: 'removed', previous: before }, 'plant');
+    const plant = this.known.get(before?.id);
+    // A native burn/smash can retire the model before GP-Next reports the kill.
+    if (plant?.kind !== 'plant' && !this.plantIds.has(before?.id)) return;
+    if (ev.target?.signal?.aborted && plant?.signal && !plant.signal.aborted) return;
+    this.onEntity({ type: 'removed', previous: before, handle: ev.target }, 'plant');
     if (isPotion(before.codename)) return;
     const sourceTeam = ev.source && (ev.source.team || (typeof ev.source.snapshot === 'function' ? ev.source.snapshot().team : null));
     if (sourceTeam && sourceTeam !== 'zombie') return;
@@ -224,7 +255,7 @@ export class NativeLawn {
   }
 
   reportPlantKill({ id, codename }) {
-    this.send({ k: M.NATIVE, event: 'plantKilled', id, cost: plantSunCost(this.ctx.plants, codename) });
+    this.send({ k: M.NATIVE, event: 'plantKilled', id: this.plantIds.get(id), cost: plantSunCost(this.ctx.plants, codename) });
   }
 
   queueDeath(rawId, life) {
@@ -284,7 +315,7 @@ export class NativeLawn {
     // GP-Next eliminate() can remove the plant without emitting watchDeath.
     for (const plant of result.eliminated || []) {
       this.reportPlantKill(plant);
-      if (this.forgetEntity(plant.id)) this.reportDeath({ id: plant.id });
+      this.forgetEntity(plant.id);
     }
     if (result.ok && result.visual) this.emitVisual(result.visual, false);
     if (result.ok && result.snapshot) {
@@ -372,6 +403,8 @@ export class NativeLawn {
     if (!this.running) return;
     const ents = [];
     const seenZombies = new Set();
+    const seenPlants = new Set();
+    let scannedPlants = true;
     let scannedZombies = true;
     for (const kind of SYNC_KINDS) {
       try {
@@ -379,6 +412,11 @@ export class NativeLawn {
           try {
             const snap = h.snapshot();
             if (!snap.alive) continue;
+            if (kind === 'plant') {
+              if (seenPlants.has(snap.id) || h.signal?.aborted) continue;
+              if (!snap.codename) { scannedPlants = false; continue; }
+              seenPlants.add(snap.id);
+            }
             if (kind === 'zombie') {
               if (seenZombies.has(snap.id)) continue;
               seenZombies.add(snap.id);
@@ -388,11 +426,20 @@ export class NativeLawn {
             const d = this.describeHandle(h, kind, snap);
             if (d.type) ents.push(packEntity(d));
             else if (kind === 'zombie') scannedZombies = false;
-          } catch { if (kind === 'zombie') scannedZombies = false; }
+          } catch {
+            if (kind === 'zombie') scannedZombies = false;
+            if (kind === 'plant') scannedPlants = false;
+          }
         }
       } catch (e) {
         if (kind === 'zombie') scannedZombies = false;
+        if (kind === 'plant') scannedPlants = false;
         this.log(`list ${kind} failed: ${e.message}`);
+      }
+    }
+    if (scannedPlants) {
+      for (const [raw, life] of this.known) {
+        if (life.kind === 'plant' && !seenPlants.has(raw)) this.forgetEntity(raw);
       }
     }
     if (scannedZombies) {
@@ -422,7 +469,12 @@ export class NativeLawn {
       this.sunDrops ??= this.engine.watchSunDrops?.();
       sunDrops = this.sunDrops?.snapshot();
     } catch (e) { this.log('sun snapshot: ' + e.message); }
-    this.publish({ k: M.SNAP, baseline, scannedZombies, ents, sceneItems: this.items.snapshot(),
+    let projectiles;
+    try {
+      this.projectiles ??= this.engine.watchProjectiles?.();
+      projectiles = this.projectiles?.snapshot();
+    } catch (e) { this.log('projectile snapshot: ' + e.message); }
+    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems: this.items.snapshot(), projectiles,
       ...(this.world.rules.lawnmower ? { mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot() } : {}),
       ...(sunDrops ? { sunDrops } : {}) });
   }
@@ -444,7 +496,8 @@ export class NativeLawn {
   stop() {
     this.running = false;
     this.items.close();
-    for (const id of this.plantActions.keys()) this.forgetEntity(id);
+    for (const id of this.known.keys()) this.forgetEntity(id);
+    this.plantIds.clear();
     for (const id of this.zombies.keys()) this.releaseZombie(id);
     this.mowerWatch?.close();
     this.mowerWatch = null;
@@ -453,6 +506,8 @@ export class NativeLawn {
     this.releasePlantStart = null;
     try { this.sunDrops?.close?.(); } catch (e) { this.log('sun cleanup: ' + e.message); }
     this.sunDrops = null;
+    this.projectiles?.close();
+    this.projectiles = null;
     for (const off of this.offs.splice(0)) { try { off(); } catch {} }
   }
 }
