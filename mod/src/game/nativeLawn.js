@@ -46,8 +46,10 @@ export class NativeLawn {
     const { ctx } = this;
     this.running = true;
     if (this.world.id === 'dark') {
-      const off = this.engine.watchFogTargets?.();
-      if (off) this.offs.push(off);
+      try {
+        const off = this.engine.watchFogTargets?.();
+        if (off) this.offs.push(off);
+      } catch (e) { this.log('fog targeting: ' + e.message); }
     }
     try { ctx.player.setSun(this.world.rules.sun_start); } catch (e) { this.log('setSun failed: ' + e.message); }
     this.releasePlantStart = this.engine.holdPlantStart?.();
@@ -506,7 +508,7 @@ export class NativeLawn {
     this.releasePlantStart = null;
     try { this.sunDrops?.close?.(); } catch (e) { this.log('sun cleanup: ' + e.message); }
     this.sunDrops = null;
-    this.projectiles?.close();
+    try { this.projectiles?.close?.(); } catch (e) { this.log('projectile cleanup: ' + e.message); }
     this.projectiles = null;
     for (const off of this.offs.splice(0)) { try { off(); } catch {} }
   }

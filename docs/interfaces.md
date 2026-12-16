@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.5.4**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **3**，联机助手 **0.3.1**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.5.5**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -17,8 +17,8 @@
 
 | `t` | 方向 | 主要字段与行为 |
 | --- | --- | --- |
-| `hello` | 模组 → 助手 | `name, protocol`，建立模组侧会话。 |
-| `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。`transports` 当前为 `{lan: true, steam: false}`。 |
+| `hello` | 模组 → 助手 | `name, protocol`。协议 4 支持植物生命 ID、扫描失败标记和死亡补播。未通过协议校验的会话无法建房、加入或转发对局消息。 |
+| `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。协议匹配时 `transports` 为 `{lan: true, steam: false}`。协议不符时模组提示更新，忽略旧助手发送的房间和对局消息。 |
 | `host` / `hosting` | 请求 / 响应 | 请求携带 `transport: 'lan', room: {name, hostName, meta}`。响应携带 `port, addresses, roomId`。 |
 | `discover` / `rooms` | 请求 / 响应或自动推送 | 模组发送 `{transport: 'lan', on: true}` 立即主动搜房，`on: false` 停止轮询。助手返回 `rooms`，每项为 `{id, name, hostName, address, port, players, meta}`。 |
 | `join` / `peerOpen` | 请求 / 连接通知 | `join` 携带 `transport: 'lan', address, port`。连接建立后分别收到 `role: 'host' \| 'guest', remote`，已存在的连接也可能带 `resumed: true`。 |
@@ -61,7 +61,7 @@
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower'`、攻击者生命 ID `source`、`position: [lane, boardX]`。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
 | `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
-| `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
+| `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
 
 ### 放置坐标、回执和经济字段
@@ -126,7 +126,7 @@ type EntityTuple = [
 快照中标出有一份在空中的 50 点阳光和第四行的移动小推车。随后同一行一次独立的碰撞事件只移除 `z:4`。
 
 ```jsonl
-{"k":"snap","matchId":"m1","frame":189,"at":44.8,"ready":true,"econ":{"testMode":false,"t":44.8,"brains":226,"rate":4.5,"energy":2,"timeLeft":436,"cd":{}},"ents":[["z:4","zombie","mummy_armor2",3,0,null,null,0.45,"walk"]],"sceneItems":{},"mowers":[true,true,true,false,true],"mowerFrames":[null,null,null,[-0.35,true],null],"sunDrops":[[3,4,1,1.5,50,null,[0.42,0.42]]]}
+{"k":"snap","matchId":"m1","frame":189,"at":44.8,"ready":true,"scannedZombies":true,"scannedPlants":true,"econ":{"testMode":false,"t":44.8,"brains":226,"rate":4.5,"energy":2,"timeLeft":436,"cd":{}},"ents":[["z:4","zombie","mummy_armor2",3,0,null,null,0.45,"walk"]],"sceneItems":{},"mowers":[true,true,true,false,true],"mowerFrames":[null,null,null,[-0.35,true],null],"sunDrops":[[3,4,1,1.5,50,null,[0.42,0.42]]],"projectiles":[]}
 {"k":"removed","matchId":"m1","frame":190,"at":44.95,"id":"z:4","effect":"mower","position":[3,0.45],"mower":[0.12,true],"direction":true}
 ```
 
@@ -165,7 +165,8 @@ type EntityTuple = [
 | `watchMowers(fn)`、`replicaMowers()` | 植物方回调 `fn(zombieId, position, mowerFrame, direction)`，监听对象含 `snapshot()` 与 `close()`。副本用 `sync(available, frames)`、`impact(lane, frame)`、`tick(dt)`、`close()`。 |
 | `watchSunDrops()`、`mirrorSunDrops()` | 原生草坪返回 `snapshot()` 与 `close()`。副本返回 `sync(frames)`、`tick(dt)` 与 `close()`。从原生 `Droppings` 读层级，通过 `NodePools` 生成和回收阳光。 |
 | `setFogColumns(columns)`、`fogSnapshot()`、`syncFog(tiles)` | 通过 `Square` 读写具有 `PvPSceneFog` 标记的原生迷雾格。 |
-| `watchFogTargets()`、`lightenReplicaFog()` | 分别在植物方过滤常规索敌结果、在僵尸方降低原生雾层浓度，均返回清理函数。 |
+| `watchFogTargets()`、`lightenReplicaFog()` | 前者过滤植物基类与子类的普通索敌结果，后者降低僵尸方雾层浓度。成功时返回清理函数。雾层接口不可用时后者返回 `undefined`，副本在下次有雾的快照重试。 |
+| `trackReplicaPlant(id)`、`syncPlantAnimation(id, animation, playbackScale)` | 植物副本生成时立即抑制本地攻击。跟踪句柄提供 `speed(rate)` 和 `close()`。动作回放独立于本地攻击抑制。 |
 | `watchProjectiles()`、`mirrorProjectiles()` | 前者采集原生子弹和命中位置，后者用原生骨骼显示并插值，结束时调用 `close()`。 |
 | `spawnDinosaur(type, lane)` | 用原生 `DinosaurEnum` 和 `dinosaurs.createDinosaurByID`。异步返回是否得到有效原生节点。 |
 | `hasPlantInCell(lane, col)`、`moveZombieInLane(id, lane, col)` | 检查原生植物或排队中的种植。设置原生僵尸世界坐标，调用 `judgeInLnC()` 刷新所在格。 |

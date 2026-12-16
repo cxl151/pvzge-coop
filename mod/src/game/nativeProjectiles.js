@@ -1,5 +1,7 @@
 // Render-only copies. Running commonShot on the replica would re-run collision,
 // damage and plant spawning (and send bogus local death reports).
+import { patchMethod } from './nativePatch.js';
+
 const round = n => Math.round(n * 1000) / 1000;
 const native = name => globalThis.System?.get?.('chunks:///_virtual/' + name + '.ts');
 
@@ -38,9 +40,7 @@ export function watchProjectiles(square, log) {
   }
 
   // A close-range shot can appear and pop between two 100 ms snapshots.
-  const proto = Shot?.prototype;
-  const play = proto?.playParticle;
-  function observed(point, ...args) {
+  const restoreParticle = patchMethod(Shot?.prototype, 'playParticle', play => function (point, ...args) {
     try {
       const frame = sample(this, point ?? this.realWorldPosition);
       if (frame) {
@@ -49,8 +49,7 @@ export function watchProjectiles(square, log) {
       }
     } catch (e) { log('projectile hit: ' + e.message); }
     return play.call(this, point, ...args);
-  }
-  if (typeof play === 'function') proto.playParticle = observed;
+  });
   return {
     snapshot() {
       const live = new Set();
@@ -67,9 +66,9 @@ export function watchProjectiles(square, log) {
       return frames;
     },
     close() {
-      if (proto?.playParticle === observed) proto.playParticle = play;
       ids.clear();
       hits.clear();
+      restoreParticle?.();
     },
   };
 }

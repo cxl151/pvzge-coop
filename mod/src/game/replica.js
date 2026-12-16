@@ -72,11 +72,11 @@ export class Replica {
     }
     this.mowers?.close();
     this.mowers = null;
-    this.restoreFog?.();
+    try { this.restoreFog?.(); } catch (e) { this.log('fog cleanup: ' + e.message); }
     this.restoreFog = null;
     try { this.sunDrops?.close(); } catch (e) { this.log('sun cleanup: ' + e.message); }
     this.sunDrops = null;
-    this.projectiles?.close();
+    try { this.projectiles?.close?.(); } catch (e) { this.log('projectile cleanup: ' + e.message); }
     this.projectiles = null;
     for (const command of this.waiting.values()) {
       clearTimeout(command.timer);
@@ -237,8 +237,17 @@ export class Replica {
     handle.eliminate();
   }
 
+  guardPlant(entry) {
+    // Called immediately after spawn, including SPAWNED before the first snapshot.
+    // Retry before replay if the native pool didn't expose the plant yet.
+    if (entry.plant) return;
+    try { entry.plant = this.engine?.trackReplicaPlant?.(entry.handle.id); }
+    catch (error) { this.log('plant tracking: ' + error.message); }
+  }
+
   correct(entry, e, flash = false) {
     const { handle } = entry;
+    if (entry.kind === 'plant') this.guardPlant(entry);
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
     if (e.kind === 'zombie') this.setMotionTarget(entry, e, snap);
@@ -271,10 +280,9 @@ export class Replica {
 
   playPlantAction(entry, animation) {
     try {
-      if (this.projectiles) entry.plant ??= this.engine.trackReplicaPlant?.(entry.handle.id);
       entry.rate = Number.isFinite(animation?.[4]) ? animation[4] : 1;
-      this.engine?.syncPlantAnimation?.(entry.handle.id, animation, this.playbackScale);
       entry.plant?.speed(entry.rate * this.playbackScale);
+      this.engine?.syncPlantAnimation?.(entry.handle.id, animation, this.playbackScale);
     } catch (e) { this.log('plant animation: ' + e.message); }
   }
 
@@ -354,7 +362,7 @@ export class Replica {
       this.mowers?.interpolate?.(next?.mowerFrames, next?.at, this.playTime);
     }
     for (const [id, entry] of this.byRemote) {
-      entry.plant?.speed(entry.rate * this.playbackScale);
+      entry.plant?.speed((entry.rate ?? 1) * this.playbackScale);
       if (!entry.motion) continue;
       const { sample } = entry;
       let elevation = sample?.elevation;
@@ -384,8 +392,11 @@ export class Replica {
         if (d?.k === M.REMOVED && (this.byRemote.has(d.id) || this.pending.has(d.id))) this.applyFrame(d);
       }
     }
+    if (msg.sceneItems?.fog?.length) {
+      try { this.restoreFog ??= this.engine?.lightenReplicaFog?.(); }
+      catch (e) { this.log('fog visibility: ' + e.message); }
+    }
     try {
-      if (msg.sceneItems?.fog?.length) this.restoreFog ??= this.engine?.lightenReplicaFog?.();
       syncSceneItems(this.engine, msg.sceneItems);
     } catch (e) { this.log('scene items: ' + e.message); }
     for (const storm of msg.sceneItems?.storms || []) this.playVisual(storm);
@@ -541,8 +552,10 @@ export class Replica {
         this.stats.animations++;
         this.trace('animation-event', { id: msg.id, frame: msg.frame, at: msg.at, playTime: this.playTime,
           animation: msg.animation, mapped: Boolean(entry?.motion), pending: Boolean(pending) });
-        if (entry?.kind === 'plant') this.playPlantAction(entry, msg.animation);
-        else if (entry?.visual) {
+        if (entry?.kind === 'plant') {
+          this.guardPlant(entry);
+          this.playPlantAction(entry, msg.animation);
+        } else if (entry?.visual) {
           entry.visual = { ...entry.visual, ...action };
           // A later snapshot or death can also fall within this tick.
           entry.motion.position(entry.x, entry.lane, entry.pose, entry.visual, this.playbackScale, entry.elevation);

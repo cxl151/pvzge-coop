@@ -1,6 +1,6 @@
 // Shared by the mod, the helper and the bot peer. Keep it dependency-free.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const APP_ID = 'pvzge-pvp';
 
 export const HELPER_PORT = 47800;        // 127.0.0.1, mod <-> helper (HTTP + WebSocket)

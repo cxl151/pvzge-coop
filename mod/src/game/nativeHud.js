@@ -9,6 +9,7 @@
 // (0.4.0 test) although getComponent(cc.Sprite) works. Icons come from the mod's textures (textures.js) and
 // fall back to the drawings below.
 import { squared } from './textures.js';
+import { patchMethod } from './nativePatch.js';
 
 const PATHS = {
   sunSlot: 'Canvas/UIInGame/SunSlot',
@@ -144,16 +145,9 @@ export class NativeHud {
     if (!ui || ui === this.speedUI || typeof ui.speedUp !== 'function') return;
     this.restoreSpeed?.();
     // Native mouse and Game_SpeedUp key handlers both call this instance method.
-    if (globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed > 1) ui.speedUp(false);
-    const original = Object.getOwnPropertyDescriptor(ui, 'speedUp');
-    const disabled = () => {};
-    ui.speedUp = disabled;
-    this.speedUI = ui;
-    this.restoreSpeed = () => {
-      if (ui.speedUp !== disabled) return;
-      if (original) Object.defineProperty(ui, 'speedUp', original);
-      else delete ui.speedUp;
-    };
+    if (this.engine.gamingSpeed?.() > 1) ui.speedUp(false);
+    this.restoreSpeed = patchMethod(ui, 'speedUp', () => () => {});
+    if (this.restoreSpeed) this.speedUI = ui;
   }
 
   guard(step, fn) {

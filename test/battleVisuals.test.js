@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { NativeHud } from '../mod/src/game/nativeHud.js';
+import { NativeLawn } from '../mod/src/game/nativeLawn.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { PVP_FOG, watchFogTargets, lightenReplicaFog } from '../mod/src/game/nativeFog.js';
 import { watchProjectiles, mirrorProjectiles } from '../mod/src/game/nativeProjectiles.js';
@@ -23,7 +24,7 @@ test('PvP hides the speed button on both sides and the native shortcut cannot to
     const node = { active: true, isValid: true };
     const toggle = () => { speed.gamingSpeed = speed.gamingSpeed === 1 ? 1.5 : 1; };
     const ui = Object.assign(Object.create({ speedUp: toggle }), { s2xButton: { node } });
-    const engine = { cc, findClass: () => ({ component: ui }) };
+    const engine = { cc, findClass: () => ({ component: ui }), gamingSpeed: createEngine({}).gamingSpeed };
     const hud = new NativeHud({ engine, side });
     hud.attach();
     assert.equal(node.active, false);
@@ -34,6 +35,7 @@ test('PvP hides the speed button on both sides and the native shortcut cannot to
     assert.equal(speed.gamingSpeed, 1);
     hud.detach();
     assert.equal(ui.speedUp, toggle);
+    assert.equal(Object.hasOwn(ui, 'speedUp'), false);
     assert.equal(cc.director.listenerCount('frame'), 0);
     ui.speedUp();
   }
@@ -73,6 +75,92 @@ test('dark fog filters ordinary lane and global searches without changing the co
   assert.equal(p.detectEnemy, original);
 });
 
+test('fog covers base plant selectors even with incomplete SystemJS exports', () => {
+  const zombies = [{ lIndex: 0, cIndex: 8 }];
+  const square = { getFog: () => ({ FogName: PVP_FOG, lifeCD: 2 }) };
+  class Lane { zombiePool() { return zombies; } }
+  class Plant { haveEnemy() { return new Lane().zombiePool().length > 0; } }
+  class Shooter extends Plant { getTarget() { return new Lane().zombiePool()[0]; } }
+  const modules = [
+    ['missing.ts', null], ['bad.ts', new Proxy({}, { ownKeys() { throw Error('bad module'); } })],
+    ['plant.ts', { get loading() { throw Error('not ready'); }, Shooter }],
+  ];
+  const restore = watchFogTargets(square, Plant, Lane, null, modules);
+  const shooter = new Shooter();
+  assert.equal(new Plant().haveEnemy(), false);
+  assert.equal(shooter.haveEnemy(), false);
+  assert.equal(shooter.getTarget(), undefined);
+  restore();
+  assert.equal(shooter.haveEnemy(), true);
+  assert.equal(shooter.getTarget(), zombies[0]);
+});
+
+test('partial fog setup rolls back global hooks and a failing projectile cleanup cannot stop lawn teardown', () => {
+  const { ctx } = fakeGame();
+  const messages = [], logs = [];
+  const pool = { pool() { return []; } };
+  class Lane { zombiePool() { return []; } }
+  class Plant { haveEnemy() { return false; } }
+  const original = [pool.pool, Lane.prototype.zombiePool, Plant.prototype.haveEnemy];
+  const broken = new Proxy(Object.create(Plant.prototype), { ownKeys() { throw Error('broken prototype'); } });
+  const engine = {
+    watchFogTargets: () => watchFogTargets({ getFog() {} }, Plant, Lane, pool, [['bad.ts', { Bad: { prototype: broken } }]]),
+    watchProjectiles: () => ({ snapshot: () => [], close() { throw Error('broken close'); } }),
+  };
+  const lawn = new NativeLawn({ ctx, engine, world: { id: 'dark', items: [], rules: {} },
+    send: m => messages.push(m), log: message => logs.push(message) });
+  lawn.begin();
+  assert.ok(messages.some(m => m.event === 'ready'));
+  assert.ok(messages.some(m => m.k === M.SNAP));
+  assert.deepEqual([pool.pool, Lane.prototype.zombiePool, Plant.prototype.haveEnemy], original);
+  let released = false;
+  lawn.offs.push(() => { released = true; });
+  lawn.stop();
+  assert.ok(released);
+  assert.equal(lawn.projectiles, null);
+  assert.ok(logs.some(message => message.includes('broken prototype')));
+  assert.ok(logs.some(message => message.includes('broken close')));
+});
+
+test('replica retries missing or failed fog patches and cleans up independent adapters after errors', () => {
+  const { ctx } = fakeGame();
+  const logs = [];
+  let attempts = 0, synced = 0, cleaned = 0;
+  class Fog {}
+  const engine = {
+    lightenReplicaFog() {
+      attempts++;
+      if (attempts === 1) throw Error('not loaded');
+      return lightenReplicaFog(attempts === 2 ? undefined : Fog);
+    },
+    syncFog() { synced++; },
+    mirrorProjectiles: () => ({ sync() {}, close() { cleaned++; throw Error('projectiles'); } }),
+  };
+  const replica = new Replica({ ctx, engine, send() {}, log: s => logs.push(s) });
+  replica.begin();
+  const snapshot = { sceneItems: { fog: [[1, 8, null]] }, projectiles: [], ents: [] };
+  for (let i = 0; i < 3; i++) replica.onSnapshot(snapshot);
+  Fog.prototype.shouldAlpha = () => 1;
+  replica.onSnapshot(snapshot);
+  replica.onSnapshot(snapshot);
+  assert.equal(synced, 5);
+  assert.equal(attempts, 4);
+  const fog = Object.assign(new Fog(), { FogName: PVP_FOG });
+  assert.equal(fog.shouldAlpha(), .25);
+  const restore = replica.restoreFog;
+  replica.restoreFog = () => { restore(); throw Error('restore'); };
+  const command = replica.command('place', 'mummy', 0, 8);
+  replica.stop();
+  assert.equal(fog.shouldAlpha(), 1);
+  assert.equal(cleaned, 1);
+  assert.equal(replica.restoreFog, null);
+  assert.equal(replica.projectiles, null);
+  assert.equal(replica.waiting.size, 0);
+  assert.ok(logs.some(message => message.includes('restore')));
+  assert.ok(logs.some(message => message.includes('projectiles')));
+  return command.then(result => assert.equal(result.reason, 'match-over'));
+});
+
 test('only replica PvP fog is lightened and its lifetime is untouched', () => {
   class Fog { shouldAlpha() { return Math.min(1, this.lifeCD / 10); } }
   const tile = Object.assign(new Fog(), { FogName: PVP_FOG, lifeCD: Infinity });
@@ -86,6 +174,65 @@ test('only replica PvP fog is lightened and its lifetime is untouched', () => {
   restore();
   tile.lifeCD = 50;
   assert.equal(tile.shouldAlpha(), 1);
+});
+
+test('SPAWNED suppresses plant logic before SNAP without animation, controller or projectile support', async t => {
+  const game = fakeGame();
+  let shots = 0;
+  class Plant {
+    specialPlantUpdate() { shots++; }
+    specialPlantUpdateForce() { shots++; }
+    specialPlantUpdateIgnoredLogic() { shots++; }
+    animationListener() { shots++; }
+  }
+  const plant = Object.assign(new Plant(), { uuid: 'e1', node: { isValid: true } });
+  useModules(t, { 'CharacterManager.ts': { PlantPool: { cm: {}, pool: () => [plant] } } });
+  const replica = new Replica({ ctx: game.ctx, engine: createEngine({}), send() {} });
+  t.after(() => replica.stop());
+  replica.begin();
+  replica.onMessage({ k: M.SPAWNED, e: ['p:1', 'plant', 'peashooter', 2, 3, 0, 100] });
+  await flush();
+  plant.specialPlantUpdate();
+  plant.specialPlantUpdateIgnoredLogic();
+  plant.specialPlantUpdateForce();
+  plant.animationListener();
+  assert.equal(shots, 0);
+  plant.anmControl = { timeScale: .75 };
+  game.tick(.1);
+  plant.animationListener();
+  assert.equal(shots, 0);
+  plant.anmControl.db = {};
+  game.tick(.1);
+  assert.equal(plant.anmControl.timeScale, 1);
+  replica.onMessage({ k: M.REMOVED, id: 'p:1' });
+  assert.equal(plant.anmControl.timeScale, .75);
+  assert.equal(Object.hasOwn(plant, 'animationListener'), false);
+  plant.animationListener();
+  plant.specialPlantUpdate();
+  assert.equal(shots, 2);
+});
+
+test('a late native plant is guarded before the first attack event even if the handle snapshot failed', async t => {
+  const game = fakeGame();
+  let available = false, shots = 0, played = false;
+  const plant = { uuid: 'e1', animationListener() { shots++; } };
+  useModules(t, { 'CharacterManager.ts': { PlantPool: { cm: {}, pool: () => available ? [plant] : [] } } });
+  const engine = createEngine({});
+  engine.syncPlantAnimation = () => { played = true; plant.animationListener(); };
+  const replica = new Replica({ ctx: game.ctx, engine, send() {} });
+  t.after(() => replica.stop());
+  const spawn = game.ctx.spawns.spawn;
+  game.ctx.spawns.spawn = async options => {
+    const result = await spawn(options);
+    result.entities[0].snapshot = () => { throw Error('not ready'); };
+    return result;
+  };
+  replica.begin();
+  await replica.ensure({ id: 'p:2', kind: 'plant', type: 'peashooter', lane: 2, col: 3 });
+  available = true;
+  replica.onMessage({ k: M.ANIMATION, id: 'p:2', animation: ['Shoot', 4, 1, 0, 1] });
+  assert.ok(played);
+  assert.equal(shots, 0);
 });
 
 test('native plant snapshots, attack events and replay use the plant controller and suppress duplicate shots', async t => {
@@ -134,7 +281,8 @@ test('native plant snapshots, attack events and replay use the plant controller 
 test('a projectile is interpolated as a display only, including its pop between snapshots and pool reuse', async t => {
   const displays = [], pops = [];
   class Display { playAnimation(name) { this.name = name; } }
-  class Shot { playParticle() { this.popped = true; } }
+  class BaseShot { playParticle() { this.popped = true; } }
+  class Shot extends BaseShot {}
   class Node {
     isValid = true;
     constructor(name) { this.name = name; }
@@ -191,6 +339,7 @@ test('a projectile is interpolated as a display only, including its pop between 
   assert.equal(displays.length, 1, 'late load after cleanup cannot recreate an old projectile');
   watch.close();
   assert.equal(Shot.prototype.playParticle, original);
+  assert.equal(Object.hasOwn(Shot.prototype, 'playParticle'), false);
 });
 
 test('a complete plant scan replaces a pending old layer while preserving other plants on the tile', async t => {
