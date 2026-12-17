@@ -38,22 +38,36 @@ function plantPrototypes(Plant, modules) {
   return prototypes;
 }
 
-// Native fog only draws a layer. Shooters query either a lane (peas and lobbers)
-// or the global pool (starfruit). Limit filtering to ordinary target searches.
+// The first unlit fog tile hides the rest of that lane, including the spawn
+// area beyond the last column. Re-evaluate on each search as native lights move.
+function fogBoundary(square, lane) {
+  const columns = square.ColumnCount ?? 9;
+  for (let col = 0; col < columns; col++) {
+    const fog = square.getFog(lane, col);
+    if (fog?.FogName === PVP_FOG && fog.lifeCD > 0 && !isFogLit(square, fog)) return col;
+  }
+  return Infinity;
+}
+
+// Shooters query either a lane (peas and lobbers) or the global pool (starfruit).
+// Limit filtering to ordinary target searches, leaving collision and damage alone.
 export function watchFogTargets(square, Plant, Lane, pool, modules) {
   if (typeof square?.getFog !== 'function' || !Plant?.prototype) return;
   const prototypes = plantPrototypes(Plant, modules);
+  // LnCRight is shared across lanes. Its column is valid, but its lane is -2.
+  const validLane = index => Number.isInteger(index) && index >= 0 && index < (square.LaneCount ?? 5) ? index : undefined;
   let searching = false;
-  const visible = z => {
-    const lane = z.inLnC?.lIndex ?? z.lIndex;
-    const col = z.inLnC?.cIndex ?? z.cIndex;
-    if (!Number.isInteger(lane) || !Number.isInteger(col)) return true;
-    const fog = square.getFog(lane, col);
-    return fog?.FogName !== PVP_FOG || !(fog.lifeCD > 0) || isFogLit(square, fog);
-  };
   const filter = original => function (...args) {
     const zombies = original.apply(this, args);
-    return searching && Array.isArray(zombies) ? zombies.filter(visible) : zombies;
+    if (!searching || !Array.isArray(zombies) || !zombies.length) return zombies;
+    const boundaries = new Map();
+    return zombies.filter(z => {
+      const lane = validLane(z.inLnC?.lIndex) ?? validLane(z.lIndex) ?? validLane(z.lIndexReal);
+      const col = z.inLnC?.cIndex ?? z.cIndexReal ?? z.cIndex;
+      if (lane === undefined || !Number.isInteger(col)) return true;
+      if (!boundaries.has(lane)) boundaries.set(lane, fogBoundary(square, lane));
+      return col < boundaries.get(lane);
+    });
   };
   const scope = active => original => function (...args) {
     const previous = searching;

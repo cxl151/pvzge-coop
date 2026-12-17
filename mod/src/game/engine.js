@@ -3,6 +3,7 @@
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
 import { mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
+import { mirrorBattleSounds, watchBattleSounds } from './nativeSounds.js';
 import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
@@ -598,6 +599,7 @@ export function createEngine(ctx, log = () => {}) {
         torch?.prototype?.specialZombieUpdateForced?.call(z, dt, dt);
       },
       dealDamage(...args) { return applyingHealth ? dealDamage.apply(z, args) : z.health; },
+      playHurtSound() {}, // Health correction must not double the authoritative impact sound.
       playDie() {},
       meetMower() {},
       specialAnimationListener() {},
@@ -858,6 +860,8 @@ export function createEngine(ctx, log = () => {}) {
       displayOf, alignAnimation, log }),
     watchProjectiles: () => watchProjectiles(findClass('Square'), log),
     mirrorProjectiles: () => mirrorProjectiles(cc, findClass('Square'), log),
+    watchBattleSounds: () => watchBattleSounds(findPlant, log),
+    mirrorBattleSounds: () => mirrorBattleSounds(cc, log),
     watchPlantAnimation: (id, start) => watchAction(findPlant(id), start),
     trackReplicaZombie, watchZombieAnimation, watchZombieDeath, watchPlantDefeats, playSandstorm, holdPlantStart,
     cannonTargetAvailable, playCannonImpact,

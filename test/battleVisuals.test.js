@@ -75,11 +75,65 @@ test('dark fog filters ordinary lane and global searches without changing the co
   assert.equal(p.detectEnemy, original);
 });
 
+test('a fog gap behind a covered tile and the off-board spawn area stay hidden on that lane', () => {
+  const fog = { FogName: PVP_FOG, lifeCD: Infinity };
+  const front = { lIndex: 1, cIndex: 5 }, inside = { lIndex: 1, cIndex: 6 };
+  const gap = { lIndex: 1, cIndex: 8 }, spawning = { lIndex: 1, cIndex: 9 };
+  const outside = { lIndex: 1, cIndexReal: 10 }, neighbor = { lIndex: 2, cIndex: 9 };
+  const zombies = [front, inside, gap, spawning, outside, neighbor];
+  const square = { ColumnCount: 9, getFog: (l, c) => l === 1 && c === 6 ? fog : null };
+  const pool = { pool: () => zombies };
+  class Lane { zombiePool() { return zombies; } }
+  class Plant {
+    detectEnemy() { return new Lane().zombiePool(); }
+    getTargets() { return pool.pool(); }
+  }
+  const shooter = new Plant();
+  const off = watchFogTargets(square, Plant, Lane, pool);
+  assert.deepEqual(shooter.detectEnemy(), [front, neighbor]);
+  assert.deepEqual(shooter.getTargets(), [front, neighbor]);
+  assert.equal(pool.pool(), zombies);
+  shooter.fooding = true;
+  assert.equal(shooter.getTargets(), zombies);
+  shooter.fooding = false;
+  fog.lifeCD = 0;
+  assert.deepEqual(shooter.detectEnemy(), zombies);
+  off();
+});
+
+test('the shared LnCRight cell uses each spawning zombie’s own lane for fog', t => {
+  const right = { lIndex: -2, cIndex: 9 };
+  const hidden = { inLnC: right, lIndex: 0, lIndexReal: 1 };
+  const visible = { inLnC: right, lIndex: 1, lIndexReal: 0 };
+  const fallback = { inLnC: right, lIndex: -2, lIndexReal: 5 };
+  const pastEnd = { inLnC: { lIndex: 6, cIndex: 9 }, lIndex: 5 };
+  const onBoard = { inLnC: { lIndex: 1, cIndex: 8 }, lIndex: 0 };
+  const zombies = [hidden, visible, fallback, pastEnd, onBoard];
+  const fog = { FogName: PVP_FOG, lifeCD: Infinity };
+  const square = { LaneCount: 6, ColumnCount: 9, getFog(lane, col) {
+    assert.ok(lane >= 0 && lane < this.LaneCount);
+    return (lane === 0 || lane === 5) && col === 7 ? fog : null;
+  } };
+  const pool = { pool: () => zombies };
+  class Lane { zombiePool() { return zombies; } }
+  class Plant {
+    detectEnemy() { return new Lane().zombiePool(); }
+    getTargets() { return pool.pool(); }
+  }
+  t.after(watchFogTargets(square, Plant, Lane, pool));
+  const shooter = new Plant();
+  assert.deepEqual(shooter.detectEnemy(), [visible, onBoard]);
+  assert.deepEqual(shooter.getTargets(), [visible, onBoard]);
+  fog.lifeCD = 0;
+  assert.deepEqual(shooter.getTargets(), zombies);
+});
+
 test('native Blover light reveals only the covered fog tiles and restores concealment as it shrinks', async t => {
   class Fog { shouldAlpha() { return 1; } }
   class Plant { detectEnemy() { return new Lane().zombiePool(); } }
   const near = { lIndex: 2, cIndex: 7 }, far = { lIndex: 2, cIndex: 8 };
-  class Lane { zombiePool() { return [near, far]; } }
+  const behind = { inLnC: { lIndex: -2, cIndex: 9 }, lIndex: 2 };
+  class Lane { zombiePool() { return [near, far, behind]; } }
   const light = { x: -5 * 68, y: 0, currentRadius: 0, radius: 1000, currentAlpha: 1, lifeCD: 15 };
   const node = { activeInHierarchy: true, getComponent: name => name === 'FogLight' ? light : null };
   async function lawn(children) {
@@ -118,7 +172,12 @@ test('native Blover light reveals only the covered fog tiles and restores concea
   light.currentRadius = 850;
   check([near], [0, .25]);
   light.currentRadius = 1000;
-  check([near, far], [0, 0]);
+  check([near, far, behind], [0, 0]);
+  // A local light on the far tile doesn't grant sight through fog in front.
+  light.x = 8 * 68;
+  light.currentRadius = 40;
+  check([], [.25, 0]);
+  light.x = -5 * 68;
   light.currentRadius = 500;
   check([], [.25, .25]);
   light.currentRadius = 1000;

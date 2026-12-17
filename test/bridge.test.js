@@ -118,9 +118,10 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     const last = waitFor(zombie, 'peer', msg => msg.k === M.SNAP && msg.ents.length === 0);
     const e = ['z:1', 'zombie', 'mummy', 0, 7, 540, 30, 6.75];
     const projectiles = [[21, 'pea', 0, 5.4, .3, 0, .42, .42, 'Idle']];
+    const sounds = [[1, 'd552833f-d03f-4f93-8377-c7ff7fbfcba4', .8, 1]];
     const fog = [[0, 7, null, true], [0, 8, null]];
     const snap = (frame, baseline = false) => send(plant, M.SNAP, { frame, at: 999,
-      baseline, econ: { brains: 999 }, ents: [e], projectiles, sceneItems: { fog }, scannedPlants: true });
+      baseline, econ: { brains: 999 }, ents: [e], projectiles, sounds, sceneItems: { fog }, scannedPlants: true });
     snap(1, true);
     snap(2);
     snap(3);
@@ -132,6 +133,7 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     assert.deepEqual(left.position, [0, 6.72]);
     const final = await last;
     assert.deepEqual(final.projectiles, projectiles);
+    assert.deepEqual(final.sounds, sounds);
     assert.deepEqual(final.sceneItems.fog, fog);
     assert.equal(final.scannedPlants, true);
     assert.ok(final.at < 10 && final.econ.brains < 150);

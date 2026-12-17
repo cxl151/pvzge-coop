@@ -78,6 +78,7 @@ export class Replica {
     this.sunDrops = null;
     try { this.projectiles?.close?.(); } catch (e) { this.log('projectile cleanup: ' + e.message); }
     this.projectiles = null;
+    this.sounds = null;
     for (const command of this.waiting.values()) {
       clearTimeout(command.timer);
       command.resolve?.({ ok: false, reason: 'match-over' });
@@ -270,7 +271,13 @@ export class Replica {
       if (local - e.hp > (flash ? 0 : HP_TOLERANCE)) {
         const amount = Math.min(local - e.hp, local - 1);
         const armorProtection = !(knightSynced && knightHp > 0);
-        if (amount > 0) { try { handle.damage(amount, { flash, armorProtection }); } catch {} }
+        if (amount > 0) {
+          // Armor plays its own hit sound, independently of the zombie body.
+          const options = e.kind === 'zombie'
+            ? { flash, armorProtection, armorKnockSound: false, bodyKnockSound: false }
+            : { flash, armorProtection };
+          try { handle.damage(amount, options); } catch {}
+        }
       }
       else if (e.hp - local > HP_TOLERANCE) { try { handle.heal(e.hp - local); } catch {} }
     };
@@ -416,6 +423,10 @@ export class Replica {
       } catch (e) { this.log('projectile mirror: ' + e.message); }
     }
     const now = this.now();
+    try {
+      if (Array.isArray(msg.sounds)) this.sounds ??= this.engine?.mirrorBattleSounds?.();
+      this.sounds?.sync(msg.sounds, msg.at ?? now / 1000, msg.baseline || this.pause.held);
+    } catch (e) { this.log('sound mirror: ' + e.message); }
     const present = msg.entities ?? decodeEntities(msg);
     // Retire missing plants before spawning replacements. A complete scan may
     // contain multiple valid layers on a tile. Never deduplicate by coordinates.

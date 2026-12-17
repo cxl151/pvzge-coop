@@ -65,7 +65,7 @@ export const M = Object.freeze({
   IMPACT: 'impact',          // { e: EntityTuple } (observed projectile damage)
   REMOVED: 'removed',        // referee only: { id, effect?, source?, position?, mower?, flags?, animation? }
   ITEM: 'item',              // { handler, type, lane, col, replayUntil? }
-  SNAP: 'snap',              // { ready, econ, ents, deaths, botLawn, scannedZombies, scannedPlants, projectiles?, sceneItems?, mowerFrames? }
+  SNAP: 'snap',              // { ready, econ, ents, deaths, botLawn, scannedZombies, scannedPlants, projectiles?, sounds?, sceneItems?, mowerFrames? }
   END: 'end',                // referee -> both: { winner, reason, stats }
   LEAVE: 'leave',            // either -> other
   PING: 'ping',
