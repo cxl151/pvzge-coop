@@ -37,7 +37,16 @@ function setup(t) {
     constructor(enemyType) { this.enemyType = enemyType; }
     playPopSound() { mixer.playArray([other, splat], .6, 1); }
   }
-  class Zombie { playHurtSound() { mixer.playArrayTauri(['Zombie_BucketHit'], .5); } }
+  class Zombie { playHurtSound() { mixer.playArrayTauri(['Zombie_Dark_Gargantuar_Hit'], .5); } }
+  class Armor {
+    playHurtSound() {
+      if (this.damageSounds?.length) mixer.playArray(this.damageSounds, 1, 1);
+      else if (this.hurtSoundType === 0) mixer.playArmorHitPlastic();
+      else mixer.playArmorHitShield();
+    }
+  }
+  mixer.playArmorHitPlastic = () => mixer.playArrayTauri(['Zombie_ConeHit1', 'Zombie_ConeHit0'], 1);
+  mixer.playArmorHitShield = () => mixer.playTauri('Zombie_BucketHit0', .8, .3, .5, false, false, 1.1);
   class Plant {
     animationListener() { mixer.playArray([shoot], .8, 1.2); }
     characterUpdate() { throw new Error('interrupted'); }
@@ -48,14 +57,16 @@ function setup(t) {
   const modules = {
     'CharacterManager.ts': { PlantPool: { cm: {}, pool: () => [plant] } },
     'SoundRescourses.ts': { sounds: { sr: mixer } },
-    'TauriAudioAPI.ts': { tauriListAudioClips: async () => ['Music_Intro', 'Zombie_BucketHit'] },
+    'TauriAudioAPI.ts': { tauriListAudioClips: async () => ['Music_Intro', 'Zombie_Dark_Gargantuar_Hit', 'Zombie_BucketHit',
+      'Zombie_ConeHit0', 'Zombie_ConeHit1', 'Zombie_BucketHit0', 'Zombie_BucketHit1', 'Zombie_ConeHitExtra'] },
+    'Armor.ts': { Armor },
     'commonShot.ts': { commonShot: Shot }, 'Zombie.ts': { Zombie },
   };
   globalThis.System = { get: path => modules[path.split('/').at(-1)] };
-  return { cc, plant, mixer, played, assets, Shot, Zombie };
+  return { cc, plant, mixer, played, assets, Shot, Zombie, Armor };
 }
 
-test('native lawn sends the mixer-selected launch, pop and armor sounds once and restores pooled methods', async t => {
+test('native lawn sends the mixer-selected launch, pop and body sounds once and restores pooled methods', async t => {
   const { cc, plant, mixer, played, Shot, Zombie } = setup(t);
   const game = fakeGame(), packets = [];
   const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
@@ -75,7 +86,7 @@ test('native lawn sends the mixer-selected launch, pop and armor sounds once and
   assert.equal(played.length, 3);
   lawn.sendSnapshot();
   const effects = packets.at(-1).sounds;
-  assert.deepEqual(effects, [[1, shoot._uuid, .8, 1.2], [2, splat._uuid, .6, 1], [3, 'Zombie_BucketHit', .5, 1]]);
+  assert.deepEqual(effects, [[1, shoot._uuid, .8, 1.2], [2, splat._uuid, .6, 1], [3, 'Zombie_Dark_Gargantuar_Hit', .5, 1]]);
   lawn.sendSnapshot();
   assert.deepEqual(packets.at(-1).sounds, effects, 'a coalesced snapshot can recover the batch');
   lawn.sendSnapshot();
@@ -85,6 +96,50 @@ test('native lawn sends the mixer-selected launch, pop and armor sounds once and
   assert.equal(Object.hasOwn(plant, 'animationListener'), false);
   lawn.stop();
   assert.deepEqual([plant.animationListener, mixer.playOneShot, Shot.prototype.playPopSound, Zombie.prototype.playHurtSound], original);
+});
+
+test('armor forwards the selected numbered cone and bucket sounds and custom clips once', async t => {
+  const { cc, mixer, played, Armor } = setup(t);
+  const original = Armor.prototype.playHurtSound;
+  const watch = watchBattleSounds(() => null);
+  t.after(() => watch.close());
+  const armor = new Armor();
+  armor.hurtSoundType = 0;
+  armor.playHurtSound();
+  armor.hurtSoundType = 1;
+  armor.playHurtSound();
+  armor.damageSounds = [other, splat];
+  armor.playHurtSound();
+  mixer.lateUpdate();
+  const batch = watch.snapshot();
+  assert.deepEqual(batch, [[1, 'Zombie_ConeHit1', 1, 1], [2, 'Zombie_BucketHit0', .8, 1.1], [3, splat._uuid, 1, 1]]);
+  watch.close();
+  assert.equal(Armor.prototype.playHurtSound, original);
+  played.length = 0;
+  const mirror = mirrorBattleSounds(cc);
+  await flush();
+  mirror.sync(batch, 1);
+  mixer.lateUpdate();
+  mirror.sync([...batch, [4, 'Zombie_ConeHitExtra', 1, 1], [5, 'Zombie_BucketHit9', 1, 1]], 1.1);
+  mixer.lateUpdate();
+  assert.deepEqual(played, [[splat._uuid, 1, .4, 1], ['Zombie_ConeHit1', 1, .7, 1], ['Zombie_BucketHit0', .8, .7, 1.1]]);
+});
+
+test('resource production frames stay local even when nested in a watched plant update', t => {
+  const { plant, mixer, played } = setup(t);
+  plant.animationListener = event => mixer.play(event.name === 'attack' ? shoot : other, 1, 1);
+  plant.characterUpdate = function () {
+    for (const name of ['Produce', 'ProduceFood', 'produce0', 'produceSound', 'produce', 'attack']) {
+      this.animationListener({ name });
+    }
+  };
+  const watch = watchBattleSounds(() => plant);
+  const off = watch.watchPlant('e1');
+  t.after(() => { off(); watch.close(); });
+  plant.characterUpdate();
+  mixer.lateUpdate();
+  assert.equal(played.length, 2);
+  assert.deepEqual(watch.snapshot(), [[1, shoot._uuid, 1, 1]]);
 });
 
 test('UI, enemy projectiles and rejected requests do not leak through the combat sound scope', t => {
@@ -121,7 +176,54 @@ test('health correction stays silent and releases the hurt sound method when the
   motion.close();
   zombie.dealDamage();
   mixer.lateUpdate();
-  assert.deepEqual(played, [['Zombie_BucketHit', .5, .7, 1]]);
+  assert.deepEqual(played, [['Zombie_Dark_Gargantuar_Hit', .5, .7, 1]]);
+});
+
+test('replica silences body and armor correction while preserving armor protection and hit flashes', t => {
+  const { mixer, played, Armor, Zombie } = setup(t);
+  const armor = new Armor(), body = new Zombie();
+  const replica = new Replica({ ctx: fakeGame().ctx, send() {} });
+  const calls = [];
+  const handle = {
+    snapshot: () => ({ health: { totalCurrent: 100 } }),
+    damage(amount, options) {
+      calls.push([amount, options]);
+      if (options.armorKnockSound !== false) armor.playHurtSound();
+      if (options.bodyKnockSound !== false) body.playHurtSound();
+    },
+  };
+  const entry = { kind: 'zombie', handle };
+  const frame = { kind: 'zombie', hp: 80 };
+  replica.correct(entry, frame);
+  entry.motion = { applyHealth: update => update() };
+  replica.correct(entry, frame, true);
+  mixer.lateUpdate();
+  assert.deepEqual(played, []);
+  assert.deepEqual(calls, [false, true].map(flash => [20, {
+    flash, armorProtection: true, armorKnockSound: false, bodyKnockSound: false,
+  }]));
+});
+
+test('a late mixer attaches once to plants already present when the lawn starts', t => {
+  const { plant, mixer } = setup(t);
+  const game = fakeGame(), packets = [];
+  game.add('plant', 'peashooter', 1, 1);
+  let attempts = 0;
+  const engine = { watchBattleSounds() {
+    if (++attempts > 1) return watchBattleSounds(() => plant);
+  } };
+  const lawn = new NativeLawn({ ctx: game.ctx, engine, world: { id: 'egypt', items: [], rules: {} },
+    send: m => packets.push(m) });
+  t.after(() => lawn.stop());
+  lawn.begin();
+  assert.equal(attempts, 1);
+  lawn.onMessage({ k: M.BEGIN });
+  lawn.sendSnapshot();
+  plant.animationListener();
+  mixer.lateUpdate();
+  lawn.sendSnapshot();
+  assert.equal(attempts, 2);
+  assert.deepEqual(packets.at(-1).sounds, [[1, shoot._uuid, .8, 1.2]]);
 });
 
 test('a failed sound snapshot does not interrupt board synchronization', t => {

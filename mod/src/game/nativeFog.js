@@ -54,15 +54,17 @@ function fogBoundary(square, lane) {
 export function watchFogTargets(square, Plant, Lane, pool, modules) {
   if (typeof square?.getFog !== 'function' || !Plant?.prototype) return;
   const prototypes = plantPrototypes(Plant, modules);
+  // LnCRight is shared across lanes. Its column is valid, but its lane is -2.
+  const validLane = index => Number.isInteger(index) && index >= 0 && index < (square.LaneCount ?? 5) ? index : undefined;
   let searching = false;
   const filter = original => function (...args) {
     const zombies = original.apply(this, args);
     if (!searching || !Array.isArray(zombies) || !zombies.length) return zombies;
     const boundaries = new Map();
     return zombies.filter(z => {
-      const lane = z.inLnC?.lIndex ?? z.lIndex ?? z.lIndexReal;
+      const lane = validLane(z.inLnC?.lIndex) ?? validLane(z.lIndex) ?? validLane(z.lIndexReal);
       const col = z.inLnC?.cIndex ?? z.cIndexReal ?? z.cIndex;
-      if (!Number.isInteger(lane) || !Number.isInteger(col)) return true;
+      if (lane === undefined || !Number.isInteger(col)) return true;
       if (!boundaries.has(lane)) boundaries.set(lane, fogBoundary(square, lane));
       return col < boundaries.get(lane);
     });

@@ -54,8 +54,6 @@ export class NativeLawn {
     try { ctx.player.setSun(this.world.rules.sun_start); } catch (e) { this.log('setSun failed: ' + e.message); }
     this.releasePlantStart = this.engine.holdPlantStart?.();
     this.send({ k: M.NATIVE, event: 'ready', botLawn: this.botLawn });
-    try { this.sounds = this.engine.watchBattleSounds?.(); }
-    catch (e) { this.log('sound watch: ' + e.message); }
     this.offs.push(ctx.clock.onTick(tick => this.tick(tick)));
     this.offs.push(ctx.runtime.setInterval(() => this.sendSnapshot(), SNAPSHOT_MS));
     for (const kind of SYNC_KINDS.filter(kind => kind !== 'zombie')) {
@@ -408,6 +406,7 @@ export class NativeLawn {
 
   sendSnapshot(baseline = false) {
     if (!this.running) return;
+    // begin() sends the first snapshot immediately. Retry if the mixer loads later.
     try { this.sounds ??= this.engine.watchBattleSounds?.(); }
     catch (e) { this.log('sound watch: ' + e.message); }
     const ents = [];

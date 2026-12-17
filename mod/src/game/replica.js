@@ -271,7 +271,13 @@ export class Replica {
       if (local - e.hp > (flash ? 0 : HP_TOLERANCE)) {
         const amount = Math.min(local - e.hp, local - 1);
         const armorProtection = !(knightSynced && knightHp > 0);
-        if (amount > 0) { try { handle.damage(amount, { flash, armorProtection }); } catch {} }
+        if (amount > 0) {
+          // Armor plays its own hit sound, independently of the zombie body.
+          const options = e.kind === 'zombie'
+            ? { flash, armorProtection, armorKnockSound: false, bodyKnockSound: false }
+            : { flash, armorProtection };
+          try { handle.damage(amount, options); } catch {}
+        }
       }
       else if (e.hp - local > HP_TOLERANCE) { try { handle.heal(e.hp - local); } catch {} }
     };

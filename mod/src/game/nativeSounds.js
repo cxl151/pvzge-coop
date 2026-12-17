@@ -3,7 +3,12 @@ import { patchMethods } from './nativePatch.js';
 const native = name => globalThis.System?.get?.('chunks:///_virtual/' + name + '.ts');
 const MAX_SOUNDS = 32;
 const CLIP_ID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-const EFFECT_NAME = /^(?:Plant_[A-Za-z0-9_]+|Zombie_[A-Za-z0-9_]+Hit)$/;
+const EFFECT_NAME = /^(?:Plant_[A-Za-z0-9_]+|Zombie_[A-Za-z0-9_]+Hit\d*)$/;
+const PRODUCE_FRAME = /^produce(?:food|sound|\d+)?$/i;
+
+function isValidSoundKey(key) {
+  return typeof key === 'string' && key.length <= 96 && (CLIP_ID.test(key) || EFFECT_NAME.test(key));
+}
 
 // The game queues requests, merges rapid volleys and picks a random clip in
 // lateUpdate. Tag combat requests, then sample only the actual mixer output.
@@ -16,26 +21,25 @@ export function watchBattleSounds(findPlant, log = () => {}) {
   let active = false, sequence = 0;
   let previous = [], current = [];
 
-  const combat = original => function (...args) {
+  const combat = (original, include) => function (...args) {
     const before = active;
-    active = true;
+    active = !include || include.apply(this, args);
     try { return original.apply(this, args); }
     finally { active = before; }
   };
   function record(clip, volume, speed = 1) {
     if (!requested.has(clip) || current.length >= MAX_SOUNDS || !(volume > 0)) return;
-    const key = typeof clip === 'string' ? clip : clip?._uuid;
-    if (typeof key !== 'string' || !(CLIP_ID.test(key) || EFFECT_NAME.test(key))) return;
-    current.push([++sequence, key, Math.min(1, volume), speed]);
+    try {
+      const key = typeof clip === 'string' ? clip : clip?._uuid;
+      if (isValidSoundKey(key)) current.push([++sequence, key, Math.min(1, volume), speed]);
+    } catch (e) { log('combat sound: ' + e.message); }
   }
   const restore = patchMethods(patch => {
-    patch(Shot?.prototype, 'playPopSound', original => {
-      const pop = combat(original);
-      return function (...args) {
-        return (this.enemyType === zombie ? pop : original).apply(this, args);
-      };
-    });
+    patch(Shot?.prototype, 'playPopSound', original => combat(original, function () {
+      return this.enemyType === zombie;
+    }));
     patch(native('Zombie')?.Zombie?.prototype, 'playHurtSound', combat);
+    patch(native('Armor')?.Armor?.prototype, 'playHurtSound', combat);
     for (const key of ['play', 'playArray', 'playTauri', 'playArrayTauri']) {
       patch(mixer, key, original => function (clips, ...args) {
         if (active) {
@@ -45,14 +49,15 @@ export function watchBattleSounds(findPlant, log = () => {}) {
         return original.call(this, clips, ...args);
       });
     }
-    for (const key of ['playOneShot', 'playOneShotTauri']) {
-      patch(mixer, key, original => function (...args) {
-        // args[2] is the local player's volume setting and stays local.
-        try { record(args[0], args[1], args[key === 'playOneShot' ? 4 : 3]); }
-        catch (e) { log('combat sound: ' + e.message); }
-        return original.apply(this, args);
-      });
-    }
+    // The player's local volume stays local. Only Cocos takes a fourth argument before speed.
+    patch(mixer, 'playOneShot', original => function (clip, volume, localVolume, mode, speed) {
+      record(clip, volume, speed);
+      return original.apply(this, arguments);
+    });
+    patch(mixer, 'playOneShotTauri', original => function (name, volume, localVolume, speed) {
+      record(name, volume, speed);
+      return original.apply(this, arguments);
+    });
     patch(mixer, 'lateUpdate', original => function (...args) {
       try { return original.apply(this, args); }
       finally { requested.clear(); }
@@ -63,7 +68,9 @@ export function watchBattleSounds(findPlant, log = () => {}) {
       const plant = findPlant(id);
       if (!plant) return;
       return patchMethods(patch => {
-        for (const key of ['animationListener', 'characterUpdate', 'specialPlantLateUpdate', 'specialPlantFood']) {
+        // Plants such as Shine Vine can both produce sun and attack.
+        patch(plant, 'animationListener', original => combat(original, event => !PRODUCE_FRAME.test(event?.name)));
+        for (const key of ['characterUpdate', 'specialPlantLateUpdate', 'specialPlantFood']) {
           patch(plant, key, combat);
         }
       });
@@ -117,8 +124,7 @@ export function mirrorBattleSounds(cc, log = () => {}) {
       if (Array.isArray(batch)) for (const entry of batch.slice(0, MAX_SOUNDS * 2)) {
         if (!Array.isArray(entry)) continue;
         const [id, key, volume, speed] = entry;
-        if (!Number.isSafeInteger(id) || id <= last || typeof key !== 'string' || key.length > 96 ||
-            !(CLIP_ID.test(key) || EFFECT_NAME.test(key)) ||
+        if (!Number.isSafeInteger(id) || id <= last || !isValidSoundKey(key) ||
             !Number.isFinite(volume) || volume <= 0 || volume > 1 || !Number.isFinite(speed) || speed <= 0 || speed > 4) continue;
         last = id;
         if (!baseline && waiting.size < MAX_SOUNDS * 3) waiting.set(id, { key, volume, speed, at });

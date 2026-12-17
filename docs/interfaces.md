@@ -115,7 +115,7 @@ type EntityTuple = [
 | `scannedPlants` | `boolean` | 为 `false` 时保留未读到的植物。完整扫描先移除缺失的旧生命，再生成补种植物。 |
 | `deaths` | `removed[]` | 最近 1 秒的植物和僵尸死亡，最多 96 条，按生命 ID 去重补播。 |
 | `projectiles` | `[id, type, lane, x, y, angle, scaleX, scaleY, animation, hit?][]` | 相对同行首格中心的横向格数和向上行高。命中帧的 `hit` 为真，播放粒子后回收。空数组表示当前没有子弹。 |
-| `sounds` | `[id, key, volume, speed][]`，可省略 | 每份快照最多 32 条新音效，另附上一批，合计最多 64 条。`id` 在本局递增，`key` 为本机已加载的 `AudioClip` UUID 或原生音效列表中的植物、僵尸受击音效名。按相对音量和速度播放，按序号去重。资源未就绪时最多等待 0.25 秒，基准快照不补播。 |
+| `sounds` | `[id, key, volume, speed][]`，可省略 | 每份快照最多 32 条新音效，另附上一批，合计最多 64 条。`id` 在本局递增，`key` 为本机已加载的 `AudioClip` UUID 或原生音效列表中的植物攻击、僵尸本体或护甲受击音效名。受击音效支持以 `Hit` 或 `Hit` 加数字结尾的名称。按相对音量和速度播放，按序号去重。资源未就绪时最多等待 0.25 秒，基准快照不补播。 |
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
@@ -143,7 +143,7 @@ type EntityTuple = [
 | `zombies.listTypeEntries()`、`plants.getProps(type)`、`plants.getFeature(type)` | 启动时校验僵尸 ID 及别名。海盗炮按格累加有效的非负 `SunCost`，击杀奖励仍按单株计算。费用为 0 的非一次性植物可使格子入选。费用未知的植物跳过计价，原生 `TAGS` 带 `losingPlant` 的植物只贡献费用。 |
 | `spawns.spawn({kind, type, at: {laneIndex, columnIndex}})` | 生成副本、药水和备用生成。成功时返回 `entities`，失败时可读取 `reason`。 |
 | `entities.list(query)`、`listInCell(lane, col, query)`、`watch(query, fn, options)`、`watchDeath(fn)` | 查询当前存活对象、检查目标格，订阅植物、墓碑增删和原生死亡。 |
-| `EntityHandle.snapshot/isAlive/damage/heal/eliminate/moveToCell` | 采样、调整副本和备用格移动。读血量使用 `health.totalCurrent`，扣血通过 `{flash: false, armorProtection: true}`。海盗炮调用 `eliminate()` 后通过 `isAlive()` 确认死亡，房主助手对同一株植物的移除和 `watchDeath` 上报去重。 |
+| `EntityHandle.snapshot/isAlive/damage/heal/eliminate/moveToCell` | 采样、调整副本和备用格移动。读血量使用 `health.totalCurrent`，校正僵尸血量时传入 `armorKnockSound: false` 和 `bodyKnockSound: false`。命中帧保留闪烁，默认先扣护甲。已单独同步骑士头盔耐久时只校正本体血量。海盗炮调用 `eliminate()` 后通过 `isAlive()` 确认死亡，房主助手对同一株植物的移除和 `watchDeath` 上报去重。 |
 | `levels.onLevelLoaded(fn)`、`game.getState()`、`game.watchState(fn, options)` | 识别关卡载入、运行和僵尸进屋，由助手确认胜负。 |
 | `clock.onTick(fn)`、`runtime.setInterval(fn, ms)`、`runtime.onDispose(cleanup)` | 用游戏时间驱动原生效果和插值，经济由助手时钟驱动，用定时器持续发快照，卸载时释放监听。 |
 | `player.setSun(value)`、`player.setPlantFood(value)` | 植物方设置初始阳光。僵尸方借用同一原生界面，显示脑子和场景资源。 |
