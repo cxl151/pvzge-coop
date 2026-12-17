@@ -75,6 +75,60 @@ test('dark fog filters ordinary lane and global searches without changing the co
   assert.equal(p.detectEnemy, original);
 });
 
+test('native Blover light reveals only the covered fog tiles and restores concealment as it shrinks', async t => {
+  class Fog { shouldAlpha() { return 1; } }
+  class Plant { detectEnemy() { return new Lane().zombiePool(); } }
+  const near = { lIndex: 2, cIndex: 7 }, far = { lIndex: 2, cIndex: 8 };
+  class Lane { zombiePool() { return [near, far]; } }
+  const light = { x: -5 * 68, y: 0, currentRadius: 0, radius: 1000, currentAlpha: 1, lifeCD: 15 };
+  const node = { activeInHierarchy: true, getComponent: name => name === 'FogLight' ? light : null };
+  async function lawn(children) {
+    const tiles = [];
+    const Square = {
+      component: { fogLightLayer: { children } },
+      getFogs: () => tiles,
+      getFog: (l, c) => tiles.find(f => f.lIndex === l && f.cIndex === c),
+      setFog(lIndex, cIndex) {
+        const fog = Object.assign(new Fog(), { lIndex, cIndex, node: { worldPosition: { x: cIndex * 68, y: 0 } } });
+        tiles.push(fog);
+        return fog;
+      },
+    };
+    const cc = { director: {}, js: { getClassByName: name => ({ Square, Fog, Plant, Lane })[name] } };
+    const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
+    await engine.init();
+    return { engine, tiles };
+  }
+  const stale = { getComponent() { throw new Error('light recycled'); } };
+  const source = await lawn([stale, node]), mirror = await lawn([]);
+  const off = source.engine.watchFogTargets();
+  const replica = new Replica({ ctx: fakeGame().ctx, engine: mirror.engine, send() {} });
+  t.after(() => { replica.stop(); off(); });
+  replica.begin();
+  source.engine.syncFog([[2, 7, null], [2, 8, null]]);
+  const shooter = new Plant();
+  function check(targets, alphas) {
+    assert.deepEqual(shooter.detectEnemy(), targets);
+    replica.onMessage({ k: M.SNAP, ents: [], sceneItems: { fog: source.engine.fogSnapshot() } });
+    assert.equal(replica.fogColumns, 2);
+    assert.deepEqual(mirror.tiles.map(fog => fog.shouldAlpha()), alphas);
+    assert.ok(source.tiles.every(fog => fog.lifeCD === Infinity));
+  }
+  check([], [.25, .25]);
+  light.currentRadius = 850;
+  check([near], [0, .25]);
+  light.currentRadius = 1000;
+  check([near, far], [0, 0]);
+  light.currentRadius = 500;
+  check([], [.25, .25]);
+  light.currentRadius = 1000;
+  node.activeInHierarchy = false;
+  check([], [.25, .25]);
+  node.activeInHierarchy = true;
+  light.lifeCD = 0;
+  check([], [.25, .25]);
+});
+
 test('fog covers base plant selectors even with incomplete SystemJS exports', () => {
   const zombies = [{ lIndex: 0, cIndex: 8 }];
   const square = { getFog: () => ({ FogName: PVP_FOG, lifeCD: 2 }) };
@@ -276,6 +330,52 @@ test('native plant snapshots, attack events and replay use the plant controller 
   tracking.close();
   plant.animationListener();
   assert.equal(shots, 1);
+});
+
+test('the desktop cc registry renders pea snapshots without cc.dragonBones and retries an unavailable prefab', async t => {
+  const children = [], logs = [];
+  class Display { playAnimation(name) { this.animation = name; } }
+  class Node {
+    isValid = true;
+    addComponent(type) {
+      if (type === 'cc.UITransform') return {};
+      assert.equal(type, Display);
+      return this.display = new Display();
+    }
+    setWorldPosition(x, y) { this.position = [x, y]; }
+    setScale() {}
+    destroy() { this.isValid = false; }
+  }
+  const layer = { isValid: true, layer: 42, addChild(node) { node.parent = this; children.push(node); } };
+  const Square = { SquareWidth: 68, SquareHeight: 78, getLane: () => ({ prjLayer: layer }),
+    getSquareWorldPosition: () => ({ x: 0, y: 0 }) };
+  const classes = { Square, 'dragonBones.ArmatureDisplay': Display };
+  const cc = { director: {}, Node, js: { getClassByName: name => classes[name] } };
+  let loads = 0;
+  const prefab = { name: 'Pea0PRJ', data: { getComponent: type => type === Display &&
+    { dragonAsset: {}, dragonAtlasAsset: {}, armatureName: 'pea0' } } };
+  const projectileRes = { res: { PrjFeatures: [{ RES: 'Pea0', CODENAME: 'pea' }] },
+    loadProjectile: async () => ++loads === 1 ? undefined : prefab };
+  useModules(t, { 'Projectiles.ts': { projectileRes } });
+  const game = fakeGame();
+  const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } }, line => logs.push(line));
+  await engine.init();
+  const replica = new Replica({ ctx: game.ctx, engine, send() {} });
+  t.after(() => replica.stop());
+  replica.begin();
+  const packet = { k: M.SNAP, ents: [], projectiles: [[85, 'pea', 2, 3.358, -.018, 0, .42, .42, 'Idle']] };
+  replica.onMessage(packet);
+  await flush();
+  assert.equal(logs.length, 1);
+  replica.onMessage(packet);
+  await flush();
+  assert.equal(loads, 2);
+  assert.equal(children.length, 1);
+  assert.equal(children[0].layer, layer.layer);
+  assert.deepEqual(children[0].position, [3.358 * 68, -.018 * 78]);
+  assert.equal(children[0].display.animation, 'Idle');
+  replica.onMessage({ ...packet, projectiles: [] });
+  assert.equal(children[0].isValid, false);
 });
 
 test('a projectile is interpolated as a display only, including its pop between snapshots and pool reuse', async t => {

@@ -8,7 +8,7 @@ export const DATA_FILES = {
   itemOptions: 'data/scene_item_options.csv',
 };
 
-const RULE_NUMBERS = ['sun_start', 'brain_start', 'match_s',
+const RULE_NUMBERS = ['sun_start', 'brain_start', 'match_s', 'zombie_cooldown_rate',
   'plant_max_col', 'zombie_min_col', 'lawnmower', 'night', 'enabled'];
 
 const num = (v, fallback = 0) => {
@@ -48,9 +48,11 @@ export function buildTables(texts) {
     const world = byId.get(row.world);
     if (!world) { warnings.push(`zombies.csv: 未知世界 ${row.world}`); continue; }
     if (!row.zombie_id) continue;
+    // Resolve once so the referee, native card bar and HUD use the same duration.
+    const rate = world.rules.zombie_cooldown_rate;
     world.zombies.push({
       kind: 'zombie', id: row.zombie_id, type: row.zombie_id, name: row.name_zh || row.zombie_id,
-      cost: num(row.brain_cost, 50), cooldown: num(row.cooldown_s, 5), unlock: num(row.unlock_s, 0),
+      cost: num(row.brain_cost, 50), cooldown: num(row.cooldown_s, 5) / (rate > 0 ? rate : 1), unlock: num(row.unlock_s, 0),
       order: num(row.order, 99), enabled: num(row.enabled, 1) !== 0, currency: 'brain',
     });
   }

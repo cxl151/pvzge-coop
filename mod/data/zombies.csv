@@ -1,6 +1,7 @@
 # 僵尸方可放置的僵尸。每个世界只能用本世界的行。
 # zombie_id 必须是游戏内的僵尸类型名（已用探测器导出的游戏僵尸列表 docs/game-ids.json 核对）；游戏里不存在的 id 会在加载时自动禁用并在日志里提示。
-# brain_cost: 脑子；cooldown_s: 放置后冷却秒数；unlock_s: 开局多少秒后才能使用；order: 卡栏顺序；enabled: 0 = 不出现
+# brain_cost 为脑子费用。cooldown_s 为基础冷却秒数，实际冷却需除以 rules.csv 中的 zombie_cooldown_rate。
+# unlock_s 为开局后解锁秒数。order 为卡栏顺序。enabled 为 0 时不出现。
 world,zombie_id,name_zh,brain_cost,cooldown_s,unlock_s,order,enabled
 egypt,mummy,木乃伊僵尸,50,5,0,1,1
 egypt,mummy_flag,旗帜木乃伊,60,8,0,2,1
