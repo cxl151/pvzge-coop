@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.5.6**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.5.7**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -61,7 +61,7 @@
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower'`、攻击者生命 ID `source`、`position: [lane, boardX]`。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
 | `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
-| `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
+| `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
 
 ### 放置坐标、回执和经济字段
@@ -115,8 +115,9 @@ type EntityTuple = [
 | `scannedPlants` | `boolean` | 为 `false` 时保留未读到的植物。完整扫描先移除缺失的旧生命，再生成补种植物。 |
 | `deaths` | `removed[]` | 最近 1 秒的植物和僵尸死亡，最多 96 条，按生命 ID 去重补播。 |
 | `projectiles` | `[id, type, lane, x, y, angle, scaleX, scaleY, animation, hit?][]` | 相对同行首格中心的横向格数和向上行高。命中帧的 `hit` 为真，播放粒子后回收。空数组表示当前没有子弹。 |
+| `sounds` | `[id, key, volume, speed][]`，可省略 | 每份快照最多 32 条新音效，另附上一批，合计最多 64 条。`id` 在本局递增，`key` 为本机已加载的 `AudioClip` UUID 或原生音效列表中的植物、僵尸受击音效名。按相对音量和速度播放，按序号去重。资源未就绪时最多等待 0.25 秒，基准快照不补播。 |
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
-| `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖格子时追加 `true`，允许植物索敌并隐藏副本雾层。省略时恢复遮蔽。空数组撤去全部覆盖。 |
+| `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
 | `sceneItems.recentVisuals` | 带 `frame`、`at` 和 `replayUntil` 的 `item` 消息数组 | 海盗炮的飞行消息保留至落地（0.8 秒），命中消息保留 1 秒。按原帧号去重，补播时沿用对局时钟。 |
 | `mowers` | `boolean[] \| null`，通常 5 项 | `true` 表示该行仍有待命小推车。`false` 表示没有待命车，可能已发车或退场。 |
@@ -165,9 +166,10 @@ type EntityTuple = [
 | `watchMowers(fn)`、`replicaMowers()` | 植物方回调 `fn(zombieId, position, mowerFrame, direction)`，监听对象含 `snapshot()` 与 `close()`。副本用 `sync(available, frames)`、`impact(lane, frame)`、`tick(dt)`、`close()`。 |
 | `watchSunDrops()`、`mirrorSunDrops()` | 原生草坪返回 `snapshot()` 与 `close()`。副本返回 `sync(frames)`、`tick(dt)` 与 `close()`。从原生 `Droppings` 读层级，通过 `NodePools` 生成和回收阳光。 |
 | `setFogColumns(columns)`、`fogSnapshot()`、`syncFog(tiles)` | 通过 `Square` 读写具有 `PvPSceneFog` 标记的原生迷雾格。 |
-| `watchFogTargets()`、`lightenReplicaFog()` | 前者过滤植物基类与子类的普通索敌结果，后者降低僵尸方雾层浓度。成功时返回清理函数。雾层接口不可用时后者返回 `undefined`，副本在下次有雾的快照重试。 |
+| `watchFogTargets()`、`lightenReplicaFog()` | 前者从普通索敌结果中过滤掉目标所在行第一格有效迷雾及其右侧的僵尸，后者降低僵尸方雾层浓度。成功时返回清理函数。雾层接口不可用时后者返回 `undefined`，副本在下次有雾的快照重试。 |
 | `trackReplicaPlant(id)`、`syncPlantAnimation(id, animation, playbackScale)` | 植物副本生成时立即抑制本地攻击。跟踪句柄提供 `speed(rate)` 和 `close()`。动作回放独立于本地攻击抑制。 |
 | `watchProjectiles()`、`mirrorProjectiles()` | 前者采集原生子弹和命中位置，后者用原生骨骼显示并插值，结束时调用 `close()`。 |
+| `watchBattleSounds()`、`mirrorBattleSounds()` | 前者通过 `watchPlant(id)` 监听植物的原生回调，`snapshot(baseline)` 返回混音器实际播放的战斗音效。植物移除时撤销监听，对局结束时调用 `close()`。后者通过 `sync(sounds, at, baseline)` 跟随快照回放，使用本机音量。 |
 | `spawnDinosaur(type, lane)` | 用原生 `DinosaurEnum` 和 `dinosaurs.createDinosaurByID`。异步返回是否得到有效原生节点。 |
 | `hasPlantInCell(lane, col)`、`moveZombieInLane(id, lane, col)` | 检查原生植物或排队中的种植。设置原生僵尸世界坐标，调用 `judgeInLnC()` 刷新所在格。 |
 | `spawnGravestones(cells, type)`、`raiseDead(type, zombies)`、`listTombs(type)` | 调用原生生成墓碑和格子物件出怪的波次动作。墓碑查询直接访问 `GridItemPool`，用途包括核对原生结果和补齐快照。 |

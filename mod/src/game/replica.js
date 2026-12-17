@@ -78,6 +78,7 @@ export class Replica {
     this.sunDrops = null;
     try { this.projectiles?.close?.(); } catch (e) { this.log('projectile cleanup: ' + e.message); }
     this.projectiles = null;
+    this.sounds = null;
     for (const command of this.waiting.values()) {
       clearTimeout(command.timer);
       command.resolve?.({ ok: false, reason: 'match-over' });
@@ -416,6 +417,10 @@ export class Replica {
       } catch (e) { this.log('projectile mirror: ' + e.message); }
     }
     const now = this.now();
+    try {
+      if (Array.isArray(msg.sounds)) this.sounds ??= this.engine?.mirrorBattleSounds?.();
+      this.sounds?.sync(msg.sounds, msg.at ?? now / 1000, msg.baseline || this.pause.held);
+    } catch (e) { this.log('sound mirror: ' + e.message); }
     const present = msg.entities ?? decodeEntities(msg);
     // Retire missing plants before spawning replacements. A complete scan may
     // contain multiple valid layers on a tile. Never deduplicate by coordinates.

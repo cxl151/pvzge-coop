@@ -54,6 +54,8 @@ export class NativeLawn {
     try { ctx.player.setSun(this.world.rules.sun_start); } catch (e) { this.log('setSun failed: ' + e.message); }
     this.releasePlantStart = this.engine.holdPlantStart?.();
     this.send({ k: M.NATIVE, event: 'ready', botLawn: this.botLawn });
+    try { this.sounds = this.engine.watchBattleSounds?.(); }
+    catch (e) { this.log('sound watch: ' + e.message); }
     this.offs.push(ctx.clock.onTick(tick => this.tick(tick)));
     this.offs.push(ctx.runtime.setInterval(() => this.sendSnapshot(), SNAPSHOT_MS));
     for (const kind of SYNC_KINDS.filter(kind => kind !== 'zombie')) {
@@ -191,6 +193,8 @@ export class NativeLawn {
       this.plantIds.set(raw, life.id);
     }
     // The first observation can be a snapshot, or precede creation of the armature.
+    try { life.offSound ??= this.sounds?.watchPlant(raw); }
+    catch (e) { this.log('plant sound watch: ' + e.message); }
     if (!life.unwatch) {
       try {
         life.unwatch = this.engine.watchPlantAnimation?.(raw, animation => {
@@ -206,6 +210,7 @@ export class NativeLawn {
     if (!life) return;
     this.known.delete(raw);
     try { life.unwatch?.(); } catch {}
+    try { life.offSound?.(); } catch (e) { this.log('plant sound cleanup: ' + e.message); }
     if (this.running) this.reportDeath({ id: life.id, ...details });
   }
 
@@ -403,6 +408,8 @@ export class NativeLawn {
 
   sendSnapshot(baseline = false) {
     if (!this.running) return;
+    try { this.sounds ??= this.engine.watchBattleSounds?.(); }
+    catch (e) { this.log('sound watch: ' + e.message); }
     const ents = [];
     const seenZombies = new Set();
     const seenPlants = new Set();
@@ -476,7 +483,10 @@ export class NativeLawn {
       this.projectiles ??= this.engine.watchProjectiles?.();
       projectiles = this.projectiles?.snapshot();
     } catch (e) { this.log('projectile snapshot: ' + e.message); }
-    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems: this.items.snapshot(), projectiles,
+    let sounds;
+    try { sounds = this.sounds?.snapshot(baseline || !this.ready || this.pause.held); }
+    catch (e) { this.log('sound snapshot: ' + e.message); }
+    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems: this.items.snapshot(), projectiles, sounds,
       ...(this.world.rules.lawnmower ? { mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot() } : {}),
       ...(sunDrops ? { sunDrops } : {}) });
   }
@@ -510,6 +520,8 @@ export class NativeLawn {
     this.sunDrops = null;
     try { this.projectiles?.close?.(); } catch (e) { this.log('projectile cleanup: ' + e.message); }
     this.projectiles = null;
+    try { this.sounds?.close(); } catch (e) { this.log('sound cleanup: ' + e.message); }
+    this.sounds = null;
     for (const off of this.offs.splice(0)) { try { off(); } catch {} }
   }
 }
