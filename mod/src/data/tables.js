@@ -96,6 +96,11 @@ export function buildTables(texts) {
   for (const world of worlds) {
     world.zombies.sort((a, b) => a.order - b.order);
     world.items.sort((a, b) => a.order - b.order);
+    if (world.items.some(i => i.handler === 'rift')) {
+      // Keep references so validateAgainstGame can still disable unknown types.
+      // The host helper only needs this world's own cards in its serialized rules.
+      Object.defineProperty(world, 'riftPool', { value: worlds.filter(w => w.enabled).flatMap(w => w.zombies) });
+    }
     if (world.items.length && !world.resource) warnings.push(`${world.id}: 配置了场景道具但没有场景资源`);
   }
   return { worlds, byId, warnings, world: id => byId.get(id) || null };

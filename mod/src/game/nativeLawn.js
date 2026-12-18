@@ -23,6 +23,7 @@ export class NativeLawn {
     this.ready = false;
     this.time = 0;
     this.items = new SceneItems({ ctx, engine, world, log, visual: v => this.emitVisual(v),
+      spawnZombie: (type, lane, col, rift) => this.spawnZombie(type, lane, col, rift),
       moved: handles => this.announceMove(handles), now: () => this.time });
     this.commands = new Map();
     this.sequence = 0;
@@ -108,7 +109,10 @@ export class NativeLawn {
   tick(tick) {
     if (!this.running || !this.ready) return;
     this.pause.sample(tick.paused);
-    if (!this.pause.held && tick.deltaSeconds > 0) this.time += tick.deltaSeconds;
+    if (!this.pause.held && tick.deltaSeconds > 0) {
+      this.time += tick.deltaSeconds;
+      this.items.modern?.tick();
+    }
   }
 
   emitVisual(v, local = true) {
@@ -253,14 +257,15 @@ export class NativeLawn {
     if (plant?.kind !== 'plant' && !this.plantIds.has(before?.id)) return;
     if (ev.target?.signal?.aborted && plant?.signal && !plant.signal.aborted) return;
     this.onEntity({ type: 'removed', previous: before, handle: ev.target }, 'plant');
-    if (isPotion(before.codename)) return;
+    // The cannon reports confirmed hits after elimination, including dependent layers.
+    if (isPotion(before.codename) || this.items.cannonImpact.has(before.id)) return;
     const sourceTeam = ev.source && (ev.source.team || (typeof ev.source.snapshot === 'function' ? ev.source.snapshot().team : null));
     if (sourceTeam && sourceTeam !== 'zombie') return;
     this.reportPlantKill(before);
   }
 
-  reportPlantKill({ id, codename }) {
-    this.send({ k: M.NATIVE, event: 'plantKilled', id: this.plantIds.get(id), cost: plantSunCost(this.ctx.plants, codename) });
+  reportPlantKill({ id, codename }, cost = plantSunCost(this.ctx.plants, codename)) {
+    this.send({ k: M.NATIVE, event: 'plantKilled', id: this.plantIds.get(id), cost });
   }
 
   queueDeath(rawId, life) {
@@ -317,10 +322,13 @@ export class NativeLawn {
       this.log('command failed: ' + e.message);
       result = { ok: false, reason: 'spawn-failed' };
     }
-    // GP-Next eliminate() can remove the plant without emitting watchDeath.
-    for (const plant of result.eliminated || []) {
-      this.reportPlantKill(plant);
-      this.forgetEntity(plant.id);
+    if (card.handler === 'bombardment') {
+      this.items.cannonImpact.clear();
+      // A zero reward still credits the kill and consumes its lifetime at the referee.
+      for (const plant of result.eliminated || []) {
+        this.reportPlantKill(plant, 0);
+        this.forgetEntity(plant.id);
+      }
     }
     if (result.ok && result.visual) this.emitVisual(result.visual, false);
     if (result.ok && result.snapshot) {
@@ -330,9 +338,10 @@ export class NativeLawn {
   }
 
   // Off-board columns (9, 10) are accepted from the UI but spawn on the back line.
-  async spawnZombie(type, lane, col) {
+  async spawnZombie(type, lane, col, rift = false) {
     const c = Math.min(col, NATIVE_MAX_COL, MAX_SPAWN_COL);
-    const native = await this.engine.spawnZombieAt?.(type, lane, c);
+    const native = await this.engine.spawnZombieAt?.(type, lane, c, rift);
+    if (!this.running) return { ok: false, reason: 'match-over' };
     if (native != null) {
       const main = native[0];
       if (!main) return { ok: false, reason: 'spawn-failed' };
