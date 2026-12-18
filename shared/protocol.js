@@ -1,6 +1,6 @@
 // Shared by the mod, the helper and the bot peer. Keep it dependency-free.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const APP_ID = 'pvzge-pvp';
 
 export const HELPER_PORT = 47800;        // 127.0.0.1, mod <-> helper (HTTP + WebSocket)
@@ -20,6 +20,13 @@ export const plantLifeId = sequence => `p:${sequence}`;
 export const isPlantLife = id => typeof id === 'string' && id.startsWith('p:');
 export const isForfeit = msg => msg?.k === M.CMD && (msg.op === 'left' || msg.op === 'surrender');
 
+// A temporary room has a 192-bit random invitation. There is no user-supplied URL.
+export function parseInvite(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^PVZ1\.([A-Za-z0-9_-]{32})$/.exec(value.trim());
+  return match ? { key: match[1] } : null;
+}
+
 // Control messages between the mod and its local helper ({ t: <type>, ... }).
 export const C = Object.freeze({
   // mod -> helper
@@ -32,7 +39,7 @@ export const C = Object.freeze({
   LEAVE: 'leave',
   // helper -> mod
   WELCOME: 'welcome',        // { helperVersion, protocol, transports, addresses }
-  HOSTING: 'hosting',        // { port, addresses, roomId }
+  HOSTING: 'hosting',        // LAN { port, addresses, roomId } or internet { transport, invite, roomId }
   ROOMS: 'rooms',            // { rooms: [{ id, name, hostName, address, port, players, meta }] }
   PEER_OPEN: 'peerOpen',     // { role: 'host'|'guest', remote }
   PEER: 'peer',              // { data }
@@ -51,13 +58,13 @@ export const M = Object.freeze({
   START: 'start',            // room host -> guest: { matchId, world, hostSide }
   NATIVE: 'native',          // both clients -> host helper: native lifecycle observations
   LOADOUT: 'loadout',        // zombie chooser -> referee: { zombies: [id], items: [id] }
-  BEGIN: 'begin',            // referee -> both: both sides ready, match clock starts
+  BEGIN: 'begin',            // referee -> both: shared clock, private zombie economy
   CMD: 'cmd',                // player -> referee: { seq, op, id, lane, col, option? }
   EXECUTE: 'execute',        // referee -> native lawn: approved command
   EXECUTED: 'executed',      // native lawn -> referee: { seq, ok, reason }
   RESYNC: 'resync',          // referee -> native lawn: request a fresh baseline
   PAUSE: 'pause',            // referee -> peer: { paused }
-  ACK: 'ack',                // referee -> player: { seq, ok, reason, econ }
+  ACK: 'ack',                // referee -> zombie only: { seq, ok, reason, econ }
   // The native lawn reports observations. The referee sequences and sends them to both clients.
   SPAWNED: 'spawned',        // { e: EntityTuple }
   ANIMATION: 'animation',    // { id, animation }
@@ -77,6 +84,14 @@ export const MATCH_KINDS = new Set([M.NATIVE, M.LOADOUT, M.BEGIN, M.CMD, M.EXECU
 
 export const SIDES = Object.freeze({ PLANT: 'plant', ZOMBIE: 'zombie' });
 export const otherSide = side => (side === SIDES.PLANT ? SIDES.ZOMBIE : SIDES.PLANT);
+
+// The plant player needs the match clock, never the zombie player's wallet.
+export const matchClock = ({ t, timeLeft, testMode }) => ({ t, timeLeft, testMode });
+export function plantResult(result) {
+  if (!result?.stats) return result;
+  const { zombiesPlaced, itemsUsed, plantsKilled } = result.stats;
+  return { ...result, stats: { zombiesPlaced, itemsUsed, plantsKilled } };
+}
 
 // SNAP may include sunDrops: [id, column, lane, height in lane units, value, native mode, [scaleX, scaleY]?][].
 // Compact entity encoding used in SPAWNED / SNAP:

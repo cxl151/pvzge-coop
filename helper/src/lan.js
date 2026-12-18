@@ -4,6 +4,7 @@ import dgram from 'node:dgram';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { hostInternet, internetJoinError, joinInternet } from './internet.js';
 import {
   APP_ID, PROTOCOL_VERSION, DISCOVERY_PORT, PEER_PORT, MULTICAST_GROUP,
   ANNOUNCE_INTERVAL_MS, ROOM_EXPIRE_MS, PEER_HEARTBEAT_MS, PEER_TIMEOUT_MS,
@@ -35,11 +36,12 @@ function broadcastOf(address, netmask) {
 }
 
 export class LanTransport extends EventEmitter {
-  constructor({ discoveryPort = DISCOVERY_PORT, peerPort = PEER_PORT, log = () => {} } = {}) {
+  constructor({ discoveryPort = DISCOVERY_PORT, peerPort = PEER_PORT, log = () => {}, relayRequest } = {}) {
     super();
     this.discoveryPort = discoveryPort;
     this.peerPort = peerPort;
     this.log = log;
+    this.relayRequest = relayRequest;
     this.rooms = new Map();          // id -> room
     this.interfaces = [];
     this.searching = false;
@@ -181,7 +183,7 @@ export class LanTransport extends EventEmitter {
   }
 
   announce(replyTo) {
-    if (!this.room || this.closed) return;
+    if (!this.room || this.internet || this.closed) return;
     const payload = Buffer.from(JSON.stringify({
       app: APP_ID, protocol: PROTOCOL_VERSION, id: this.room.id, name: this.room.name,
       hostName: this.room.hostName, port: this.peerPort, players: this.peer ? 2 : 1, meta: this.room.meta,
@@ -191,34 +193,63 @@ export class LanTransport extends EventEmitter {
   }
 
   // ---------- hosting ----------
-  async host({ name, hostName, meta }) {
-    if (this.peer) throw Object.assign(new Error('already connected'), { code: 'busy' });
-    await this.startDiscovery();
+  async host({ name, hostName, meta, transport = 'lan' }) {
+    if (this.peer || this.connecting) throw Object.assign(new Error('already connected'), { code: 'busy' });
     if (this.closed) throw new Error('transport closed');
     this.stopHosting();
-    const server = new WebSocketServer({ port: this.peerPort, maxPayload: 1 << 20 });
-    await new Promise((resolve, reject) => {
-      server.once('listening', resolve);
-      server.once('error', e => reject(Object.assign(new Error(e.message), { code: e.code === 'EADDRINUSE' ? 'port-in-use' : 'listen' })));
-    });
-    if (this.closed) { server.close(); throw new Error('transport closed'); }
-    server.on('connection', (ws, req) => {
-      if (this.peer) { ws.close(4001, 'room full'); return; }
-      this.attachPeer(ws, 'host', req.socket.remoteAddress);
-    });
-    this.server = server;
-    this.room = { id: randomUUID(), name: name || '房间', hostName: hostName || os.hostname(), meta: meta || {} };
-    this.announceTimer = setInterval(() => this.announce(), ANNOUNCE_INTERVAL_MS);
-    this.announce();
-    this.log('hosting room', this.room.name, 'on tcp', this.peerPort);
-    return this.hostingInfo();
+    const controller = this.hostController = new AbortController();
+    const { signal } = controller;
+    const internet = this.internet = transport === 'internet';
+    const accept = (ws, remote) => {
+      if (signal.aborted || this.peer) { ws.close(4001, 'room full'); return; }
+      this.attachPeer(ws, 'host', remote);
+    };
+    try {
+      if (internet) {
+        const invite = await hostInternet(signal, ws => accept(ws, 'internet'), message => {
+          if (signal.aborted) return;
+          this.peer?.terminate();
+          this.stopHosting();
+          this.emit('error', { code: 'relay-closed', message });
+        }, this.relayRequest);
+        if (signal.aborted) return;
+        this.invite = invite;
+      } else {
+        await this.startDiscovery();
+        if (signal.aborted) return;
+        const server = this.server = new WebSocketServer({ port: this.peerPort, maxPayload: 1 << 20 });
+        await new Promise((resolve, reject) => {
+          server.once('listening', resolve);
+          server.once('close', resolve);
+          server.once('error', e => reject(Object.assign(new Error(e.message), { code: e.code === 'EADDRINUSE' ? 'port-in-use' : 'listen' })));
+        });
+        if (signal.aborted) return;
+        server.on('connection', (ws, req) => accept(ws, req.socket.remoteAddress));
+      }
+      this.room = { id: randomUUID(), name: name || '房间', hostName: hostName || os.hostname(), meta: meta || {} };
+      if (!internet) {
+        this.announceTimer = setInterval(() => this.announce(), ANNOUNCE_INTERVAL_MS);
+        this.announce();
+      }
+      this.log('hosting room', transport);
+      return this.hostingInfo();
+    } catch (e) {
+      if (signal.aborted) return;
+      this.stopHosting();
+      throw e;
+    }
   }
 
   hostingInfo() {
+    if (this.internet) return { transport: 'internet', roomId: this.room.id, invite: this.invite };
     return { port: this.peerPort, roomId: this.room.id, addresses: this.interfaces.map(i => i.address) };
   }
 
   stopHosting() {
+    this.hostController?.abort();
+    this.hostController = null;
+    this.invite = null;
+    this.internet = false;
     clearInterval(this.announceTimer);
     this.announceTimer = null;
     this.room = null;
@@ -226,17 +257,26 @@ export class LanTransport extends EventEmitter {
   }
 
   // ---------- joining ----------
-  join({ address, port }) {
-    if (this.peer) return Promise.reject(Object.assign(new Error('already connected'), { code: 'busy' }));
+  join({ address, port, transport = 'lan' }) {
+    if (this.closed || this.peer || this.room || this.hostController) return Promise.reject(Object.assign(new Error('already connected'), { code: 'busy' }));
+    if (this.connecting) return Promise.resolve();
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`ws://${address}:${port || this.peerPort}`, { handshakeTimeout: 4000, maxPayload: 1 << 20 });
-      const fail = e => reject(Object.assign(new Error(e.message || String(e)), { code: 'connect' }));
+      const internet = transport === 'internet';
+      const ws = this.connecting = internet ? joinInternet(address, this.relayRequest)
+        : new WebSocket(`ws://${address}:${port || this.peerPort}`, { handshakeTimeout: 4000, maxPayload: 1 << 20 });
+      const fail = e => {
+        if (this.connecting !== ws) return resolve();
+        this.connecting = null;
+        reject(internet ? internetJoinError(e) : Object.assign(new Error(e.message), { code: 'connect' }));
+      };
       ws.once('error', fail);
-      ws.once('unexpected-response', (_, res) => fail(new Error('HTTP ' + res.statusCode)));
       ws.once('open', () => {
+        if (this.connecting !== ws) { ws.terminate(); return resolve(); }
+        this.connecting = null;
         ws.off('error', fail);
-        this.attachPeer(ws, 'guest', address);
-        resolve({ remote: address });
+        const remote = internet ? 'internet' : address;
+        this.attachPeer(ws, 'guest', remote);
+        resolve({ remote });
       });
     });
   }
@@ -275,6 +315,9 @@ export class LanTransport extends EventEmitter {
   }
 
   leave() {
+    const pending = this.connecting;
+    this.connecting = null;
+    pending?.terminate();
     if (this.peer) { const ws = this.peer; this.peer = null; this.peerRole = null; try { ws.close(1000, 'leave'); } catch {} }
     this.stopHosting();
   }

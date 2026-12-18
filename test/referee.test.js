@@ -6,7 +6,7 @@ import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { NativeLawn } from '../mod/src/game/nativeLawn.js';
 import { Replica } from '../mod/src/game/replica.js';
-import { M } from '../shared/protocol.js';
+import { M, plantResult } from '../shared/protocol.js';
 import { fakeGame, flush } from './fakeGame.js';
 
 test('same-named single-shot plant actions restart once per action id', t => {
@@ -58,7 +58,7 @@ test('offline host exit settles immediately, stops timers and replays the verdic
   assert.equal(zombie.at(-1).reason, 'left');
   assert.equal(plant.length, 0);
   ref.resume();
-  assert.deepEqual(plant.at(-1), zombie.at(-1));
+  assert.deepEqual(plant.at(-1), plantResult(zombie.at(-1)));
 });
 
 test('unknown deaths, repeated local reports and malformed replay timestamps are ignored', t => {
@@ -176,11 +176,11 @@ test('the host referee owns the clock, card validation, refunds, retries and fin
   ref.tick(.5);
   fromPlant({ k: M.CMD, op: 'surrender', winner: 'plant' });
   fromZombie({ k: M.CMD, op: 'surrender' });
-  assert.deepEqual(plant.at(-1), zombie.at(-1));
+  assert.deepEqual(plant.at(-1), plantResult(zombie.at(-1)));
   assert.equal(plant.at(-1).winner, 'zombie');
   assert.equal(plant.filter(p => p.k === M.END).length, 1);
   ref.resume();
-  assert.deepEqual(plant.at(-1), zombie.at(-1));
+  assert.deepEqual(plant.at(-1), plantResult(zombie.at(-1)));
   assert.equal(plant.at(-1).reason, 'surrender');
 });
 

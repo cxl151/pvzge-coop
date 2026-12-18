@@ -2,12 +2,13 @@
 import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
-import { cannonEffectCells, cannonFlightProgress, effectClock, MAX_FOG_COLUMNS } from '../game/items.js';
+import { cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, MAX_FOG_COLUMNS } from '../game/items.js';
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  goldRush: `金矿热潮 · 每行召唤 2 只淘金僵尸，${GOLD_RUSH_DELAY} 秒后鸡贼僵尸和骑牛小鬼各自随机选 3 行，每行 1 只`,
   chiHole: '时空黑洞 · 将五行植物向右吸两列，越过右边界的植物会被吞噬',
   weaponRack: '武器架 · 在第 5–9 列随机选三个空格，每架独立随机一种装备',
   rift: `时空裂缝 · 后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
@@ -190,8 +191,7 @@ export class Hud {
     }
     const total = w?.rules.match_s || 480;
     const left = econ ? econ.timeLeft : total;
-    const foe = !this.isZombie && econ ? `<div class="foe">僵尸方 🧠 ${econ.brains}（+${econ.rate}/秒）${w?.resource ? ` · ${esc(w.resource.icon)} ${econ.energy}` : ''}</div>` : '';
-    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${s.testMode ? '<div class="foe">测试模式</div>' : foe}</div>`;
+    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
     const waiting = !this.isZombie && s.zombieReady === false ? '<div class="hint">等待僵尸方选卡…计时尚未开始</div>' : '';
     const bot = this.isZombie && s.botLawn ? '<div class="bot-lawn">植物方是简化机器人，原版特殊能力需在真实对局中测试</div>' : '';
     return timer + corner + lost + waiting + bot;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pvp-helper: local bridge between the PvP mod (running inside the game's WebView) and the network.
-//   mod  <-- ws://127.0.0.1:47800 -->  helper  <-- LAN (UDP discovery + WebSocket) -->  other helper
+//   mod  <-- file bridge or loopback WebSocket -->  helper  <-- LAN or encrypted relay -->  other helper
 // The desktop game's CSP blocks 127.0.0.1, so it talks to the helper through a file mailbox instead
 // (%APPDATA%/com.pvzge.game/gp-next/mod-data/pvzge.pvp/bridge, see bridge.js).
 // Options: --mod-port 47800 --peer-port 47802 --discovery-port 47801 --allow-origin <origin>
@@ -17,7 +17,7 @@ import {
   PROTOCOL_VERSION, HELPER_PORT, PEER_PORT, DISCOVERY_PORT, C, M, MATCH_KINDS, SIDES, otherSide, decode, encode,
 } from '../../shared/protocol.js';
 
-export const HELPER_VERSION = '0.3.3';
+export const HELPER_VERSION = '0.4.0';
 
 export function parseArgs(argv) {
   const opts = { modPort: HELPER_PORT, peerPort: PEER_PORT, discoveryPort: DISCOVERY_PORT, allowOrigins: [], quiet: false, dumpDir: 'probe-dumps', bridge: true, bridgeDir: null };
@@ -53,7 +53,7 @@ export function originAllowed(origin, extra = []) {
 export function startHelper(opts = {}) {
   opts = { ...parseArgs([]), bridge: false, ...opts };
   const log = opts.quiet ? () => {} : (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-  const lan = new LanTransport({ discoveryPort: opts.discoveryPort, peerPort: opts.peerPort, log });
+  const lan = new LanTransport({ discoveryPort: opts.discoveryPort, peerPort: opts.peerPort, log, relayRequest: opts.relayRequest });
   // The single connected mod: a WebSocket (browser builds, tests, bot) or the file bridge (desktop game,
   // whose CSP blocks 127.0.0.1). Both are { kind, send(text), alive() }.
   let client = null;
@@ -201,7 +201,7 @@ export function startHelper(opts = {}) {
         await lan.startDiscovery();
         if (client !== endpoint || endpoint.protocol !== PROTOCOL_VERSION) return;
         toMod({ t: C.WELCOME, helperVersion: HELPER_VERSION, protocol: PROTOCOL_VERSION,
-          transports: { lan: true, steam: SteamTransport.available() }, addresses: localIPv4().map(i => i.address) });
+          transports: { lan: true, internet: true, steam: SteamTransport.available() }, addresses: localIPv4().map(i => i.address) });
         toMod({ t: C.ROOMS, rooms: lan.listRooms() });
         if (lan.peer) toMod({ t: C.PEER_OPEN, role: lan.peerRole, remote: null, resumed: true });
         return;
@@ -212,10 +212,11 @@ export function startHelper(opts = {}) {
         toMod({ t: C.ROOMS, rooms: lan.listRooms() });
         return;
       case C.HOST: {
-        requireLan(msg);
+        requireTransport(msg);
         const r = msg.room || {};
-        const info = await lan.host({ name: String(r.name || '').slice(0, 40), hostName: String(r.hostName || '').slice(0, 24), meta: r.meta });
-        toMod({ t: C.HOSTING, ...info });
+        const info = await lan.host({ transport: msg.transport, name: String(r.name || '').slice(0, 40),
+          hostName: String(r.hostName || '').slice(0, 24), meta: r.meta });
+        if (info) toMod({ t: C.HOSTING, ...info });
         return;
       }
       case C.UNHOST:
@@ -223,9 +224,10 @@ export function startHelper(opts = {}) {
         lan.stopHosting();
         return;
       case C.JOIN: {
-        requireLan(msg);
+        requireTransport(msg);
         const address = String(msg.address || '').trim();
-        if (!/^[\w.\-:[\]]+$/.test(address)) throw Object.assign(new Error('bad address'), { code: 'bad-address' });
+        if (msg.transport === 'internet') return lan.join({ transport: 'internet', address });
+        if (/^PVZ1\./i.test(address) || !/^[\w.\-:[\]]+$/.test(address)) throw Object.assign(new Error('bad address'), { code: 'bad-address' });
         await lan.join({ address, port: Number(msg.port) || opts.peerPort });
         return;
       }
@@ -250,8 +252,8 @@ export function startHelper(opts = {}) {
         throw Object.assign(new Error('unknown message ' + msg.t), { code: 'unknown' });
     }
   }
-  function requireLan(msg) {
-    if (msg.transport && msg.transport !== 'lan') throw Object.assign(new Error('transport not available: ' + msg.transport), { code: 'transport' });
+  function requireTransport(msg) {
+    if (msg.transport && !['lan', 'internet'].includes(msg.transport)) throw Object.assign(new Error('transport not available: ' + msg.transport), { code: 'transport' });
   }
 
   const ready = new Promise((resolve, reject) => {

@@ -13,6 +13,9 @@ export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
+export const GOLD_RUSH_DELAY = 15;
+export const GOLD_RUSH_TYPES = { miner: 'prospector', farmer: 'chicken_farmer', rider: 'west_bullrider' };
+const ALL_LANES = Array.from({ length: LANES }, (_, lane) => lane);
 const RACK_COUNT = 3;
 const CANNON_MAX_TARGETS = 3;
 export const CANNON_FLIGHT_SECONDS = 0.8;
@@ -63,6 +66,7 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['goldRush', { use: items => items.goldRush() }],
   ['chiHole', {
     use: items => items.chiHole(),
     visual: (engine, v, textures, elapsed) => engine.placeChiHole?.(true, Math.max(0, elapsed?.() ?? 0)) ?? false,
@@ -142,6 +146,7 @@ export class SceneItems {
       ctx.spawns.spawn({ kind: 'zombie', type, at: { laneIndex, columnIndex } }));
     this.now = now;
     this.lifetime = new AbortController();
+    this.goldRushWaves = [];
     this.storms = new Map();
     this.recentVisuals = new Map();
     this.cannonImpact = new Set();
@@ -174,9 +179,44 @@ export class SceneItems {
   close() {
     this.lifetime.abort();
     this.modern?.close();
+    this.goldRushWaves.length = 0;
     this.storms.clear();
     this.recentVisuals.clear();
     this.cannonImpact.clear();
+  }
+
+  tick() {
+    this.modern?.tick();
+    // Only running lawn time advances these waves, including across a reconnect.
+    while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
+      this.goldRushWaves.shift();
+      for (const type of [GOLD_RUSH_TYPES.farmer, GOLD_RUSH_TYPES.rider]) {
+        for (const lane of this.pick(ALL_LANES, 3)) this.summonGoldRush(type, lane);
+      }
+    }
+  }
+
+  async goldRush() {
+    const due = this.now() + GOLD_RUSH_DELAY;
+    const results = await Promise.all(ALL_LANES.flatMap(lane => [
+      this.summonGoldRush(GOLD_RUSH_TYPES.miner, lane),
+      this.summonGoldRush(GOLD_RUSH_TYPES.miner, lane),
+    ]));
+    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
+    if (!results.some(Boolean)) return { ok: false, reason: 'spawn-failed' };
+    // Acknowledge the cast now so another use can have its own second wave.
+    this.goldRushWaves.push(due);
+    return { ok: true };
+  }
+
+  async summonGoldRush(type, lane) {
+    if (this.lifetime.signal.aborted) return false;
+    try {
+      const result = await this.spawnZombie(type, lane, BACK_LINE);
+      if (result.ok) return true;
+      this.log(`gold rush ${type} in lane ${lane}: ${result.reason}`);
+    } catch (e) { this.log(`gold rush ${type} in lane ${lane}: ${e.message}`); }
+    return false;
   }
 
   async waitForEffect(seconds, fallbackMs = seconds * 1000) {

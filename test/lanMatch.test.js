@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import WebSocket from 'ws';
 import { startHelper } from '../helper/src/index.js';
 import { Referee } from '../helper/src/referee.js';
+import { fakeRelay } from './fakeRelay.js';
 import { HelperClient } from '../mod/src/net/helperClient.js';
 import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
@@ -22,8 +23,8 @@ async function until(predicate, description) {
   }
 }
 
-async function player(t, modPort, peerPort) {
-  const helper = startHelper({ modPort, peerPort, discoveryPort: 47961, quiet: true });
+async function player(t, modPort, peerPort, options = {}) {
+  const helper = startHelper({ modPort, peerPort, discoveryPort: 47961, quiet: true, ...options });
   await helper.ready;
   const link = new HelperClient({ url: 'ws://127.0.0.1:' + modPort, WebSocketImpl: WebSocket });
   const session = new LobbySession(link, { name: String(modPort), dataHash: 'same', getWorld: tables.world });
@@ -74,9 +75,56 @@ test('real helper sockets, swapped sides, placement, reconnect, death and confir
   assert.equal(host.match.replica.retired.size, 1);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'verdict');
-  assert.deepEqual(host.match.state.result, guest.match.state.result);
+  assert.equal(host.match.state.result.stats.brainsSpent, card.cost);
+  assert.equal(guest.match.state.result.stats.brainsSpent, undefined);
+  assert.equal(guest.session.room.result.stats.brainsSpent, undefined);
+  assert.equal(guest.match.state.econ.brains, undefined);
+  assert.equal(guest.match.state.result.winner, host.match.state.result.winner);
   assert.equal(host.match.state.result.stats.zombiesPlaced, 1);
   assert.equal(host.match.state.result.winner, 'zombie');
+});
+
+test('internet invitation connects two helpers, hides wallets and reconnects with the same invitation', async t => {
+  const relay = await fakeRelay(t);
+  const host = await player(t, 47960, 47962, relay);
+  const guest = await player(t, 47970, 47972, relay);
+  let connections = 0;
+  host.helper.lan.on('peer-open', () => { connections++; });
+  host.session.hostRoom('private', 'internet');
+  await until(() => host.session.room?.hosting?.invite, 'invitation');
+  const { invite } = host.session.room.hosting;
+  assert.equal(host.helper.lan.server, null);
+  assert.equal(host.helper.lan.announceTimer, null);
+  assert.equal(host.session.room.hosting.addresses, undefined);
+  guest.session.joinRoom({ transport: 'internet', address: invite });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'internet hello');
+  assert.equal(guest.session.room.hosting, null);
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.confirmWorld();
+  await until(() => host.match.lawn && guest.match.replica, 'levels');
+  host.game.setState({ running: true });
+  await until(() => guest.match.replica.running && host.match.lawn.ready, 'referee');
+  const card = tables.world('egypt').zombies.find(z => z.id === 'mummy');
+  assert.equal((await guest.match.place(card, 1, 8)).ok, true);
+  assert.equal(guest.match.state.econ.sun, undefined);
+  assert.ok(guest.match.state.econ.brains < 150);
+  guest.helper.lan.peer.terminate();
+  await until(() => connections > 1 && host.session.room.hello && guest.session.room.hello &&
+    !guest.match.replica.waitingForBaseline && !host.match.state.peerLost, 'internet reconnect');
+  assert.deepEqual(Object.keys(host.match.state.econ).sort(), ['t', 'testMode', 'timeLeft']);
+  host.match.surrender();
+  await until(() => guest.match.state.resultConfirmed && host.match.state.resultConfirmed, 'verdict');
+  assert.equal(host.match.state.result.stats.brainsSpent, undefined);
+  assert.equal(guest.match.state.result.stats.brainsSpent, card.cost);
+  host.session.leave();
+  await until(() => !host.helper.lan.invite && !relay.channels.size, 'temporary room removal');
+  assert.equal(new Set(relay.paths).size, 2);
+  assert.ok(!relay.paths.join('').includes(invite.slice(5)));
+  const bytes = Buffer.concat(relay.chunks);
+  assert.ok(bytes.length > 200);
+  for (const plain of ['private', 'brainsSpent', invite.slice(5), 'placeZombie']) assert.equal(bytes.includes(plain), false);
 });
 
 test('modern skills cross the helper sockets, including both portal clicks and the rift summon', async t => {

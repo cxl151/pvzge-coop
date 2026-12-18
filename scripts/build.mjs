@@ -49,7 +49,13 @@ await build({
   banner: { js: "process.env.PVP_HELPER_MAIN='1';" }, define: { 'import.meta.url': '""' }, logLevel: 'error',
 });
 fs.writeFileSync(path.join(helperDir, 'pvp-helper.cmd'), '@echo off\r\ntitle PvZGE PvP 联机助手\r\nnode "%~dp0pvp-helper.cjs" %*\r\npause\r\n');
-tryBuildExe(helperDir);
+const builtExe = tryBuildExe(helperDir);
+if (process.argv.includes('--internet')) {
+  if (!builtExe || process.platform !== 'win32' || process.arch !== 'x64') {
+    throw new Error('The complete Windows package requires x64 Windows and Node with --build-sea support.');
+  }
+  packageInternet();
+}
 
 for (const f of fs.readdirSync(dist)) {
   const p = path.join(dist, f);
@@ -76,11 +82,21 @@ function tryBuildExe(dir) {
   try {
     execFileSync(process.execPath, ['--build-sea', config], { stdio: 'pipe' });
     console.log('pvp-helper.exe built with Node SEA');
+    return true;
   } catch (e) {
     console.log('Node SEA build skipped (' + String(e.stderr || e.message).split('\n')[0] + '); use pvp-helper.cmd');
   } finally {
     fs.rmSync(config, { force: true });
   }
+}
+
+// Only include the files needed for a match, even if dist has older builds.
+function packageInternet() {
+  const files = ['pvzge.pvp.zip', 'pvp-helper/pvp-helper.exe', 'pvp-helper/pvp-helper.cjs', 'pvp-helper/pvp-helper.cmd']
+    .map(name => ({ name, data: fs.readFileSync(path.join(dist, name)) }));
+  files.push({ name: '安装说明.txt', data: fs.readFileSync(rel('docs/安装说明.txt')) });
+  const modVersion = JSON.parse(fs.readFileSync(rel('mod/pack.json'), 'utf8')).version;
+  writeZip(files, path.join(dist, `pvzge-pvp-${modVersion}-Online.zip`));
 }
 
 // ---------- minimal zip writer (deflate) ----------
@@ -93,6 +109,10 @@ function zipDir(dir, out) {
       else files.push({ name: prefix + name, data: fs.readFileSync(full) });
     }
   })(dir, '');
+  writeZip(files, out);
+}
+
+function writeZip(files, out) {
   const chunks = [], central = [];
   let offset = 0;
   for (const f of files) {

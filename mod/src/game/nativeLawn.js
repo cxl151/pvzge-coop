@@ -113,7 +113,7 @@ export class NativeLawn {
     this.pause.sample(tick.paused);
     if (!this.pause.held && tick.deltaSeconds > 0) {
       this.time += tick.deltaSeconds;
-      this.items.modern?.tick();
+      this.items.tick();
     }
   }
 

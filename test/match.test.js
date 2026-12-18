@@ -18,7 +18,7 @@ const game = JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.
 
 test('native seed bank uses an independent visible scene item bar in each world', () => {
   const expected = { dark: ['fog', 'potions'], dino: ['dinosaur'], egypt: ['sandstorm', 'raise_dead'], pirate: ['pirate_cannon'],
-    modern: ['time_rift', 'portal'] };
+    cowboy: ['gold_rush'], modern: ['time_rift', 'portal'] };
   for (const [id, items] of Object.entries(expected)) {
     const world = tables.world(id);
     const html = Hud.prototype.barHtml.call({
@@ -355,8 +355,8 @@ test('the native lawn waits for the referee and ignores raw placement commands',
   s.g.setState({ running: true });
   assert.ok(s.session.sent.some(m => m.k === M.NATIVE && m.event === 'ready'));
   assert.equal(s.match.lawn.ready, false);
-  s.session.emit('match', { k: M.BEGIN, econ: { brains: 130 } });
-  assert.equal(s.match.state.econ.brains, 130);
+  s.session.emit('match', { k: M.BEGIN, econ: { brains: 130, t: 0, timeLeft: 480, testMode: false } });
+  assert.deepEqual(s.match.state.econ, { t: 0, timeLeft: 480, testMode: false });
   const cmd = { seq: 1, id: 'mummy_armor1', lane: 0, col: 8 };
   s.session.emit('match', { k: M.CMD, ...cmd });
   await flush();

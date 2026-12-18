@@ -10,7 +10,7 @@ export class HelperClient extends Emitter {
     this.WebSocketImpl = WebSocketImpl;
     this.socket = null;
     this.status = 'offline';       // offline | connecting | online
-    this.transports = { lan: false, steam: false };
+    this.transports = { lan: false, internet: false, steam: false };
     this.addresses = [];
     this.rooms = [];
     this.peerRole = null;
@@ -93,9 +93,9 @@ export class HelperClient extends Emitter {
   }
 
   discover(on = true) { return this.raw({ t: C.DISCOVER, transport: 'lan', on }); }
-  host(name, meta) { return this.raw({ t: C.HOST, transport: 'lan', room: { name, hostName: this.name, meta } }); }
+  host(name, meta, transport = 'lan') { return this.raw({ t: C.HOST, transport, room: { name, hostName: this.name, meta } }); }
   unhost() { return this.raw({ t: C.UNHOST }); }
-  join(address, port) { return this.raw({ t: C.JOIN, transport: 'lan', address, port }); }
+  join(address, port, transport = 'lan') { return this.raw({ t: C.JOIN, transport, address, port }); }
   sendPeer(data, world) { return this.raw({ t: C.SEND, data, world }); }
   leave() { this.peerRole = null; return this.raw({ t: C.LEAVE }); }
 
