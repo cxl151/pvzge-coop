@@ -7,6 +7,7 @@ import { Referee } from '../helper/src/referee.js';
 import { HelperClient } from '../mod/src/net/helperClient.js';
 import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
+import { Hud } from '../mod/src/ui/hud.js';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { fakeGame, fakeEngine } from './fakeGame.js';
 
@@ -76,6 +77,53 @@ test('real helper sockets, swapped sides, placement, reconnect, death and confir
   assert.deepEqual(host.match.state.result, guest.match.state.result);
   assert.equal(host.match.state.result.stats.zombiesPlaced, 1);
   assert.equal(host.match.state.result.winner, 'zombie');
+});
+
+test('modern skills cross the helper sockets, including both portal clicks and the rift summon', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('modern');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('modern');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'modern levels');
+  host.game.setState({ running: true });
+  await until(() => guest.match.replica.running && host.match.lawn.ready, 'modern begin');
+  const [rift, portal] = tables.world('modern').items;
+  const hud = Object.assign(Object.create(Hud.prototype), {
+    match: guest.match, tables, update() {}, overlay: { toast: message => assert.fail(message) },
+    engine: { screenToCell: (col, lane) => ({ laneIndex: lane, columnIndex: col }) },
+  });
+  guest.match.useItem(portal);
+  await hud.click(4, 0, []);
+  assert.equal(guest.match.selectedId, 'portal');
+  assert.match(hud.barHtml(guest.match.state.econ), /放 B 门/);
+  await hud.click(1, 3, []);
+  assert.equal(guest.match.selectedId, null);
+  host.match.lawn.items.random = () => 0;
+  guest.match.useItem(rift);
+  const mirror = guest.match.replica;
+  await until(() => { guest.game.tick(.2); return mirror.modern?.rifts.length; }, 'rift and paired gates');
+  assert.deepEqual(mirror.modern.portals, [{ group: 1, a: [0, 4], b: [3, 1], left: 30 }]);
+  host.game.tick(6);
+  await until(() => { guest.game.tick(.2); return guest.game.find('zombie', 'mummy').length; }, 'cross-world summon');
+  host.game.tick(.1);
+  host.game.interval();
+  await until(() => { guest.game.tick(.2); return guest.game.find('zombie')[0]?.lane === 3; }, 'portal transport');
+  assert.equal(guest.game.find('zombie')[0].col, 1);
+  assert.equal(guest.game.spawned.length, 1);
+  for (let i = 0; i < 2; i++) assert.equal((await guest.match.place(rift)).ok, true);
+  await until(() => { guest.game.tick(.2); return mirror.modern?.rifts.length === 3; }, 'three simultaneous rifts');
+  assert.equal((await guest.match.place(rift)).reason, 'rift-limit');
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'modern verdict');
+  assert.equal(host.match.state.result.stats.itemsUsed, 4);
 });
 
 test('a failed START creates no ticking referee and releases the failed match', async t => {

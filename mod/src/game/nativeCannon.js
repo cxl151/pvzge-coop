@@ -1,4 +1,5 @@
 import { CANNON_FLIGHT_SECONDS, cannonFlightProgress, effectClock } from './items.js';
+import { effectDisplay } from './nativeEffects.js';
 
 export function cannonPlacement(square, lane, col) {
   const cell = square?.getLnC?.(lane, col);
@@ -12,10 +13,9 @@ export function cannonPlacement(square, lane, col) {
 // Only mount the existing DragonBones displays. SceneItems owns all damage.
 export async function playCannonFlight(cc, square, cells, elapsed, log = () => {}) {
   const resources = globalThis.System?.get?.('chunks:///_virtual/Projectiles.ts')?.projectileRes;
-  const Display = cc?.dragonBones?.ArmatureDisplay ?? cc?.js?.getClassByName?.('dragonBones.ArmatureDisplay');
   const frame = cc?.Director?.EVENT_AFTER_UPDATE;
   const director = cc?.director;
-  if (!resources?.loadProjectile || !Display || !frame || !square?.getLnC ||
+  if (!resources?.loadProjectile || !frame || !square?.getLnC ||
       typeof director?.on !== 'function' || typeof director.off !== 'function' || typeof cc.Node !== 'function') return false;
   const age = effectClock(elapsed);
   const nodes = [];
@@ -28,18 +28,8 @@ export async function playCannonFlight(cc, square, cells, elapsed, log = () => {
     shots.length = 0;
   };
   const display = (prefab, layer) => {
-    const source = prefab?.data?.getComponent(Display);
-    if (!source?.dragonAsset || !source.dragonAtlasAsset) throw new Error('missing missile animation');
-    const node = new cc.Node('PvP-' + prefab.name);
+    const { node, view } = effectDisplay(cc, prefab, layer);
     nodes.push(node);
-    node.layer = layer.layer;
-    node.addComponent('cc.UITransform');
-    const view = node.addComponent(Display);
-    view.dragonAsset = source.dragonAsset;
-    view.dragonAtlasAsset = source.dragonAtlasAsset;
-    view.armatureName = source.armatureName;
-    node.setScale(prefab.data.scale);
-    layer.addChild(node);
     if (!view.playAnimation('Idle', 0)) throw new Error('missing Idle animation for ' + prefab.name);
     return node;
   };

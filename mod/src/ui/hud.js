@@ -3,8 +3,14 @@ import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
 import { cannonEffectCells, cannonFlightProgress, effectClock, MAX_FOG_COLUMNS } from '../game/items.js';
+import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
+import { ModernOverlay } from './modernOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+const modernHints = {
+  rift: `时空裂缝 · 后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
+  portal: '传送门 · 依次点两格开启双向传送，持续 30 秒，最多两组',
+};
 
 export class Hud {
   constructor({ overlay, match, engine, tables, log }) {
@@ -133,7 +139,7 @@ export class Hud {
         ? `已覆盖 ${this.state.fogColumns ?? 0}/${MAX_FOG_COLUMNS} 列`
         : left ? `剩 ${left} 瓶` : '';
     }
-    if (!this.active) { board.innerHTML = ''; this.lastBoard = ''; }
+    if (!this.active) { board.innerHTML = ''; this.lastBoard = ''; this.modernView?.clear(); }
   }
 
   itemOptionState(item, id) {
@@ -200,15 +206,25 @@ export class Hud {
     const zcards = cards.map((c, i) => {
       const slot = c.kind === 'item' ? itemSlotStatus(c, econ) : null;
       const st = slot?.status ?? cardStatus(c, econ);
+      const modern = this.match.replica?.modern;
+      const portals = modern?.portals;
+      const limit = c.handler === 'rift' && modern?.rifts?.length === MAX_RIFTS
+        ? Math.min(...modern.rifts.map(r => r.left))
+        : c.handler === 'portal' && portals?.length === MAX_PORTAL_PAIRS && portals.every(p => p.b)
+          ? Math.min(...portals.map(p => p.left)) : 0;
+      const placement = c.handler === 'portal' && slot.remaining ? '放 B 门' : slot?.remaining ? `剩 ${slot.remaining}` : '';
       const ratio = st.cd && c.cooldown > 0 ? Math.min(1, st.cd / c.cooldown) : 0;
       const cls = ['zcard', c.kind === 'item' ? 'item' : '', this.selected?.id === c.id ? 'sel' : '', (slot ? !slot.usable : st.poor) ? 'poor' : ''].join(' ');
       const icon = this.match.textures?.items?.[c.id]
         ? `<canvas width="96" height="96" class="item-icon" data-item-icon="${esc(c.id)}" aria-hidden="true"></canvas>`
+        : c.handler === 'portal' ? '<span class="icon-gates" aria-hidden="true"></span>'
+        : c.handler === 'rift' ? '<span class="icon-rift" aria-hidden="true"></span>'
         : `<span class="ic" aria-hidden="true">${esc(c.kind === 'item' ? c.icon : '🧟')}</span>`;
       const cur = c.currency === 'brain' ? '🧠' : (w.resource?.icon || '✨');
       const key = native ? '' : (i < 9 ? i + 1 : '');
-      return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(c.name)}">
-        ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${slot?.remaining ? `剩 ${slot.remaining}` : this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost)}</span>
+      const caption = limit > 0 ? `${Math.ceil(limit)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
+      return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(modernHints[c.handler] || c.name)}"${limit > 0 ? ' disabled' : ''}>
+        ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${caption}</span>
         ${ratio ? `<span class="shade" style="height:${(ratio * 100).toFixed(0)}%"></span>` : ''}
         ${st.locked ? `<span class="lock">🔒 ${esc(st.label)}</span>` : ''}</button>`;
     }).join('');
@@ -242,6 +258,15 @@ export class Hud {
   tickBoard() {
     const layer = this.overlay.layers.board;
     const s = this.state;
+    let rects;
+    if (s?.phase === 'running' && s.world === 'modern') {
+      const scene = this.match.replica?.modern ?? this.match.lawn?.items.modern?.snapshot();
+      if (scene?.rifts?.length || scene?.portals?.length) {
+        this.modernView ??= new ModernOverlay(this.overlay.layers.modern, this.engine, this.log);
+        rects = this.rects();
+        this.modernView.sync(scene, rects, !!(this.engine.isPaused?.() || s.peerLost));
+      } else this.modernView?.clear();
+    } else this.modernView?.clear();
     // Leave the native intro and pause dialogs clickable even with a card selected.
     if (!this.active || !this.isZombie || s.phase !== 'running' || this.engine.isPaused?.()) {
       this.hoverCell = null;
@@ -249,7 +274,7 @@ export class Hud {
       return;
     }
     const canvasRect = this.engine.canvas()?.getBoundingClientRect();
-    const rects = this.rects();
+    rects ??= this.rects();
     if (!canvasRect || !rects) return;
     // The click catcher exists only while a card is selected; otherwise clicks reach the game
     // (the replica level's "关卡任务" dialog, pause button, …). In-game test 2026-11-26.
@@ -379,6 +404,7 @@ export class Hud {
   }
 
   dispose() {
+    this.modernView?.clear();
     for (const [element, frame] of this.effectFrames || []) {
       cancelAnimationFrame(frame);
       element.remove();

@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.5.7**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.5.9**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -119,6 +119,8 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.modern.rifts` | `{lane, col, left}[]` | 最多 3 条。每条记录独立的行、列（从 0 开始）和剩余秒数。空数组表示全部关闭。 |
+| `sceneItems.modern.portals` | `{group, a, b, left}[]` | 最多两组，组号为 1 或 2。每个端点是 `[lane,col]`，等待配对时 `b` 和 `left` 均为 `null`。配对后 `left` 为该组剩余秒数。 |
 | `sceneItems.recentVisuals` | 带 `frame`、`at` 和 `replayUntil` 的 `item` 消息数组 | 海盗炮的飞行消息保留至落地（0.8 秒），命中消息保留 1 秒。按原帧号去重，补播时沿用对局时钟。 |
 | `mowers` | `boolean[] \| null`，通常 5 项 | `true` 表示该行仍有待命小推车。`false` 表示没有待命车，可能已发车或退场。 |
 | `mowerFrames` | `([boardX, moving] \| null)[]`，5 项，可省略 | 按行记录已经激活、还未退场的推车。单行 `null` 和 `mowers[lane]` 结合判断当前显示状态。完全缺少该字段时，副本可用旧的待命布尔位触发视觉发车。 |
@@ -140,7 +142,7 @@ type EntityTuple = [
 | 项目实际调用 | 用途 |
 | --- | --- |
 | `files.own().readText(path)`、`settings.defineSchema(schema)`、`settings.get(key)` | 读模组内 CSV、加载玩家昵称。贴图也经模组文件 API 读取。 |
-| `zombies.listTypeEntries()`、`plants.getProps(type)`、`plants.getFeature(type)` | 启动时校验僵尸 ID 及别名。海盗炮按格累加有效的非负 `SunCost`，击杀奖励仍按单株计算。费用为 0 的非一次性植物可使格子入选。费用未知的植物跳过计价，原生 `TAGS` 带 `losingPlant` 的植物只贡献费用。 |
+| `zombies.listTypeEntries()`、`plants.getProps(type)`、`plants.getFeature(type)` | 启动时校验僵尸 ID 及别名。海盗炮按格累加有效的非负 `SunCost`，仅用于选取目标。费用为 0 的非一次性植物可使格子入选。费用未知的植物跳过计价，原生 `TAGS` 带 `losingPlant` 的植物只贡献费用。 |
 | `spawns.spawn({kind, type, at: {laneIndex, columnIndex}})` | 生成副本、药水和备用生成。成功时返回 `entities`，失败时可读取 `reason`。 |
 | `entities.list(query)`、`listInCell(lane, col, query)`、`watch(query, fn, options)`、`watchDeath(fn)` | 查询当前存活对象、检查目标格，订阅植物、墓碑增删和原生死亡。 |
 | `EntityHandle.snapshot/isAlive/damage/heal/eliminate/moveToCell` | 采样、调整副本和备用格移动。读血量使用 `health.totalCurrent`，校正僵尸血量时传入 `armorKnockSound: false` 和 `bodyKnockSound: false`。命中帧保留闪烁，默认先扣护甲。已单独同步骑士头盔耐久时只校正本体血量。海盗炮调用 `eliminate()` 后通过 `isAlive()` 确认死亡，房主助手对同一株植物的移除和 `watchDeath` 上报去重。 |
@@ -159,7 +161,9 @@ type EntityTuple = [
 | --- | --- |
 | `startCustomLevel(objects)` | 借用 `KeyListener.GoToGame` 和原生关卡数据入口。返回 `{ok, reason?, warning?}`。底层调用抛错时可能已启动，`LevelLauncher` 继续等待关卡就绪。 |
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
-| `spawnZombieAt(type, lane, col)` | 调用 `LnC.SpawnZombieByZombieType(type, appear)`。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
+| `spawnZombieAt(type, lane, col, rift = false)` | 调用 `LnC.SpawnZombieByZombieType(type, appear)`。裂缝召唤时额外调用 `playTeleportSpawn`。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
+| `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
+| `teleportZombie(id, fromLane, lane, col)` | 更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
 | `zombieFrame(id, lane, x)`、`trackReplicaZombie(id, lane)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)`、`close(message?)`。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
 | `watchPlantDefeats(fn)`、`playPlantDefeat(id, effect, sourceId?)` | 监听原生烧灼和砸击。回调 `fn(id, effect, sourceId, position)`。同一个权威事件在副本调用 `Plant.burn` 或 `Plant.normalSmash`。|
@@ -207,6 +211,6 @@ type EntityTuple = [
 
 海盗炮的 `param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
 
-`item.cells` 在飞行阶段传递锁定位置，在命中阶段只传递实际击杀位置，每格只出现一次。成功后，本地字段 `eliminated` 以 `{id, codename}[]` 返回已确认消灭的全部植物，数量可超过 3 株。原生草坪逐株上报击杀和移除事件，房主助手按实体去重记账。
+`item.cells` 在飞行阶段传递锁定位置，在命中阶段只传递实际击杀位置，每格只出现一次。成功后，本地字段 `eliminated` 以 `{id, codename}[]` 返回已确认消灭的全部植物，数量可超过 3 株。原生草坪在落地时标记整格原有植物，跳过炮击触发的普通击杀回调。确认消灭后逐株上报 `plantKilled`，奖励基数 `cost` 固定为 0，房主助手按生命周期去重并统计击杀。
 
 例如增加一个迷雾宽度只涉及既有 `fog` 处理器可接受的配置范围。增加新的持续道具时，先确定权威状态可如何快照，再把原生执行与画面方法封装到 `engine.js`。仅需一次性播放的表现可走 `item`，实体位置和生死继续走实体同步。道具测试可覆盖有效目标、无效目标、扣费与失败回退、副本重建，以及状态在重新收到快照时能否恢复。 [场景道具测试](../test/sync.test.js) · [道具栏测试](../test/match.test.js)

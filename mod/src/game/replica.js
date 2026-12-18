@@ -4,6 +4,7 @@
 import { M, SNAPSHOT_MS, unpackEntity, isZombieLife, isPlantLife } from '../../../shared/protocol.js';
 import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
+import { readModernScene } from './modern.js';
 
 const ORPHAN_GRACE_MS = 1500;
 const MISSING_GRACE_MS = 1000;
@@ -79,6 +80,7 @@ export class Replica {
     try { this.projectiles?.close?.(); } catch (e) { this.log('projectile cleanup: ' + e.message); }
     this.projectiles = null;
     this.sounds = null;
+    this.modern = null;
     for (const command of this.waiting.values()) {
       clearTimeout(command.timer);
       command.resolve?.({ ok: false, reason: 'match-over' });
@@ -304,6 +306,10 @@ export class Replica {
           playTime: this.playTime, animation: visual?.animation, ...detail });
       });
       if (!motion) {
+        if (Number.isInteger(e.col) && e.col >= 0 && e.col <= 8 &&
+            (snap.laneIndex !== e.lane || snap.columnIndex !== e.col)) {
+          try { entry.handle.moveToCell?.(e.lane, e.col); } catch {}
+        }
         if (!entry.motionMissing) this.trace('missing-native-zombie', { id: e.id, localId: entry.handle.id, type: entry.type, frame: e.frame });
         entry.motionMissing = true;
         return;
@@ -393,6 +399,7 @@ export class Replica {
 
   onSnapshot(msg) {
     if (!this.running) return;
+    this.modern = readModernScene(msg.sceneItems?.modern);
     // A baseline or a long frame hitch can skip queued events while a model is still on screen.
     if (Array.isArray(msg.deaths)) {
       for (const d of msg.deaths) {

@@ -1312,7 +1312,7 @@ test('pirate cannon clears all plants on three selected tiles and mirrors each d
   await authority.onCommand({ ...command, seq: 3 });
   assert.equal(sent.at(-1).reason, 'cooldown');
   assert.equal(authority.econ.cooldownLeft(card), 30);
-  assert.equal(authority.econ.energy, 5, 'one payment and four kill rewards');
+  assert.equal(authority.econ.energy, 1, 'one payment and no cannon kill rewards');
   assert.equal(authority.econ.stats.plantsKilled, 4);
   assert.equal(authority.econ.stats.itemsUsed, 1);
 
@@ -1371,13 +1371,16 @@ test('pirate cannon is free and repeatable in test mode, and its kill is credite
   assert.ok(sent.some(msg => msg.k === M.REMOVED && msg.id === authority.plantIds.get(plant.id)));
   assert.equal(client.find('plant').length, 0);
   assert.equal(authority.econ.stats.plantsKilled, 1);
-  assert.equal(authority.econ.energy, 1, 'only the kill reward changes the balance');
+  assert.equal(authority.econ.energy, 0, 'cannon kills do not replenish gunpowder');
   assert.equal(authority.econ.cooldownLeft(command.id), 0);
   const stacked = [host.add('plant', 'pumpkin', 2, 1, 4000), host.add('plant', 'peashooter', 2, 1)];
   await authority.onCommand({ ...command, seq: 2 });
   assert.equal(sent.at(-1).ok, true);
   assert.ok(stacked.every(p => !p.isAlive()));
-  assert.equal(authority.econ.energy, 3);
+  assert.equal(authority.econ.energy, 0);
+  assert.equal(authority.econ.stats.plantsKilled, 3);
+  host.kill(host.add('plant', 'peashooter', 2, 1).id, { team: 'zombie' });
+  assert.equal(authority.econ.energy, 1, 'ordinary zombie kills still replenish gunpowder');
 });
 
 test('pirate cannon credits silent eliminations once even with delayed death events and reused plant IDs', async t => {
@@ -1397,13 +1400,15 @@ test('pirate cannon credits silent eliminations once even with delayed death eve
   assert.equal(plant.isAlive(), false);
   assert.ok(trap.isAlive());
   assert.equal(authority.econ.stats.plantsKilled, 1);
-  assert.equal(sent.at(-1).econ.energy, 2);
+  assert.equal(sent.at(-1).econ.energy, 1);
   death({ before });
+  assert.equal(authority.econ.energy, 1);
   assert.equal(authority.econ.stats.plantsKilled, 1);
   assert.equal(sent.filter(m => m.k === M.REMOVED && m.id === authority.plantIds.get(plant.id)).length, 1);
   authority.onEntity({ type: 'added', current: before, handle: { snapshot: () => before } }, 'plant');
   death({ before });
   assert.equal(authority.econ.stats.plantsKilled, 2);
+  assert.equal(authority.econ.energy, 2);
 });
 
 test('pirate cannon handles failed eliminations without charging or showing a false hit', async t => {

@@ -8,6 +8,7 @@ import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
+import { showRift } from './nativeRift.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -397,14 +398,34 @@ export function createEngine(ctx, log = () => {}) {
     return true;
   }
 
+  function teleportZombie(id, fromLane, lane, col) {
+    const square = findClass('Square');
+    const zombie = findLaneZombie(square, fromLane, id);
+    if (!zombie?.isAlive?.() || !zombie.judgeInLnC) return false;
+    const x = square.getSquareWorldPosition(lane, col).x;
+    const y = square.getLane(lane)?.floorY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    // Moving the existing component keeps armor, elevation, health and effect timers.
+    zombie.changeLaneTween?.stop?.();
+    zombie.worldPositionX = x;
+    zombie.worldPositionY = y;
+    zombie.judgeInLnC();
+    return true;
+  }
+
   // The native custom-level SpawnZombies action calls this same cell method.
-  async function spawnZombieAt(type, lane, col) {
+  async function spawnZombieAt(type, lane, col, rift = false) {
     const square = findClass('Square');
     const style = globalThis.System?.get?.('chunks:///_virtual/LnC.ts')?.LnCSpawnZombieStyleEnum?.appear;
     if (typeof square?.getLnC !== 'function' || !Number.isInteger(style)) return null;
     const cell = square.getLnC(lane, col);
     if (!cell?.isInLawn?.() || typeof cell.SpawnZombieByZombieType !== 'function') return [];
-    return (await cell.SpawnZombieByZombieType(type, style)).filter(z => z?.node?.isValid);
+    const zombies = (await cell.SpawnZombieByZombieType(type, style)).filter(z => z?.node?.isValid);
+    if (rift) for (const z of zombies) {
+      try { z.playTeleportSpawn?.(cell.node.worldPosition.x); }
+      catch (e) { log('rift entrance: ' + e.message); }
+    }
+    return zombies;
   }
 
   function characterPool(kind) {
@@ -618,8 +639,10 @@ export function createEngine(ctx, log = () => {}) {
         if (!z.node?.isValid || !z.isAlive()) return;
         const start = Square.getSquareWorldPosition(row, 0);
         const floor = Square.getLane(row)?.floorY;
-        if (row !== z.lIndex && Number.isFinite(floor)) z.worldPositionY = floor;
+        const changeLane = row !== z.lIndex && Number.isFinite(floor);
+        if (changeLane) z.worldPositionY = floor;
         z.worldPositionX = start.x + boardX * Square.SquareWidth;
+        if (changeLane) z.judgeInLnC?.();
         const display = z.body?.db;
         const { animation, ignited, haveImp, potions, facing } = visual || {};
         if (Number.isFinite(elevation) && Square.SquareHeight > 0) {
@@ -854,7 +877,8 @@ export function createEngine(ctx, log = () => {}) {
     watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'),
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
-    diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, zombieFrame,
+    diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame,
+    showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     plantAnimation: id => characterAnimation(findPlant(id)),
     ...createPlantReplica({ findPlant, findZombie: id => characterPool('zombie').find(z => z.uuid === id),
       displayOf, alignAnimation, log }),

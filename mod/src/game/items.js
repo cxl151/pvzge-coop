@@ -6,6 +6,7 @@
 //         that type raises a random zombie (native "亡灵返乡"). Each step falls back to plain spawns.
 // The native lawn reports visual events to the referee for ordered playback.
 import { LANES } from '../match/economy.js';
+import { ModernSkills } from './modern.js';
 
 export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
@@ -61,6 +62,8 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['rift', { use: items => items.modern.openRift() }],
+  ['portal', { use: (items, card, lane, col) => items.modern.placePortal(lane, col) }],
   ['potion', { use: (items, card, lane, col) => items.potion(card, lane, col) }],
   ['fog', {
     use: (items, card) => items.addFog(card.param),
@@ -125,7 +128,7 @@ export function syncSceneItems(engine, scene) {
 
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
-    now = () => 0, stepMs = SANDSTORM_STEP_MS }) {
+    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie }) {
     this.visual = visual;     // plays an effect here and reports it to the referee (NativeLawn.emitVisual)
     this.stepMs = stepMs;
     this.ctx = ctx;
@@ -134,11 +137,15 @@ export class SceneItems {
     this.log = log;
     this.random = random;
     this.moved = moved;
+    this.spawnZombie = spawnZombie ?? ((type, laneIndex, columnIndex) =>
+      ctx.spawns.spawn({ kind: 'zombie', type, at: { laneIndex, columnIndex } }));
     this.now = now;
     this.lifetime = new AbortController();
     this.storms = new Map();
     this.recentVisuals = new Map();
+    this.cannonImpact = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
+    if (this.handlers.has('rift') || this.handlers.has('portal')) this.modern = new ModernSkills(this);
   }
 
   async use(card, lane, col) {
@@ -147,6 +154,7 @@ export class SceneItems {
 
   snapshot() {
     const scene = {};
+    if (this.modern) scene.modern = this.modern.snapshot();
     for (const handler of this.handlers) {
       const state = EFFECTS.get(handler)?.snapshot?.(this.engine);
       if (state !== undefined) scene[handler] = state;
@@ -164,8 +172,10 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
+    this.modern?.close();
     this.storms.clear();
     this.recentVisuals.clear();
+    this.cannonImpact.clear();
   }
 
   async waitForEffect(seconds, fallbackMs = seconds * 1000) {
@@ -331,11 +341,14 @@ export class SceneItems {
     if (signal.aborted) return { ok: false, reason: 'match-over' };
 
     const cells = [], eliminated = [];
+    this.cannonImpact.clear();
     let reason = 'no-target';
     for (const { cell, plants } of shots) {
       // Check every lifetime before the first elimination can remove a dependent plant.
       const present = plants.filter(p => stillInCell(p, cell));
       if (!present.length) continue;
+      // Removing the support can synchronously report deaths for the entire stack.
+      for (const { plant } of present) this.cannonImpact.add(plant.id);
       reason = 'spawn-failed';
       const before = eliminated.length;
       for (const { plant, codename, life } of present) {
