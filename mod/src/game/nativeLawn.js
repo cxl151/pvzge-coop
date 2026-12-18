@@ -3,11 +3,12 @@ import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId, plantLif
 import { MatchPause } from './matchPause.js';
 import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
+import { RACK_TYPES } from './kongfu.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
 export const NATIVE_MAX_COL = 8;
 
-export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // tombs: Egypt's raise-dead graves
+export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // tombs include graves and weapon racks
 
 export class NativeLawn {
   constructor({ ctx, engine, send, world, botLawn = false, log = () => {}, trace = () => {}, onVisual = () => {} }) {
@@ -22,7 +23,7 @@ export class NativeLawn {
     this.traceSnapshotAt = -Infinity;
     this.ready = false;
     this.time = 0;
-    this.items = new SceneItems({ ctx, engine, world, log, visual: v => this.emitVisual(v),
+    this.items = new SceneItems({ ctx, engine, world, log, visual: (v, local) => this.emitVisual(v, local),
       spawnZombie: (type, lane, col, rift) => this.spawnZombie(type, lane, col, rift),
       moved: handles => this.announceMove(handles), now: () => this.time });
     this.commands = new Map();
@@ -30,6 +31,7 @@ export class NativeLawn {
     this.tombTypes = [...new Set(world.items
       .filter(item => item.handler === 'necromancy')
       .map(item => item.type || 'gravestone_egypt'))];
+    if (this.items.handlers.has('weaponRack')) this.tombTypes.push(...RACK_TYPES);
     this.offs = [];
     this.running = false;
     this.ended = false;
@@ -150,6 +152,7 @@ export class NativeLawn {
       try {
         const animation = this.engine.plantAnimation?.(snap.id);
         if (animation) frame = { animation, boardX: snap.columnIndex };
+        if (this.items.handlers.has('chiHole')) frame = { ...frame, ...this.engine.chiPlantFrame?.(snap.id) };
       } catch {}
     }
     if (kind === 'zombie') {
@@ -476,7 +479,7 @@ export class NativeLawn {
       try {
         for (const tomb of this.engine.listTombs?.(type) || []) {
           if (!ents.some(([, kind, , lane, col]) => kind === 'tomb' && lane === tomb.laneIndex && col === tomb.columnIndex)) {
-            ents.push(packEntity({ id: tomb.id, kind: 'tomb', type, lane: tomb.laneIndex, col: tomb.columnIndex }));
+            ents.push(packEntity({ id: tomb.id, kind: 'tomb', type, lane: tomb.laneIndex, col: tomb.columnIndex, hp: tomb.hp }));
           }
         }
       } catch (e) { this.log('list native tombs failed: ' + e.message); }

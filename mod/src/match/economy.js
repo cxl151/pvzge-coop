@@ -1,8 +1,14 @@
 // Authority-side match economy: brains, scene energy, cooldowns, unlocks, timer. Pure logic, no game calls.
 
 export const LANES = 5;
+export const LAST_LAWN_COL = 8;
 export const MAX_SPAWN_COL = 10;
 export const MAX_LOADOUT = 8;
+
+export function onLawn(lane, col) {
+  return Number.isInteger(lane) && lane >= 0 && lane < LANES &&
+    Number.isInteger(col) && col >= 0 && col <= LAST_LAWN_COL;
+}
 
 const BRAIN_RATE_TIMES = [0, 60, 120, 180, 300, 420];
 const DEFAULT_BRAIN_RATES = [9, 12, 16.5, 21, 25.5, 30];
@@ -221,6 +227,7 @@ export const REASON_TEXT = {
   'portal-occupied': '这里已有传送门，请选另一个格子',
   'not-running': '对局尚未开始',
   'no-target': '没有可以作用的目标',
+  'rack-space': '后五列需要至少三个空格才能放置武器架',
   'bad-option': '请选择这个道具的一个选项',
   'occupied': '请选一个没有植物的格子',
   'busy': '正在放置，请稍候',

@@ -9,6 +9,7 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
+import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, rackCell, spawnWeaponRack } from './kongfu.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -349,7 +350,7 @@ export function createEngine(ctx, log = () => {}) {
       if (!cell?.isInLawn() || !tomb.node?.activeInHierarchy || !tomb.isAlive()) return [];
       return [{
         id: 'tomb:' + tomb.node.uuid, kind: 'tomb', codename: type,
-        laneIndex: cell.lIndex, columnIndex: cell.cIndex,
+        laneIndex: cell.lIndex, columnIndex: cell.cIndex, hp: tomb.health,
       }];
     });
   }
@@ -553,7 +554,7 @@ export function createEngine(ctx, log = () => {}) {
       torch.detectPlantWithTorch = detectWithSource;
       restore.push(() => { if (torch.detectPlantWithTorch === detectWithSource) torch.detectPlantWithTorch = detectTorch; });
     }
-    for (const [method, effect] of [['defaultBurn', 'burn'], ['smash', 'smash']]) {
+    for (const [method, effect] of [['defaultBurn', 'burn'], ['smash', 'smash'], ['absorbedByChiHole', 'chiHole']]) {
       const original = proto[method];
       if (typeof original !== 'function') continue;
       function watched(...args) {
@@ -878,6 +879,12 @@ export function createEngine(ctx, log = () => {}) {
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame,
+    placeChiHole: (replica, age, signal) => placeChiHole(findClass('Square'), replica, age, signal),
+    chiPlantFrame: id => chiPlantFrame(findClass('Square'), findPlant(id)),
+    moveChiPlant: (id, frame) => moveChiPlant(findClass('Square'), findPlant(id), frame),
+    absorbChiPlant: id => absorbChiPlant(findClass('Square'), findPlant(id)),
+    canPlaceWeaponRack: (lane, col) => !!rackCell(findClass('Square'), lane, col),
+    spawnWeaponRack: (lane, col, type) => spawnWeaponRack(findClass('Square'), lane, col, type),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     plantAnimation: id => characterAnimation(findPlant(id)),
     ...createPlantReplica({ findPlant, findZombie: id => characterPool('zombie').find(z => z.uuid === id),

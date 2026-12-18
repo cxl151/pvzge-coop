@@ -7,7 +7,9 @@ import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
-const modernHints = {
+const itemHints = {
+  chiHole: '时空黑洞 · 将五行植物向右吸两列，越过右边界的植物会被吞噬',
+  weaponRack: '武器架 · 在第 5–9 列随机选三个空格，每架独立随机一种装备',
   rift: `时空裂缝 · 后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
   portal: '传送门 · 依次点两格开启双向传送，持续 30 秒，最多两组',
 };
@@ -223,7 +225,7 @@ export class Hud {
       const cur = c.currency === 'brain' ? '🧠' : (w.resource?.icon || '✨');
       const key = native ? '' : (i < 9 ? i + 1 : '');
       const caption = limit > 0 ? `${Math.ceil(limit)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
-      return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(modernHints[c.handler] || c.name)}"${limit > 0 ? ' disabled' : ''}>
+      return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(itemHints[c.handler] || c.name)}"${limit > 0 ? ' disabled' : ''}>
         ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${caption}</span>
         ${ratio ? `<span class="shade" style="height:${(ratio * 100).toFixed(0)}%"></span>` : ''}
         ${st.locked ? `<span class="lock">🔒 ${esc(st.label)}</span>` : ''}</button>`;

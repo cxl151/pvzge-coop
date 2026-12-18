@@ -1,5 +1,6 @@
-import { LANES } from '../mod/src/match/economy.js';
+import { LANES, LAST_LAWN_COL } from '../mod/src/match/economy.js';
 import { fogTiles, isPotion } from '../mod/src/game/items.js';
+import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
 const PLANTS = {
   sunflower: { cost: 50, hp: 300, cooldown: 5, interval: 9 },
@@ -21,6 +22,8 @@ const DEFAULT_SUN_VALUE = 50;
 // The CLI peer has no game process: it runs a small authoritative lawn and sends regular game snapshots.
 export function createBotLawn(world) {
   const entities = new Map(), plants = new Map(), drops = [];
+  const racks = new Map(), holes = [];
+  const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col));
   const peas = [], hits = [];
   const watches = new Set(), deathWatches = new Set(), stateWatches = new Set();
   const plantDefeats = new Set(), mowerImpacts = new Set();
@@ -62,10 +65,11 @@ export function createBotLawn(world) {
   function add(kind, type, lane, col) {
     const hp = kind === 'zombie'
       ? (/gargantuar|mech|zomboss/i.test(type) ? 1100 : /armor[2-4]|bucket|brick/i.test(type) ? 530 : /armor1|cone/i.test(type) ? 360 : 190)
-      : (PLANTS[type]?.hp ?? 300);
+      : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
     const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, hp, maxHp: hp, next: t + 4, pose: 'idle' };
     entities.set(e.id, e);
     if (kind === 'plant') plants.set(key(lane, col), e);
+    if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
     for (const w of watches) {
       if (w.kind === kind) w.fn({ type: 'added', handle: handle(e), current: snapshot(e) });
     }
@@ -77,6 +81,7 @@ export function createBotLawn(world) {
     const before = snapshot(e);
     entities.delete(e.id);
     if (e.kind === 'plant') plants.delete(key(e.lane, e.col));
+    if (e.kind === 'tomb') racks.delete(key(e.lane, e.col));
     for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
       for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x]);
@@ -97,7 +102,7 @@ export function createBotLawn(world) {
   }
   function plant(type, lane, col) {
     const p = PLANTS[type];
-    if (sun < p.cost || t < (availableAt.get(type) ?? 0) || plants.has(key(lane, col))) return false;
+    if (sun < p.cost || t < (availableAt.get(type) ?? 0) || !freeCell(lane, col)) return false;
     if (col < 0 || col > Math.min(8, world.rules.plant_max_col)) return false;
     sun -= p.cost;
     availableAt.set(type, t + p.cooldown);
@@ -159,6 +164,45 @@ export function createBotLawn(world) {
     return true;
   }
 
+  // Reserve the destination immediately, as native leapTo does.
+  function advanceHoles() {
+    for (const hole of holes) {
+      while (hole.steps && hole.next <= t) {
+        for (const p of [...plants.values()].sort((a, b) => b.col - a.col)) {
+          if (p.landing > hole.next) continue;
+          if (!hole.limit.has(p)) hole.limit.set(p, p.col + CHI_DISTANCE);
+          let col = p.col + 1;
+          while (col <= LAST_LAWN_COL && col <= hole.limit.get(p) && racks.has(key(p.lane, col))) col++;
+          if (col > hole.limit.get(p)) continue;
+          if (col > LAST_LAWN_COL) { remove(p, null, 'chiHole'); continue; }
+          if (plants.has(key(p.lane, col))) continue;
+          plants.delete(key(p.lane, p.col));
+          p.landing = hole.next + (col - p.col) * CHI_STEP;
+          p.x = p.col = col;
+          plants.set(key(p.lane, col), p);
+        }
+        hole.steps--;
+        hole.next += CHI_STEP;
+      }
+    }
+    while (holes.length && !holes[0].steps) holes.shift();
+  }
+
+  function pickUpRack(z) {
+    if (!/^kongfu(?:_armor[124])?$/.test(z.type) || z.helmet || z.col < 0 || z.col > 8) return false;
+    const rack = racks.get(key(z.lane, z.col));
+    if (!rack) return false;
+    remove(rack);
+    if (rack.type === 'kongfu_rack_helmet') {
+      z.helmet = 1600;
+      return false;
+    }
+    remove(z);
+    const armed = add('zombie', rack.type.replace('_rack_', '_'), z.lane, z.col);
+    armed.x = z.x;
+    return true;
+  }
+
   function checkLane(lane, row, dt) {
     const front = row.find(z => z.x <= HOUSE_X && entities.has(z.id));
     if (front && mowers[lane]) {
@@ -204,7 +248,9 @@ export function createBotLawn(world) {
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
-        target.hp -= 25;
+        const blocked = Math.min(target.helmet || 0, 25);
+        if (blocked) target.helmet -= blocked;
+        target.hp -= 25 - blocked;
         if (target.hp <= 0) remove(target, { team: 'plant' });
       }
       if (target || next > 9) peas.splice(i, 1);
@@ -215,6 +261,7 @@ export function createBotLawn(world) {
   function step(dt) {
     if (ended || !(dt > 0)) return;
     t += dt;
+    if (holes.length) advanceHoles();
     if (!world.rules.night && t >= skyAt - 2.5) {
       const index = Math.round((skyAt - 6) / 7);
       dropSun(2 + index % 5, 1 + index % 3, true);
@@ -252,6 +299,7 @@ export function createBotLawn(world) {
     for (const [lane, row] of rows.entries()) {
       for (const z of row) {
         if (!entities.has(z.id)) continue;
+        if (racks.size && pickUpRack(z)) continue;
         const p = plants.get(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
@@ -288,12 +336,24 @@ export function createBotLawn(world) {
     },
     spawns: { async spawn({ kind, type, at: { laneIndex, columnIndex } }) {
       if (kind === 'zombie' && !supportsZombie(type)) return { ok: false, reason: 'native-zombie-required', entities: [] };
-      if (kind === 'plant' && plants.has(key(laneIndex, columnIndex))) return { ok: false, reason: 'occupied' };
+      if (kind === 'plant' && !freeCell(laneIndex, columnIndex)) return { ok: false, reason: 'occupied' };
       return { ok: true, entities: [handle(add(kind, type, laneIndex, columnIndex))] };
     } },
   };
   const engine = {
     supportsZombie,
+    placeChiHole() {
+      holes.push({ next: t + CHI_START, steps: CHI_DISTANCE, limit: new Map() });
+      return true;
+    },
+    chiPlantFrame(id) {
+      const p = entities.get(id);
+      if (p?.landing > t) return { boardX: p.col - (p.landing - t) / CHI_STEP };
+    },
+    canPlaceWeaponRack: freeCell,
+    spawnWeaponRack(lane, col, type) {
+      if (freeCell(lane, col)) return handle(add('tomb', type, lane, col));
+    },
     setFogColumns(columns) {
       const tiles = fogTiles(columns);
       if (!tiles) return false;
@@ -327,6 +387,7 @@ export function createBotLawn(world) {
         animation: attack ? ['Smash', Math.round(attack.start * 1000), 1,
           Math.min(1, (t - attack.start) / (attack.endAt - attack.start)), 1] : undefined,
         ignited: zombie && torch(zombie.type) ? true : undefined,
+        knightHp: zombie?.helmet,
       };
     },
     spawnDinosaur: async () => false,
