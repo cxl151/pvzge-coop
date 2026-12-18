@@ -5,6 +5,7 @@ import { M, SNAPSHOT_MS, unpackEntity, isZombieLife, isPlantLife } from '../../.
 import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 import { readModernScene } from './modern.js';
+import { RACK_TYPES } from './kongfu.js';
 
 const ORPHAN_GRACE_MS = 1500;
 const MISSING_GRACE_MS = 1000;
@@ -13,12 +14,14 @@ const POSITION_BLEND_SECONDS = SNAPSHOT_MS / 1000;
 const MAX_PLAYBACK_LAG = 2;
 const COMMAND_TIMEOUT_MS = 4000;
 const MISSING_FROM_SCAN = {};
+const isRack = entry => entry.kind === 'tomb' && RACK_TYPES.includes(entry.type);
 
 export class Replica {
-  constructor({ ctx, send, engine = null, log = () => {}, trace = () => {}, now = () => Date.now(), onVisual = () => {} }) {
+  constructor({ ctx, send, world, engine = null, log = () => {}, trace = () => {}, now = () => Date.now(), onVisual = () => {} }) {
     this.onVisual = onVisual;
     this.ctx = ctx;
     this.engine = engine;
+    this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
     this.pause = new MatchPause(engine, send);
     this.send = send;
     this.log = log;
@@ -69,7 +72,7 @@ export class Replica {
     this.offMotion?.();
     this.offMotion = null;
     for (const [id, entry] of this.byRemote) {
-      if (entry.motion || entry.plant) this.remove(id);
+      if (entry.motion || entry.plant || isRack(entry)) this.remove(id);
     }
     this.mowers?.close();
     this.mowers = null;
@@ -152,7 +155,14 @@ export class Replica {
     this.pending.set(e.id, e);
     try {
       const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
-      let r = await this.ctx.spawns.spawn({ kind: e.kind, type: e.type, at: { laneIndex: e.lane ?? 0, columnIndex: col } });
+      let r;
+      if (isRack(e) && this.engine?.spawnWeaponRack) {
+        const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type);
+        if (!rack) return; // A plant may still be moving out. Retry on the next snapshot.
+        r = { ok: true, entities: [rack] };
+      } else {
+        r = await this.ctx.spawns.spawn({ kind: e.kind, type: e.type, at: { laneIndex: e.lane ?? 0, columnIndex: col } });
+      }
       if (!r.ok && col > 8) r = await this.ctx.spawns.spawn({ kind: e.kind, type: e.type, at: { laneIndex: e.lane ?? 0, columnIndex: 8 } });
       if (!r.ok) { this.log(`mirror ${e.kind} ${e.type} failed: ${r.reason}`); return; }
       // an armoured zombie may come back as [zombie, armour]: map the zombie, never the armour
@@ -229,6 +239,9 @@ export class Replica {
 
   eliminate(handle, message, kind) {
     if (!safeAlive(handle)) return;
+    if (kind === 'plant' && message?.effect === 'chiHole') {
+      try { if (this.engine?.absorbChiPlant?.(handle.id)) return; } catch {}
+    }
     if (message?.effect === 'smash' || message?.effect === 'burn') {
       const source = this.byRemote.get(message.source)?.handle.id;
       try { if (this.engine?.playPlantDefeat?.(handle.id, message.effect, source)) return; } catch {}
@@ -254,6 +267,10 @@ export class Replica {
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
     if (e.kind === 'zombie') this.setMotionTarget(entry, e, snap);
+    if (e.kind === 'plant' && this.hasChiHole) {
+      try { this.engine?.moveChiPlant?.(handle.id, e); }
+      catch (error) { this.log('chi hole movement: ' + error.message); }
+    }
     if (e.kind === 'plant' && e.animation) this.playPlantAction(entry, e.animation);
     const knightHp = e.knightHp;
     let knightSynced = false;
@@ -440,10 +457,10 @@ export class Replica {
     for (const [remoteId, entry] of [...this.byRemote]) {
       if (entry.kind === 'plant' && msg.scannedPlants === false) continue;
       if (msg.scannedZombies === false && isZombieLife(remoteId)) continue;
-      if (!present.has(remoteId) && (entry.kind === 'plant' || msg.baseline || now - entry.lastSeen > MISSING_GRACE_MS)) this.remove(remoteId);
+      if (!present.has(remoteId) && (entry.kind === 'plant' || isRack(entry) || msg.baseline || now - entry.lastSeen > MISSING_GRACE_MS)) this.remove(remoteId);
     }
     for (const [id, pending] of this.pending) {
-      if (pending.kind === 'plant' ? msg.scannedPlants === false : !msg.baseline) continue;
+      if (pending.kind === 'plant' ? msg.scannedPlants === false : !isRack(pending) && !msg.baseline) continue;
       if (msg.scannedZombies === false && isZombieLife(id)) continue;
       if (!present.has(id) && !this.pendingRemovals.has(id)) this.pendingRemovals.set(id, MISSING_FROM_SCAN);
     }

@@ -126,6 +126,52 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   assert.equal(host.match.state.result.stats.itemsUsed, 4);
 });
 
+test('Kongfu helper peers share rack rolls, pickup, a single hole and the new plant column', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('kongfu');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('kongfu');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Kongfu levels');
+  const casts = [];
+  Object.assign(host.match.engine, {
+    canPlaceWeaponRack: () => true,
+    spawnWeaponRack: (lane, col, type) => host.game.add('tomb', type, lane, col),
+    placeChiHole(replica = false) { casts.push(replica); return true; },
+  });
+  Object.assign(guest.match.engine, {
+    placeChiHole(replica) { casts.push(replica); return true; },
+    moveChiPlant(id, e) { guest.game.ents.get(id).col = e.col; },
+  });
+  host.game.setState({ running: true });
+  await until(() => guest.match.replica.running && host.match.lawn.ready, 'Kongfu begin');
+  const [hole, rack] = tables.world('kongfu').items;
+  const plant = host.game.add('plant', 'sunflower', 2, 1);
+  host.match.lawn.items.random = () => 0;
+  guest.match.useItem(rack);
+  await until(() => { guest.game.tick(.2); return guest.game.find('tomb').length === 3; }, 'rack placements');
+  assert.deepEqual(guest.game.find('tomb').map(e => [e.codename, e.col]),
+    [4, 5, 6].map(col => ['kongfu_rack_torch', col]));
+  host.game.kill(host.game.find('tomb')[0].id);
+  guest.match.useItem(hole);
+  await until(() => { guest.game.tick(.2); return casts.length === 2; }, 'both hole effects');
+  plant.moveToCell(2, 3);
+  host.game.interval();
+  await until(() => { guest.game.tick(.2); return guest.game.find('plant')[0]?.col === 3; }, 'pull');
+  assert.equal(guest.game.find('tomb').length, 2);
+  assert.deepEqual(casts, [false, true]);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Kongfu verdict');
+  assert.equal(host.match.state.result.stats.itemsUsed, 2);
+});
+
 test('a failed START creates no ticking referee and releases the failed match', async t => {
   const host = await player(t, 47960, 47962);
   const clock = t.mock.method(Referee.prototype, 'startClock');

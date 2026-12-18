@@ -107,7 +107,7 @@ export class MatchController extends Emitter {
         }
       }, { intervalMs: 200, emitInitial: true });
     } else {
-      this.replica = new Replica({ ctx: this.ctx, send, trace, engine: this.engine, log: this.log, onVisual: v => this.playVisual(v) });
+      this.replica = new Replica({ ctx: this.ctx, send, trace, world, engine: this.engine, log: this.log, onVisual: v => this.playVisual(v) });
       // Zombie cards are picked in the level's native seed chooser (nativeCards.js). Without the native
       // classes (browser harness, bot) the default loadout is sent at once.
       const native = new NativeZombieCards({

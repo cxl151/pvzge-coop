@@ -7,6 +7,7 @@
 // The native lawn reports visual events to the referee for ordered playback.
 import { LANES } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
+import { CHI_SECONDS, placeWeaponRacks } from './kongfu.js';
 
 export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
@@ -62,6 +63,11 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['chiHole', {
+    use: items => items.chiHole(),
+    visual: (engine, v, textures, elapsed) => engine.placeChiHole?.(true, Math.max(0, elapsed?.() ?? 0)) ?? false,
+  }],
+  ['weaponRack', { use: (items, card) => placeWeaponRacks(items, card.minCol) }],
   ['rift', { use: items => items.modern.openRift() }],
   ['portal', { use: (items, card, lane, col) => items.modern.placePortal(lane, col) }],
   ['potion', { use: (items, card, lane, col) => items.potion(card, lane, col) }],
@@ -211,6 +217,14 @@ export class SceneItems {
     return (await this.engine.spawnDinosaur(card.type, lane))
       ? { ok: true, visual: { handler: 'dino', type: card.type, lane } }
       : { ok: false, reason: 'unsupported' };
+  }
+
+  chiHole() {
+    if (!this.engine.placeChiHole?.()) return { ok: false, reason: 'unsupported' };
+    // The native hole already plays its own effects here. Only replay it on the other lawn.
+    const event = this.visual({ handler: 'chiHole', replayUntil: this.now() + CHI_SECONDS }, false);
+    if (event) this.recentVisuals.set(event.frame, event);
+    return { ok: true, snapshot: true };
   }
 
   zombiesInLane(lane) {

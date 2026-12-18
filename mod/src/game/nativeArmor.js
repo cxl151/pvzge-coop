@@ -1,18 +1,21 @@
-const KNIGHT_HELMET = 'dark_armor3';
+// Both grants replace the current armor without changing the zombie's type.
+// The same health slot can describe either helmet, determined by its wearer.
+const helmetType = zombie => typeof zombie?.judgeTombDetectAsRack === 'function' ? 'kongfu_armor3' : 'dark_armor3';
 
 function nativeArmor() {
   return globalThis.System?.get?.('chunks:///_virtual/Armors.ts');
 }
 
 export function knightHelmetHealth(zombie) {
-  const id = nativeArmor()?.armorEnum?.[KNIGHT_HELMET];
+  const id = nativeArmor()?.armorEnum?.[helmetType(zombie)];
   if (!Number.isInteger(id) || !Array.isArray(zombie?.armors)) return undefined;
   return zombie.armors.find(armor => armor.ID === id)?.health ?? 0;
 }
 
 export function mirrorKnightHelmet(zombie, log) {
   const native = nativeArmor();
-  const id = native?.armorEnum?.[KNIGHT_HELMET];
+  const type = helmetType(zombie);
+  const id = native?.armorEnum?.[type];
   const dispose = globalThis.System?.get?.('chunks:///_virtual/NodePools.ts')?.destroyPooly;
   if (!Number.isInteger(id) || !native?.armors?.getArmor || !dispose || !Array.isArray(zombie.armors)) return null;
 
@@ -30,7 +33,7 @@ export function mirrorKnightHelmet(zombie, log) {
   async function equip() {
     loading = true;
     try {
-      const { armor, id: nativeId } = await native.armors.getArmor(KNIGHT_HELMET);
+      const { armor, id: nativeId } = await native.armors.getArmor(type);
       // The factory is asynchronous. A later snapshot or a retired zombie can cancel this grant.
       if (!active || !wanted || !zombie.node?.isValid || !zombie.isAlive() || find() || nativeId !== id) {
         dispose(armor.node);
@@ -43,7 +46,7 @@ export function mirrorKnightHelmet(zombie, log) {
       zombie.onArmorAdded(id);
       armor.hurting = 25;
       updateHealth(armor);
-    } catch (error) { log('knight helmet: ' + error.message); }
+    } catch (error) { log(type + ': ' + error.message); }
     finally { loading = false; }
   }
 
