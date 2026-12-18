@@ -1,7 +1,7 @@
 // Lobby / room state machine. The room host owns the room state and pushes it to the guest.
 //   room -> (both ready) -> world -> (host confirms) -> match -> result -> room
 import { Emitter } from '../util/emitter.js';
-import { M, SIDES, otherSide, isForfeit, PROTOCOL_VERSION, MATCH_KINDS, RECONNECT_WINDOW_MS } from '../../../shared/protocol.js';
+import { M, SIDES, otherSide, isForfeit, plantResult, PROTOCOL_VERSION, MATCH_KINDS, RECONNECT_WINDOW_MS } from '../../../shared/protocol.js';
 
 export { RECONNECT_WINDOW_MS };
 
@@ -32,7 +32,15 @@ export class LobbySession extends Emitter {
       link.on('peer', msg => this.onPeer(msg)),
       link.on('hosting', info => { if (this.room?.isHost) { this.room.hosting = info; this.changed(); } }),
       link.on('error', e => this.onLinkError(e)),
-      link.on('status', () => this.changed()),
+      link.on('status', status => {
+        if (status === 'offline' && (this.joining ||
+            (this.room?.isHost && !this.room.peer && this.room.transport === 'internet' && this.room.phase === 'room'))) {
+          this.leave();
+          this.say('联机助手连接中断，请重新连接后再建房或加入。', 'warning');
+          return;
+        }
+        this.changed();
+      }),
       link.on('rooms', () => this.changed()),
     ];
     this.pingTimer = timers.setInterval(() => this.ping(), 2000);
@@ -65,19 +73,27 @@ export class LobbySession extends Emitter {
   say(text, level = 'info') { this.notice = { text, level, at: this.now() }; this.emit('notice', this.notice); this.changed(); }
 
   // ---------- actions ----------
-  hostRoom(name) {
-    if (this.room) this.leave();
+  hostRoom(name, transport = 'lan') {
+    if (this.room || this.joining) this.leave();
     this.room = newRoom({ isHost: true, name: name || `${this.me} 的房间`, me: this.me });
+    this.room.transport = transport;
     this.room.guestChoosesWorld = this.guestChoosesWorld;
-    this.link.host(this.room.name, { modVersion: this.modVersion });
+    if (this.link.host(this.room.name, { modVersion: this.modVersion }, transport) === false) {
+      this.room = null;
+      return this.say('请先连接联机助手。', 'error');
+    }
     this.changed();
   }
 
-  joinRoom({ address, port, name }) {
-    if (this.room) this.leave();
-    this.lastJoin = { address, port, name };
+  joinRoom({ address, port, name, transport = 'lan' }) {
+    if (this.room || this.joining) this.leave();
+    this.lastJoin = { address, port, name, transport };
+    this.joinStarted = this.now();
     this.joining = true;
-    this.link.join(address, port);
+    if (this.link.join(address, port, transport) === false) {
+      this.joining = false;
+      return this.say('请先连接联机助手。', 'error');
+    }
     this.changed();
   }
 
@@ -217,6 +233,7 @@ export class LobbySession extends Emitter {
     } else {
       this.joining = false;
       if (!this.room || this.room.isHost) this.room = newRoom({ isHost: false, name: this.lastJoin?.name || '房间', me: this.me });
+      this.room.transport = this.lastJoin?.transport || 'lan';
       this.room.peer = true;
     }
     this.room.hello = false;
@@ -255,7 +272,7 @@ export class LobbySession extends Emitter {
   tryRejoin() {
     if (!this.lastJoin || !this.room || this.room.peer) return;
     if (this.now() - this.disconnectedAt > RECONNECT_WINDOW_MS) return;
-    this.link.join(this.lastJoin.address, this.lastJoin.port);
+    this.link.join(this.lastJoin.address, this.lastJoin.port, this.lastJoin.transport);
     this.rejoinTimer = this.timers.setTimeout(() => this.tryRejoin(), 3000);
   }
 
@@ -265,8 +282,32 @@ export class LobbySession extends Emitter {
       this.say('对局未能开始，请确认对手已连接并重新准备。', 'error');
       return;
     }
+    if (e?.for === 'host' && this.room?.isHost && !this.room.hosting && this.room.transport === 'internet') {
+      this.room = null;
+      return this.say('互联网建房失败。' + (e.message || ''), 'error');
+    }
+    if (e?.code === 'relay-closed') {
+      if (this.room?.phase === 'room' || this.room?.phase === 'world') this.leave();
+      return this.say(e.message, 'error');
+    }
     if (e?.for === 'join' || e?.code === 'connect') {
+      // A recently closed relay stream can take a few seconds to be released.
+      if (this.joining && this.lastJoin?.transport === 'internet' && e.code === 'internet-retry' &&
+          this.now() - this.joinStarted < 15000) {
+        this.timers.clearTimeout(this.rejoinTimer);
+        this.rejoinTimer = this.timers.setTimeout(() => {
+          if (this.joining && this.link.join(this.lastJoin.address, undefined, 'internet') === false) {
+            this.joining = false;
+            this.say('请先连接联机助手。', 'error');
+          }
+        }, 2000);
+        return;
+      }
       this.joining = false;
+      if (this.lastJoin?.transport === 'internet') {
+        if (!this.room) this.say('无法加入互联网房间。' + (e.message || ''), 'error');
+        return;
+      }
       this.say('无法连接房间，请核对房主的 Wi-Fi 地址、热点设备隔离和助手防火墙权限。' + (e.message || ''), 'error');
       return;
     }
@@ -399,7 +440,7 @@ function newRoom({ isHost, name, me }) {
 
 function pickShared(room) {
   const { name, phase, hostSide, ready, names, world, matchId, result, testMode, guestChoosesWorld } = room || {};
-  return { name, phase, hostSide, ready: { ...ready }, names: { ...names }, world, matchId, result,
+  return { name, phase, hostSide, ready: { ...ready }, names: { ...names }, world, matchId, result: plantResult(result),
     testMode: testMode === true, guestChoosesWorld: guestChoosesWorld === true };
 }
 

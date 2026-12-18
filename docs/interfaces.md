@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.5.10**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **4**，联机助手 **0.3.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.0**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **5**，联机助手 **0.4.0**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -10,6 +10,7 @@
 | 本地 HTTP 与 WebSocket | `127.0.0.1:47800` | 浏览器测试台和机器人通过 WebSocket 使用相同控制包。`GET /status` 返回 `ok`、`helperVersion`、`protocol`、`modConnected`、`modLink`、`bridgeDir`、`peer`、`addresses`。开发探针通过 `POST /probe` 保存诊断导出。 |
 | 局域网发现 | UDP `47801`，组播 `239.255.80.86`，各网卡另发广播 | 建房时每 `1 s` 公告 `app`、`protocol`、`id`、`name`、`hostName`、`port`、`players`、`meta`。客人也会发出带 `app`、`protocol`、`query: "rooms"` 的询问，房主单播回复。房间从 UDP 源地址获得 `address`，最后一次公告超过 `3500 ms` 后由定期清理移除。 |
 | 助手对助手 | TCP WebSocket，默认 `47802` | 房主监听，同房接入一位客人。仅传内层对战 JSON；连接层每 `2 s` 检查并发 Ping，超过 `6 s` 无 Pong 终止。 |
+| 临时互联网房间 | `https://ppng.io`，一条 PUT 和一条 GET | 邀请串格式为 `PVZ1.<key>`，其中密钥为 24 字节随机数的 base64url 编码。两条路径由方向前缀和密钥经 SHA-256 派生。流内以该密钥做 TLS 1.3 PSK 认证，再建立 WebSocket。邀请串不进入中转请求或房间广播。 |
 
 调试两类消息时，用顶层字段判断层级。本机模组发 `{ "t": "send", "data": { "k": "…" } }`，对方助手收到内层 `{ "k": "…" }` 后交给它的模组 `{ "t": "peer", "data": { "k": "…" } }`。`t` 是本机控制协议，`k` 是双方模组的房间与对局协议。解析器接受 JSON 对象，并限制输入长度，助手 WebSocket 上限为 `1 MiB`。 [模组连接](../mod/src/net/helperClient.js) · [文件桥](../mod/src/net/fileBridge.js) · [助手入口](../helper/src/index.js) · [UDP 和 WebSocket](../helper/src/lan.js)
 
@@ -17,11 +18,11 @@
 
 | `t` | 方向 | 主要字段与行为 |
 | --- | --- | --- |
-| `hello` | 模组 → 助手 | `name, protocol`。协议 4 支持植物生命 ID、扫描失败标记和死亡补播。未通过协议校验的会话无法建房、加入或转发对局消息。 |
-| `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。协议匹配时 `transports` 为 `{lan: true, steam: false}`。协议不符时模组提示更新，忽略旧助手发送的房间和对局消息。 |
-| `host` / `hosting` | 请求 / 响应 | 请求携带 `transport: 'lan', room: {name, hostName, meta}`。响应携带 `port, addresses, roomId`。 |
+| `hello` | 模组 → 助手 | `name, protocol`。协议 5 支持临时互联网房间和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
+| `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。协议匹配时 `transports` 为 `{lan: true, internet: true, steam: false}`。协议不符时模组提示更新，忽略旧助手发送的房间和对局消息。 |
+| `host` / `hosting` | 请求 / 响应 | 请求携带 `transport` 与 `room: {name, hostName, meta}`。局域网 `lan` 返回 `port, addresses, roomId`。互联网 `internet` 返回 `transport, invite, roomId`。 |
 | `discover` / `rooms` | 请求 / 响应或自动推送 | 模组发送 `{transport: 'lan', on: true}` 立即主动搜房，`on: false` 停止轮询。助手返回 `rooms`，每项为 `{id, name, hostName, address, port, players, meta}`。 |
-| `join` / `peerOpen` | 请求 / 连接通知 | `join` 携带 `transport: 'lan', address, port`。连接建立后分别收到 `role: 'host' \| 'guest', remote`，已存在的连接也可能带 `resumed: true`。 |
+| `join` / `peerOpen` | 请求 / 连接通知 | 局域网携带 `transport: 'lan', address, port`。互联网使用 `transport: 'internet'`，在 `address` 传入邀请串。连接建立后分别收到 `role: 'host' \| 'guest', remote`，互联网连接的 `remote` 固定为 `internet`。 |
 | `send` / `peer` | 模组 → 本机助手 / 对方助手 → 对方模组 | `data` 为内层消息对象。房主开局时在外层附本地 `world` 规则对象，仅提供给房主助手。 |
 | `leave` / `unhost` | 模组 → 助手 | 离开对端连接或停止建房公告。 |
 | `peerClose` / `error` | 助手 → 模组 | 掉线带 `reason`。错误带 `code, message`，可附触发请求的 `for`。 |
@@ -54,7 +55,7 @@
 | `cmd` | 玩家 → 房主助手 | 僵尸端提交 `seq, op, id, lane, col, option?`。放置使用 `placeZombie` 或 `useItem`，两端均可提交 `surrender` 或 `left`。 |
 | `execute` / `executed` | 房主助手 ↔ 原生草坪 | 助手校验后发 `seq, id, lane, col, option?`。草坪按序号去重，回复 `seq, ok, reason`，失败后助手退费。 |
 | `resync` / `pause` | 房主助手 → 客户端 | 请求草坪发送基准快照，或向另一端传递 `paused` 状态。 |
-| `ack` | 房主助手 → 两端 | `seq, ok, reason, econ`。重发同序号的请求可取得缓存结果。 |
+| `ack` | 房主助手 → 僵尸方 | `seq, ok, reason, econ`。重发同序号的请求可取得缓存结果。 |
 | `spawned` | 房主助手 → 两端 | `e: EntityTuple`，尽快生成新对象的镜像。 |
 | `animation` | 房主助手 → 两端 | `id, animation: AnimationFrame`，原生骨骼动作开始。 |
 | `moved` | 房主助手 → 两端 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
@@ -67,7 +68,7 @@
 ### 放置坐标、回执和经济字段
 
 - `lane` 和 `col` 从零开始，草坪 `lane=0–4`、`col=0–8`。僵尸方指令允许在 `zombie_min_col` 至 `10` 之间点放，权威实际调用原生生成时钳到 `8`。道具目标 `lane` 只需行，`cell` 需行列且列不得小于 `min_col`，`none` 可让行列为 `null`。`option` 是选项 ID 字符串，如 `"5"` 表示增加五列迷雾。已有覆盖加上这次增量超过五列时，回执返回 `fog-limit`。
-- `econ` 含 `testMode`、已用秒数 `t`、脑子 `brains`、每秒脑子 `rate`、场景资源 `energy`、剩余秒数 `timeLeft`、各卡剩余冷却 `cd`，以及可选的 `remaining`。`remaining` 记一次激活后还能放多少次。冷却键默认用卡 ID，独立选项冷却用 `itemId:optionId`，如 `dinosaur:raptor`。
+- 植物方在 `begin` 和 `snap` 的 `econ` 中只收到 `testMode, t, timeLeft`。僵尸方另收到 `brains, rate, energy, cd` 和可选的 `remaining`。后者记录一次激活后还能放多少次。冷却键默认用卡 ID，独立选项冷却用 `itemId:optionId`，如 `dinosaur:raptor`。阳光余额只在植物端维护，掉落物仍随快照同步。只有僵尸方的 `end.stats` 包含 `brainsSpent`，共享房间状态省略此字段。
 - 常见拒绝原因包括 `unknown-card`、`bad-option`、`bad-lane`、`bad-column`、`outside-zone`、`not-running`、`match-over`、`locked`、`cooldown`、`brains`、`energy`、`busy`、`occupied`、`no-target`、`unsupported`、`spawn-failed`。客户端在连接不可用时返回 `disconnected`，已发送但未收到回执时返回 `unconfirmed`。
 
 以下示例为 JSONL 格式。第一行是僵尸方送给助手的请求，后两行是该方从本机助手收到的生成与成功回执，使用埃及铁桶木乃伊。
@@ -215,6 +216,8 @@ type EntityTuple = [
 | `visual(engine, payload, textures, elapsed)` | 播放一次视觉效果。`elapsed` 可选，返回自事件开始经过的对局秒数。返回布尔值或其 Promise，`true` 表示已处理，`false` 交给 HUD。原生效果已经发生时只在副本回放。 |
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
+
+金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。植物方按行生成 `prospector`，首波全部失败时返回 `spawn-failed` 并退费。首波成功后立即确认指令，由 `SceneItems.tick()` 在施放后第 15 秒分别为 `chicken_farmer` 和 `west_bullrider` 抽取 3 个不同的行。两波复用普通僵尸的生成和同步接口。见[西部技能测试](../test/cowboy.test.js)。
 
 海盗炮的 `param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
 

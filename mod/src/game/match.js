@@ -1,5 +1,5 @@
 // Drives one match on this client: level setup, native events and playback, disconnect handling, result.
-import { M, SIDES, otherSide } from '../../../shared/protocol.js';
+import { M, SIDES, otherSide, matchClock, plantResult } from '../../../shared/protocol.js';
 import { Emitter } from '../util/emitter.js';
 import { NativeLawn } from './nativeLawn.js';
 import { Replica } from './replica.js';
@@ -246,6 +246,7 @@ export class MatchController extends Emitter {
 
   onMessage(msg) {
     if (msg.k === M.END) {
+      if (this.state?.side === SIDES.PLANT) msg = plantResult(msg);
       this.lawn?.onMessage(msg);
       this.replica?.stop();
       this.finish({ winner: msg.winner, reason: msg.reason, t: msg.t, stats: msg.stats }, { confirmed: true });
@@ -255,8 +256,8 @@ export class MatchController extends Emitter {
     if (this.state.role === ROLE_LAWN) {
       if (!this.lawn?.running) return this.bufferEarly(msg);
       this.lawn.onMessage(msg);
-      if (msg.econ && [M.SNAP, M.BEGIN, M.ACK].includes(msg.k)) {
-        this.set({ econ: msg.econ, zombieReady: this.lawn.ready });
+      if (msg.econ && [M.SNAP, M.BEGIN].includes(msg.k)) {
+        this.set({ econ: matchClock(msg.econ), zombieReady: this.lawn.ready });
       }
       return;
     }

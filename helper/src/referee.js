@@ -1,6 +1,6 @@
 // One referee per match, in the hosting helper. Sender identity comes from the
 // local bridge / guest socket, never from a side or winner supplied by a mod.
-import { M, SIDES, otherSide, isForfeit, isZombieLife, isPlantLife, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
+import { M, SIDES, otherSide, isForfeit, isZombieLife, isPlantLife, matchClock, plantResult, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
 import { MatchEconomy } from '../../mod/src/match/economy.js';
 
 const { PLANT, ZOMBIE } = SIDES;
@@ -31,9 +31,12 @@ export class Referee {
   }
 
   both(packet) {
-    if (this.away) return this.deliver(this.hostSide, packet);
-    this.deliver(PLANT, packet);
-    this.deliver(ZOMBIE, packet);
+    if (!this.away || this.hostSide === PLANT) {
+      const view = packet.econ ? { ...packet, econ: matchClock(packet.econ) }
+        : packet.k === M.END ? plantResult(packet) : packet;
+      this.deliver(PLANT, view);
+    }
+    if (!this.away || this.hostSide === ZOMBIE) this.deliver(ZOMBIE, packet);
   }
 
   startClock() {
@@ -193,7 +196,7 @@ export class Referee {
 
   ack(seq, result) {
     this.commands.set(seq, { result });
-    this.both({ k: M.ACK, seq, ...result, econ: this.econ.state() });
+    this.deliver(ZOMBIE, { k: M.ACK, seq, ...result, econ: this.econ.state() });
   }
 
   acceptSample(msg) {

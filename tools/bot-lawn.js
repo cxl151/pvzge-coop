@@ -1,5 +1,5 @@
 import { LANES, LAST_LAWN_COL } from '../mod/src/match/economy.js';
-import { fogTiles, isPotion } from '../mod/src/game/items.js';
+import { fogTiles, GOLD_RUSH_TYPES, isPotion } from '../mod/src/game/items.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
 const PLANTS = {
@@ -34,6 +34,9 @@ export function createBotLawn(world) {
   const ordinaryTypes = new Set([basicType, ...['armor1', 'armor2', 'armor3', 'armor4', 'flag'].map(suffix => basicType + '_' + suffix),
     world.id + '_imp']);
   const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type);
+  // Allow both waves to be tested with basic movement. Individual cards still
+  // require native abilities and are checked via supportsZombie before spawning.
+  const goldRushTypes = new Set(world.id === 'cowboy' ? Object.values(GOLD_RUSH_TYPES) : []);
   const teamOf = e => isPotion(e.type) ? 'zombie' : e.kind === 'plant' || e.kind === 'zombie' ? e.kind : 'neutral';
   let fog = [];
   let seq = 0, sunSeq = 0, t = 0, sun = 0, sunCollected = 0, nextAction = 0, skyAt = 6, ended = false;
@@ -335,7 +338,9 @@ export function createBotLawn(world) {
       watchDeath: fn => subscribe(deathWatches, fn),
     },
     spawns: { async spawn({ kind, type, at: { laneIndex, columnIndex } }) {
-      if (kind === 'zombie' && !supportsZombie(type)) return { ok: false, reason: 'native-zombie-required', entities: [] };
+      if (kind === 'zombie' && !supportsZombie(type) && !goldRushTypes.has(type)) {
+        return { ok: false, reason: 'native-zombie-required', entities: [] };
+      }
       if (kind === 'plant' && !freeCell(laneIndex, columnIndex)) return { ok: false, reason: 'occupied' };
       return { ok: true, entities: [handle(add(kind, type, laneIndex, columnIndex))] };
     } },

@@ -96,19 +96,18 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     send(plant, M.NATIVE, { event: 'ready' });
     send(zombie, M.LOADOUT, { zombies: ['mummy'] });
     const [p, z] = await begin;
-    assert.deepEqual(p, z);
-    assert.equal(p.econ.brains, 150);
-    assert.equal(p.econ.rate, 9);
+    assert.deepEqual(p.econ, { t: 0, testMode: false, timeLeft: 480 });
+    assert.equal(z.econ.brains, 150);
+    assert.equal(z.econ.rate, 9);
     const cmd = { seq: 1, op: 'placeZombie', id: 'mummy', lane: 0, col: 8 };
     const execute = receive(plant, M.EXECUTE);
     send(plant, M.END, { winner: 'plant' }); // neither client can issue a verdict
     send(zombie, M.EXECUTE, { seq: 99 });
     send(zombie, M.CMD, cmd);
     assert.equal((await execute).seq, 1);
-    const ack = both(M.ACK);
+    const ack = receive(zombie, M.ACK);
     send(plant, M.EXECUTED, { seq: 1, ok: true });
-    const [paid, other] = await ack;
-    assert.deepEqual(paid, other);
+    const paid = await ack;
     // The referee clock keeps advancing during the file-bridge round trip.
     assert.ok(Math.abs(paid.econ.brains - Math.floor(100 + paid.econ.t * 9)) <= 1);
     assert.ok(paid.econ.cd.mummy > 0 && paid.econ.cd.mummy <= 3.8);
@@ -142,7 +141,9 @@ test('mod <-> helper over the file bridge, relayed to a websocket peer', async t
     send(plant, M.CMD, { op: 'surrender' });
     const [aEnd, bEnd] = await end;
     off();
-    assert.deepEqual(aEnd, bEnd);
+    assert.equal(aEnd.stats.brainsSpent, undefined);
+    assert.equal(bEnd.stats.brainsSpent, 50);
+    assert.equal(aEnd.winner, bEnd.winner);
     assert.equal(aEnd.winner, 'zombie');
     assert.equal(aEnd.stats.zombiesPlaced, 1);
     if (hostSide === 'plant') {
