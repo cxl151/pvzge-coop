@@ -1,8 +1,14 @@
 // Authority-side match economy: brains, scene energy, cooldowns, unlocks, timer. Pure logic, no game calls.
 
 export const LANES = 5;
+export const LAST_LAWN_COL = 8;
 export const MAX_SPAWN_COL = 10;
 export const MAX_LOADOUT = 8;
+
+export function onLawn(lane, col) {
+  return Number.isInteger(lane) && lane >= 0 && lane < LANES &&
+    Number.isInteger(col) && col >= 0 && col <= LAST_LAWN_COL;
+}
 
 const BRAIN_RATE_TIMES = [0, 60, 120, 180, 300, 420];
 const DEFAULT_BRAIN_RATES = [9, 12, 16.5, 21, 25.5, 30];

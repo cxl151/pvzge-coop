@@ -1,4 +1,4 @@
-import { LANES } from '../mod/src/match/economy.js';
+import { LANES, LAST_LAWN_COL } from '../mod/src/match/economy.js';
 import { fogTiles, isPotion } from '../mod/src/game/items.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
@@ -170,11 +170,12 @@ export function createBotLawn(world) {
       while (hole.steps && hole.next <= t) {
         for (const p of [...plants.values()].sort((a, b) => b.col - a.col)) {
           if (p.landing > hole.next) continue;
-          if (p.col === 8) { remove(p, null, 'chiHole'); continue; }
-          if (!hole.limit.has(p)) hole.limit.set(p, Math.min(8, p.col + CHI_DISTANCE));
+          if (!hole.limit.has(p)) hole.limit.set(p, p.col + CHI_DISTANCE);
           let col = p.col + 1;
-          while (col <= hole.limit.get(p) && racks.has(key(p.lane, col))) col++;
-          if (col > hole.limit.get(p) || plants.has(key(p.lane, col))) continue;
+          while (col <= LAST_LAWN_COL && col <= hole.limit.get(p) && racks.has(key(p.lane, col))) col++;
+          if (col > hole.limit.get(p)) continue;
+          if (col > LAST_LAWN_COL) { remove(p, null, 'chiHole'); continue; }
+          if (plants.has(key(p.lane, col))) continue;
           plants.delete(key(p.lane, p.col));
           p.landing = hole.next + (col - p.col) * CHI_STEP;
           p.x = p.col = col;

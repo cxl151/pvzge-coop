@@ -1,10 +1,8 @@
-import { LANES } from '../match/economy.js';
+import { LANES, LAST_LAWN_COL as LAST_COL, onLawn } from '../match/economy.js';
 import { patchMethod } from './nativePatch.js';
 
 // The display enum has additional skins which KongfuBasicZombie.judgeTombDetectAsRack ignores.
 export const RACK_TYPES = ['torch', 'bomb', 'flag', 'hammer', 'helmet'].map(name => 'kongfu_rack_' + name);
-const RACK_COUNT = 3;
-const LAST_COL = 8;
 export const CHI_DISTANCE = 2;
 const CHI_OPENING = 1.33; // Spawn animation's absorbStart event
 const CHI_WARNING = 2;
@@ -15,42 +13,65 @@ export const CHI_STEP = 1;
 const CHI_LIFESPAN = (CHI_DISTANCE - .5) * CHI_STEP;
 export const CHI_SECONDS = CHI_START + CHI_LIFESPAN;
 
-// Native pushPlantRight skips blocked cells (including racks). Charge a skipped
-// square against the same two-column distance and leave a blocked landing alone.
+// chi_right visits the front of the lane first. A plant that can move has
+// already reserved its destination. putPlantAvailable(false, ...) ignores
+// occupants, so also check that the previous stack actually vacated the tile.
+function chiLanding(cell, stack, limit) {
+  for (let col = cell.cIndex + 1; col <= limit; col++) {
+    if (col > LAST_COL) return col;
+    cell = cell.righter;
+    if (cell?.cIndex !== col || typeof cell.putPlantAvailable !== 'function' ||
+        typeof cell.getAllPlants !== 'function' || cell.plantSpawning || cell._tombwaiting) return;
+    if (!stack.every(p => cell.putPlantAvailable(false, p.ID, false))) continue;
+    // Never enter native recursion on a blocked stack: a failed recursive
+    // push makes the game throw away the plant behind it, even in mid-lawn.
+    if (cell.getAllPlants(true, false)?.length === 0) return col;
+    return;
+  }
+}
+
 // Only intercept pushes inside this hole's synchronous update, never a zombie's.
-function limitChiDistance(hole) {
+function limitChiDistance(hole, square, signal) {
   const mech = globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.footballmech;
-  if (!mech?.pushPlantRight) return;
+  if (typeof mech?.pushPlantRight !== 'function') return;
   const limits = new WeakMap();
   const restore = patchMethod(hole, 'characterUpdate', update => function (...args) {
     if (!this.absorbing || this.AbsorbCD > 0) return update.apply(this, args);
-    const undo = patchMethod(mech, 'pushPlantRight', push => function (plant, damage, seconds, ...rest) {
+    const undo = patchMethod(mech, 'pushPlantRight', push => function (plant, damage, seconds = CHI_STEP, ...rest) {
       const cell = plant?.plantInLnC;
-      if (!cell || plant.leapTween) return push.apply(this, arguments);
+      if (!Number.isInteger(cell?.cIndex) || typeof cell.getAllPlants !== 'function' || plant.leapTween) return false;
+      const stack = cell.getAllPlants(true, false);
+      if (!Array.isArray(stack) || !stack.length || stack.some(p => !p || p.invincible || p.fooding ||
+          p.leapTween || p.objdata?.CannotBePushedByFootballMech || p.leapDisable?.())) return false;
       if (!limits.has(plant)) limits.set(plant, cell.cIndex + CHI_DISTANCE);
-      const limit = limits.get(plant);
-      if (cell.cIndex >= limit) return false;
-      if (limit <= LAST_COL) {
-        const stack = cell.getAllPlants(true, false);
-        let to = cell.righter;
-        while (to.cIndex <= limit && !stack.every(p => to.putPlantAvailable(false, p.ID, false))) {
-          if (to.cIndex === limit) return false;
-          to = to.righter;
+      const col = chiLanding(cell, stack, limits.get(plant));
+      if (col == null) return false;
+      if (col > LAST_COL) {
+        // Skipping a rack at the edge would use throwAway instead of the
+        // native absorption watched by both the game and our death reporter.
+        let absorbed = false;
+        for (const p of stack) {
+          if (p.canBeChied?.() !== false && absorbChiPlant(square, p, hole.worldPosition)) absorbed = true;
         }
-        seconds *= to.cIndex - cell.cIndex;
+        return absorbed;
       }
-      return push.call(this, plant, damage, seconds, ...rest);
+      return push.call(this, plant, damage, seconds * (col - cell.cIndex), ...rest);
     });
     try { return update.apply(this, args); }
     finally {
       undo?.();
-      if (this.dead) restore?.();
+      if (this.dead) close();
     }
   });
+  function close() {
+    signal?.removeEventListener('abort', close);
+    restore?.();
+  }
+  return restore && close;
 }
 
-export function placeChiHole(square, replica = false, age = 0) {
-  if (!square?.placeKongfuChiHole || age >= CHI_SECONDS) return false;
+export function placeChiHole(square, replica = false, age = 0, signal) {
+  if (signal?.aborted || typeof square?.placeKongfuChiHole !== 'function' || !Number.isFinite(age) || age >= CHI_SECONDS) return false;
   const props = {
     Direction: 1, Column: LAST_COL, LanesToAffect: Array.from({ length: LANES }, (_, lane) => lane),
     TimeBeforeAbsorbing: Math.max(0, CHI_WARNING - age), PlantMovingTimeBetweenSquares: CHI_STEP,
@@ -63,42 +84,54 @@ export function placeChiHole(square, replica = false, age = 0) {
   if (replica) {
     // Keep the native warning shakes until the first actual pull.
     hole.holeProps = { ...props, get LanesToAffect() { return hole.AbsorbCD > 0 ? props.LanesToAffect : []; } };
-  } else limitChiDistance(hole);
+  } else {
+    const close = limitChiDistance(hole, square, signal);
+    if (close) signal?.addEventListener('abort', close, { once: true });
+  }
   return true;
 }
 
 export function chiPlantFrame(square, plant) {
   const cell = plant?.plantInLnC;
-  if (!cell?.isInLawn() || !square?.SquareWidth || !Number.isFinite(plant.worldPositionX)) return;
+  if (typeof cell?.isInLawn !== 'function' || !cell.isInLawn() || !onLawn(cell.lIndex, cell.cIndex) || !Number.isFinite(plant.worldPositionX) ||
+      !Number.isFinite(square?.SquareWidth) || square.SquareWidth <= 0 || typeof square.getSquareWorldPosition !== 'function') return;
   // During a native leap the destination is already reserved, while cIndex
   // can still be the previous square. Send both destination and visual progress.
   const origin = square.getSquareWorldPosition(cell.lIndex, 0);
+  if (!Number.isFinite(origin?.x)) return;
   return { lane: cell.lIndex, col: cell.cIndex, boardX: (plant.worldPositionX - origin.x) / square.SquareWidth };
 }
 
-export function moveChiPlant(square, plant, { lane, col, boardX }) {
+export function moveChiPlant(square, plant, frame) {
+  const { lane, col, boardX } = frame ?? {};
   const from = plant?.plantInLnC;
-  if (!from || plant.leapTween || !Number.isInteger(lane) || lane < 0 || lane >= LANES ||
-      !Number.isInteger(col) || col < 0 || col > LAST_COL || (from.lIndex === lane && from.cIndex === col)) return;
+  if (!from || plant.leapTween || !onLawn(lane, col) || (from.lIndex === lane && from.cIndex === col) ||
+      typeof square?.getLnC !== 'function' || typeof plant.leapTo !== 'function') return;
   const to = square.getLnC(lane, col);
-  if (!to?.isInLawn()) return;
+  if (typeof to?.isInLawn !== 'function' || !to.isInLawn()) return;
   const seconds = Number.isFinite(boardX) ? Math.min(CHI_DISTANCE, Math.abs(col - boardX)) * CHI_STEP : 0;
   plant.leapTo(to, seconds, col - from.cIndex > 1 ? 100 : 0, true);
 }
 
-export function absorbChiPlant(square, plant) {
-  if (!plant?.isAlive() || !plant.absorbedByChiHole) return false;
-  const center = square.getSquareWorldPosition((LANES - 1) / 2, LAST_COL);
-  plant.absorbedByChiHole({ x: center.x + .45 * square.SquareWidth, y: center.y }, CHI_STEP);
+export function absorbChiPlant(square, plant, position) {
+  if (typeof plant?.isAlive !== 'function' || !plant.isAlive() || typeof plant.absorbedByChiHole !== 'function') return false;
+  if (!position) {
+    if (!Number.isFinite(square?.SquareWidth) || square.SquareWidth <= 0 ||
+        typeof square.getSquareWorldPosition !== 'function') return false;
+    const center = square.getSquareWorldPosition((LANES - 1) / 2, LAST_COL);
+    if (!Number.isFinite(center?.x) || !Number.isFinite(center.y)) return false;
+    position = { x: center.x + .45 * square.SquareWidth, y: center.y };
+  }
+  plant.absorbedByChiHole(position, CHI_STEP);
   return !plant.isAlive();
 }
 
 export function rackCell(square, lane, col) {
-  if (!Number.isInteger(lane) || lane < 0 || lane >= LANES ||
-      !Number.isInteger(col) || col < 0 || col > LAST_COL) return;
-  const cell = square?.getLnC?.(lane, col);
-  if (cell?.isInLawn() && !cell._tombwaiting && !cell.plantSpawning && !cell.getAllPlants().length &&
-      cell.tombable() && cell.SpawnGridItem) return cell;
+  if (!onLawn(lane, col) || typeof square?.getLnC !== 'function') return;
+  const cell = square.getLnC(lane, col);
+  if (typeof cell?.isInLawn === 'function' && cell.isInLawn() && !cell._tombwaiting && !cell.plantSpawning &&
+      typeof cell.getAllPlants === 'function' && cell.getAllPlants()?.length === 0 &&
+      typeof cell.tombable === 'function' && cell.tombable() && typeof cell.SpawnGridItem === 'function') return cell;
 }
 
 // The level's InitialGridItemPlacements uses SpawnGridItem, which creates the
@@ -108,10 +141,11 @@ export async function spawnWeaponRack(square, lane, col, type) {
   const cell = rackCell(square, lane, col);
   if (!cell) return;
   const rack = await cell.SpawnGridItem(type);
-  if (!rack?.node?.isValid || rack.tombInLnC !== cell) return;
-  const alive = () => !!rack.node?.isValid && rack.tombInLnC === cell && cell.tombstone === rack && rack.isAlive();
+  const alive = () => !!rack?.node?.isValid && rack.tombInLnC === cell && cell.tombstone === rack &&
+    typeof rack.isAlive === 'function' && rack.isAlive();
+  if (!alive()) return;
   const change = amount => {
-    if (!alive()) return;
+    if (!alive() || !Number.isFinite(rack.health) || !Number.isFinite(amount) || typeof rack.onDamaged !== 'function') return;
     const old = rack.health;
     rack.health += amount;
     rack.onDamaged(old, rack.health);
@@ -122,31 +156,6 @@ export async function spawnWeaponRack(square, lane, col, type) {
     id: rack.uuid, kind: 'tomb', isAlive: alive,
     snapshot: () => ({ health: { totalCurrent: rack.health } }),
     damage: amount => change(-amount), heal: change,
-    eliminate: () => { if (alive()) rack.die(); },
+    eliminate: () => { if (alive() && typeof rack.die === 'function') rack.die(); },
   };
-}
-
-export async function placeWeaponRacks(items, minCol) {
-  const { engine, random, lifetime, log } = items;
-  if (!engine.canPlaceWeaponRack || !engine.spawnWeaponRack) return { ok: false, reason: 'unsupported' };
-  const cells = [];
-  for (let lane = 0; lane < LANES; lane++) {
-    for (let col = minCol; col <= LAST_COL; col++) {
-      if (engine.canPlaceWeaponRack(lane, col)) cells.push({ lane, col });
-    }
-  }
-  if (cells.length < RACK_COUNT) return { ok: false, reason: 'rack-space' };
-  const placed = [];
-  // Draw without replacement. A cell can become busy while the prefab loads.
-  while (cells.length && placed.length < RACK_COUNT && !lifetime.signal.aborted) {
-    const [{ lane, col }] = cells.splice(Math.floor(random() * cells.length), 1);
-    const type = RACK_TYPES[Math.floor(random() * RACK_TYPES.length)];
-    try {
-      const rack = await engine.spawnWeaponRack(lane, col, type);
-      if (rack) placed.push(rack);
-    } catch (e) { log('weapon rack: ' + e.message); break; }
-  }
-  if (placed.length === RACK_COUNT && !lifetime.signal.aborted) return { ok: true, snapshot: true };
-  for (const rack of placed) rack.eliminate();
-  return { ok: false, reason: lifetime.signal.aborted ? 'match-over' : 'spawn-failed' };
 }

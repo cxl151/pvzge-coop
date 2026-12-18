@@ -5,15 +5,15 @@
 // necromancy (Egypt): 3 tombstones on random free cells right of column `param`, then every tombstone of
 //         that type raises a random zombie (native "亡灵返乡"). Each step falls back to plain spawns.
 // The native lawn reports visual events to the referee for ordered playback.
-import { LANES } from '../match/economy.js';
+import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
-import { CHI_SECONDS, placeWeaponRacks } from './kongfu.js';
+import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 
 export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
-const BACK_LINE = 8;
+const RACK_COUNT = 3;
 const CANNON_MAX_TARGETS = 3;
 export const CANNON_FLIGHT_SECONDS = 0.8;
 const CANNON_REPLAY_SECONDS = 1;
@@ -67,7 +67,7 @@ const EFFECTS = new Map([
     use: items => items.chiHole(),
     visual: (engine, v, textures, elapsed) => engine.placeChiHole?.(true, Math.max(0, elapsed?.() ?? 0)) ?? false,
   }],
-  ['weaponRack', { use: (items, card) => placeWeaponRacks(items, card.minCol) }],
+  ['weaponRack', { use: (items, card) => items.placeWeaponRacks(card.minCol) }],
   ['rift', { use: items => items.modern.openRift() }],
   ['portal', { use: (items, card, lane, col) => items.modern.placePortal(lane, col) }],
   ['potion', { use: (items, card, lane, col) => items.potion(card, lane, col) }],
@@ -95,11 +95,6 @@ const EFFECTS = new Map([
     },
   }],
 ]);
-
-function onLawn(lane, col) {
-  return Number.isInteger(lane) && lane >= 0 && lane < LANES
-    && Number.isInteger(col) && col >= 0 && col <= BACK_LINE;
-}
 
 export function cannonEffectCells(cells) {
   if (!Array.isArray(cells)) return [];
@@ -135,7 +130,7 @@ export function syncSceneItems(engine, scene) {
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
     now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie }) {
-    this.visual = visual;     // plays an effect here and reports it to the referee (NativeLawn.emitVisual)
+    this.visual = visual;     // visual(event, local = true) reports to the referee and optionally plays here
     this.stepMs = stepMs;
     this.ctx = ctx;
     this.engine = engine;
@@ -220,11 +215,40 @@ export class SceneItems {
   }
 
   chiHole() {
-    if (!this.engine.placeChiHole?.()) return { ok: false, reason: 'unsupported' };
+    if (!this.engine.placeChiHole?.(false, 0, this.lifetime.signal)) return { ok: false, reason: 'unsupported' };
     // The native hole already plays its own effects here. Only replay it on the other lawn.
     const event = this.visual({ handler: 'chiHole', replayUntil: this.now() + CHI_SECONDS }, false);
     if (event) this.recentVisuals.set(event.frame, event);
     return { ok: true, snapshot: true };
+  }
+
+  async placeWeaponRacks(minCol) {
+    const { engine, lifetime: { signal } } = this;
+    if (typeof engine.canPlaceWeaponRack !== 'function' || typeof engine.spawnWeaponRack !== 'function') {
+      return { ok: false, reason: 'unsupported' };
+    }
+    const cells = [];
+    for (let lane = 0; lane < LANES; lane++) {
+      for (let col = minCol; col <= BACK_LINE; col++) {
+        if (engine.canPlaceWeaponRack(lane, col)) cells.push({ lane, col });
+      }
+    }
+    if (cells.length < RACK_COUNT) return { ok: false, reason: 'rack-space' };
+    const placed = [];
+    // Draw without replacement. A cell can become busy while the prefab loads.
+    while (cells.length && placed.length < RACK_COUNT && !signal.aborted) {
+      const { lane, col } = this.drawOne(cells);
+      const [type] = this.pick(RACK_TYPES, 1);
+      try {
+        const rack = await engine.spawnWeaponRack(lane, col, type);
+        if (rack) placed.push(rack);
+      } catch (e) { this.log('weapon rack: ' + e.message); break; }
+    }
+    if (placed.length === RACK_COUNT && !signal.aborted) return { ok: true, snapshot: true };
+    for (const rack of placed) {
+      try { rack.eliminate(); } catch (e) { this.log('weapon rack cleanup: ' + e.message); }
+    }
+    return { ok: false, reason: signal.aborted ? 'match-over' : 'spawn-failed' };
   }
 
   zombiesInLane(lane) {
@@ -286,9 +310,13 @@ export class SceneItems {
     return cells;
   }
 
+  drawOne(pool) {
+    return pool.splice(Math.floor(this.random() * pool.length), 1)[0];
+  }
+
   pick(list, n) {
     const pool = [...list], out = [];
-    while (pool.length && out.length < n) out.push(pool.splice(Math.floor(this.random() * pool.length), 1)[0]);
+    while (pool.length && out.length < n) out.push(this.drawOne(pool));
     return out;
   }
 

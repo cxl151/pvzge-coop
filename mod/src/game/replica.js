@@ -15,6 +15,10 @@ const MAX_PLAYBACK_LAG = 2;
 const COMMAND_TIMEOUT_MS = 4000;
 const MISSING_FROM_SCAN = {};
 const isRack = entry => entry.kind === 'tomb' && RACK_TYPES.includes(entry.type);
+// A native rack node can be recycled between two snapshots. Its replacement
+// can carry the same weapon, but a different cell requires a new grid item.
+const sameSpawn = (a, b) => a.type === b.type && a.kind === b.kind &&
+  (!isRack(b) || (a.lane === b.lane && a.col === b.col));
 
 export class Replica {
   constructor({ ctx, send, world, engine = null, log = () => {}, trace = () => {}, now = () => Date.now(), onVisual = () => {} }) {
@@ -145,7 +149,7 @@ export class Replica {
     if (!e || !e.type || this.retired.has(e.id)) return;
     if (this.pending.has(e.id)) { this.pending.set(e.id, e); return; }
     const entry = this.byRemote.get(e.id);
-    if (entry && safeAlive(entry.handle) && entry.type === e.type) { entry.lastSeen = this.now(); return; }
+    if (entry && safeAlive(entry.handle) && sameSpawn(entry, e)) { entry.lastSeen = this.now(); return; }
     if (entry && safeAlive(entry.handle)) { this.log(`mirror ${e.id}: ${entry.type} → ${e.type}`); this.remove(e.id); }
     else if (entry) {
       if (e.kind === 'zombie' && this.repaired.has(e.id)) return;
@@ -169,7 +173,7 @@ export class Replica {
       const handle = r.entities.find(h => h.kind === e.kind) || r.entities[0];
       const removed = this.pendingRemovals.get(e.id);
       const latest = this.pending.get(e.id);
-      if (!this.running || removed || this.retired.has(e.id) || latest.type !== e.type) {
+      if (!this.running || removed || this.retired.has(e.id) || !sameSpawn(e, latest)) {
         const removal = this.running ? removed : undefined;
         const motion = e.kind === 'zombie' && this.engine?.trackReplicaZombie?.(handle.id, e.lane);
         if (motion) {
@@ -183,6 +187,7 @@ export class Replica {
         return;
       }
       const local = { handle, type: e.type, kind: e.kind, lastSeen: this.now(), motion: null };
+      if (isRack(e)) { local.lane = e.lane; local.col = e.col; }
       this.byRemote.set(e.id, local);
       this.byLocal.set(handle.id, e.id);
       this.orphans.delete(handle.id);
@@ -191,9 +196,9 @@ export class Replica {
     } catch (err) {
       this.log('mirror error: ' + err.message);
     } finally {
-      // A command can reveal the true armoured type after a provisional snapshot started spawning.
+      // A later snapshot can reveal the true armoured type or a replacement rack.
       const latest = this.pending.get(e.id);
-      const replace = this.running && latest.type !== e.type && !this.pendingRemovals.has(e.id);
+      const replace = this.running && !sameSpawn(e, latest) && !this.pendingRemovals.has(e.id);
       this.pending.delete(e.id);
       this.pendingRemovals.delete(e.id);
       if (replace) this.ensure(latest);
@@ -472,7 +477,7 @@ export class Replica {
     if (this.retired.has(e.id)) return;
     if (this.pendingRemovals.get(e.id) === MISSING_FROM_SCAN) this.pendingRemovals.delete(e.id);
     const entry = this.byRemote.get(e.id);
-    if (entry && safeAlive(entry.handle) && entry.type === e.type) { entry.lastSeen = now; this.correct(entry, e, e.flash === true); }
+    if (entry && safeAlive(entry.handle) && sameSpawn(entry, e)) { entry.lastSeen = now; this.correct(entry, e, e.flash === true); }
     else this.ensure(e);
   }
 

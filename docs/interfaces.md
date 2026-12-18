@@ -167,7 +167,13 @@ type EntityTuple = [
 | `teleportZombie(id, fromLane, lane, col)` | 更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
 | `zombieFrame(id, lane, x)`、`trackReplicaZombie(id, lane)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)`、`close(message?)`。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
-| `watchPlantDefeats(fn)`、`playPlantDefeat(id, effect, sourceId?)` | 监听原生烧灼和砸击。回调 `fn(id, effect, sourceId, position)`。同一个权威事件在副本调用 `Plant.burn` 或 `Plant.normalSmash`。|
+| `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?)` | 监听烧灼、砸击和 `Plant.absorbedByChiHole`，返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本通过 `playPlantDefeat` 回放烧灼和砸击。吞噬使用 `effect: 'chiHole'`，没有攻击者 ID，副本调用 `absorbChiPlant`。 |
+| `placeChiHole(replica = false, age = 0, signal?)` | 调用 `Square.placeKongfuChiHole`，返回是否创建成功。`age` 为已过去的对局秒数。植物方在黑洞更新期间限制每株植物的移动距离，黑洞结束或对局的 `AbortSignal` 触发时恢复原生方法。副本只播放黑洞和预警。 |
+| `chiPlantFrame(id)` | 读取 `plantInLnC` 和植物的世界坐标，返回 `{lane, col, boardX}`。移动开始时 `col` 已指向落点，`boardX` 记录当前进度。原生坐标不可用时返回 `undefined`。 |
+| `moveChiPlant(id, frame)` | 副本按目标格和剩余距离调用 `Plant.leapTo`。跳跃中、已到位或目标无效时跳过。 |
+| `absorbChiPlant(id)` | 副本收到吞噬事件后，调用 `Plant.absorbedByChiHole` 将植物吸向右侧黑洞。返回是否已移除植物，失败时沿用通用移除流程。 |
+| `canPlaceWeaponRack(lane, col)` | 检查草坪边界、植物、正在生成的物件及原生 `LnC.tombable()`，返回该格是否可放置。道具层通过 `min_col` 限定候选列。 |
+| `spawnWeaponRack(lane, col, type)` | 再次检查格子和装备类型，异步调用 `LnC.SpawnGridItem`。成功后返回带有 `id`、`kind`、`isAlive`、`snapshot`、`damage`、`heal` 和 `eliminate` 的句柄。格子被占或原生组件不可用时返回 `undefined`。 |
 | `watchMowers(fn)`、`replicaMowers()` | 植物方回调 `fn(zombieId, position, mowerFrame, direction)`，监听对象含 `snapshot()` 与 `close()`。副本用 `sync(available, frames)`、`impact(lane, frame)`、`tick(dt)`、`close()`。 |
 | `watchSunDrops()`、`mirrorSunDrops()` | 原生草坪返回 `snapshot()` 与 `close()`。副本返回 `sync(frames)`、`tick(dt)` 与 `close()`。从原生 `Droppings` 读层级，通过 `NodePools` 生成和回收阳光。 |
 | `setFogColumns(columns)`、`fogSnapshot()`、`syncFog(tiles)` | 通过 `Square` 读写具有 `PvPSceneFog` 标记的原生迷雾格。 |
@@ -205,7 +211,7 @@ type EntityTuple = [
 
 | 回调 | 约定 |
 | --- | --- |
-| `use(items, card, lane, col)` | 原生草坪执行效果，返回或异步返回 `{ok, reason?, visual?, snapshot?, eliminated?}`，可附业务结果。`card` 已合并选项。处理器可以调用 `items.visual(visual)` 通知两边播放。成功时可用 `snapshot: true` 请求立即下发快照。 |
+| `use(items, card, lane, col)` | 原生草坪执行效果，返回或异步返回 `{ok, reason?, visual?, snapshot?, eliminated?}`，可附业务结果。`card` 已合并选项。`items.visual(visual, local = true)` 向助手上报事件并返回带帧号和时间的消息。默认同时在本地播放。原生黑洞已经在植物方播放，调用时传入 `false`，只让副本回放。成功时可用 `snapshot: true` 请求立即下发快照。 |
 | `visual(engine, payload, textures, elapsed)` | 播放一次视觉效果。`elapsed` 可选，返回自事件开始经过的对局秒数。返回布尔值或其 Promise，`true` 表示已处理，`false` 交给 HUD。原生效果已经发生时只在副本回放。 |
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |

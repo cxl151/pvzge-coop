@@ -879,7 +879,7 @@ export function createEngine(ctx, log = () => {}) {
       globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame,
-    placeChiHole: (replica, age) => placeChiHole(findClass('Square'), replica, age),
+    placeChiHole: (replica, age, signal) => placeChiHole(findClass('Square'), replica, age, signal),
     chiPlantFrame: id => chiPlantFrame(findClass('Square'), findPlant(id)),
     moveChiPlant: (id, frame) => moveChiPlant(findClass('Square'), findPlant(id), frame),
     absorbChiPlant: id => absorbChiPlant(findClass('Square'), findPlant(id)),
