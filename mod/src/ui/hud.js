@@ -8,11 +8,11 @@ import { ModernOverlay } from './modernOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
-  goldRush: `金矿热潮 · 每行召唤 2 只淘金僵尸，${GOLD_RUSH_DELAY} 秒后鸡贼僵尸和骑牛小鬼各自随机选 3 行，每行 1 只`,
+  goldRush: `金矿热潮 · 每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
   chiHole: '时空黑洞 · 将五行植物向右吸两列，越过右边界的植物会被吞噬',
   weaponRack: '武器架 · 在第 5–9 列随机选三个空格，每架独立随机一种装备',
   rift: `时空裂缝 · 后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
-  portal: '传送门 · 依次点两格开启双向传送，持续 30 秒，最多两组',
+  portal: `传送门 · 在第 5–9 列点两格开启双向传送，僵王除外。持续 30 秒，最多 ${MAX_PORTAL_PAIRS} 组`,
 };
 
 export class Hud {
@@ -325,7 +325,10 @@ export class Hud {
     const zone = this.zoneFor(card);
     let col = cell.columnIndex;
     if (zone.rowOnly) col = null;
-    else if (col < zone.min) { this.overlay.toast(REASON_TEXT['outside-zone'], 'warning', 1500); return; }
+    else if (card.handler === 'portal' && (col < zone.min || col > zone.max)) {
+      this.overlay.toast('传送门只能放在第 5–9 列', 'warning', 1500);
+      return;
+    } else if (col < zone.min) { this.overlay.toast(REASON_TEXT['outside-zone'], 'warning', 1500); return; }
     if (card.kind === 'item') this.placingItem = true;
     let res;
     try { res = await this.match.place(card, cell.laneIndex, col, option); }

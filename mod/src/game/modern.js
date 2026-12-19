@@ -1,14 +1,15 @@
 import { LANES } from '../match/economy.js';
 
 export const MODERN_DURATION = 30;
-export const MAX_RIFTS = 3;
-const FIRST_RIFT_COL = 4;
+export const MAX_RIFTS = 4;
+export const MAX_PORTAL_PAIRS = 3;
+const FIRST_MODERN_COL = 4; // Lawn columns 5–9 are indexed 4–8.
 const WAVE_SECONDS = 6;
 const EPSILON = 1e-8;
-export const MAX_PORTAL_PAIRS = 2;
+const isBoss = type => typeof type === 'string' && /^(?:RTID\()?(?:zomboss|kongfu_boss)/i.test(type);
 const sameCell = (a, lane, col) => a?.[0] === lane && a[1] === col;
 const validLane = lane => Number.isInteger(lane) && lane >= 0 && lane < LANES;
-const validCol = col => Number.isInteger(col) && col >= 0 && col <= 8;
+const validCol = col => Number.isInteger(col) && col >= FIRST_MODERN_COL && col <= 8;
 const validCell = cell => Array.isArray(cell) && validLane(cell[0]) && validCol(cell[1]);
 const validTime = time => Number.isFinite(time) && time > 0 && time <= MODERN_DURATION + EPSILON;
 
@@ -18,9 +19,9 @@ export function readModernScene(scene) {
   const { rifts, portals } = scene;
   return {
     rifts: Array.isArray(rifts) ? rifts.slice(0, MAX_RIFTS).filter(r =>
-      validLane(r?.lane) && validCol(r.col) && r.col >= FIRST_RIFT_COL && validTime(r.left)) : [],
+      validLane(r?.lane) && validCol(r.col) && validTime(r.left)) : [],
     portals: Array.isArray(portals) ? portals.slice(0, MAX_PORTAL_PAIRS).filter(p =>
-      (p?.group === 1 || p?.group === 2) && validCell(p.a) &&
+      Number.isInteger(p?.group) && p.group >= 1 && p.group <= MAX_PORTAL_PAIRS && validCell(p.a) &&
       (p.b === null ? p.left === null : validCell(p.b) && validTime(p.left))) : [],
   };
 }
@@ -29,7 +30,7 @@ export function readModernScene(scene) {
 export function riftCandidates(cards, engine) {
   const types = new Map();
   for (const card of cards) {
-    if (!card.enabled || /^(zomboss|kongfu_boss)/.test(card.type) || types.has(card.type)) continue;
+    if (!card.enabled || isBoss(card.type) || types.has(card.type)) continue;
     if (engine.supportsZombie?.(card.type) === false) continue;
     types.set(card.type, { type: card.type, weight: 1 / Math.max(1, card.cost) });
   }
@@ -63,7 +64,7 @@ export class ModernSkills {
     // Draw uniformly from the remaining squares so each countdown stays visible.
     const cells = [];
     for (let lane = 0; lane < LANES; lane++) {
-      for (let col = FIRST_RIFT_COL; col <= 8; col++) {
+      for (let col = FIRST_MODERN_COL; col <= 8; col++) {
         if (!this.rifts.some(r => r.lane === lane && r.col === col)) cells.push({ lane, col });
       }
     }
@@ -74,7 +75,8 @@ export class ModernSkills {
 
   placePortal(lane, col) {
     if (!validLane(lane)) return { ok: false, reason: 'bad-lane' };
-    if (!validCol(col)) return { ok: false, reason: 'bad-column' };
+    if (!Number.isInteger(col)) return { ok: false, reason: 'bad-column' };
+    if (!validCol(col)) return { ok: false, reason: 'outside-zone' };
     if (this.pairs.some(p => sameCell(p.a, lane, col) || sameCell(p.b, lane, col))) {
       return { ok: false, reason: 'portal-occupied' };
     }
@@ -85,7 +87,8 @@ export class ModernSkills {
     } else {
       if (this.pairs.length >= MAX_PORTAL_PAIRS) return { ok: false, reason: 'portal-limit' };
       // Reuse the free number without recoloring a surviving pair.
-      const group = this.pairs.some(p => p.group === 1) ? 2 : 1;
+      let group = 1;
+      while (this.pairs.some(p => p.group === group)) group++;
       this.pairs.push({ group, a: [lane, col], b: null, end: null });
     }
     return { ok: true, snapshot: true };
@@ -132,7 +135,7 @@ export class ModernSkills {
   }
 
   transport() {
-    const { ctx, engine, moved, log } = this.items;
+    const { ctx, engine, spawnType, moved, log } = this.items;
     let zombies;
     try { zombies = ctx.entities.list({ kind: 'zombie', alive: true }); }
     catch (e) { log('portal scan: ' + e.message); return; }
@@ -141,7 +144,7 @@ export class ModernSkills {
       if (seen.has(h.id) || h.signal?.aborted) continue;
       seen.add(h.id);
       try {
-        const { laneIndex: lane, columnIndex: col } = h.snapshot();
+        const { laneIndex: lane, columnIndex: col, codename } = h.snapshot();
         const exit = this.exits.get(h.id);
         // A stationary zombie must first leave the exit tile before it can return.
         if (exit && !exit.signal?.aborted && this.pairs.includes(exit.pair) && sameCell(exit.cell, lane, col)) continue;
@@ -150,6 +153,9 @@ export class ModernSkills {
           if (!pair.b) continue;
           const dest = sameCell(pair.a, lane, col) ? pair.b : sameCell(pair.b, lane, col) ? pair.a : null;
           if (!dest) continue;
+          // A handle can report only the base type. Check the spawn and native types before either move path.
+          if (isBoss(codename) || isBoss(h.codename) || isBoss(spawnType?.(h.id))
+            || isBoss(engine.zombieType?.(h.id, lane))) break;
           if (engine.teleportZombie?.(h.id, lane, ...dest) || h.moveToCell(...dest)) {
             this.exits.set(h.id, { pair, cell: dest, signal: h.signal });
             changed.push(h);

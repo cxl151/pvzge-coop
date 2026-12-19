@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { parseCsv } from '../mod/src/data/csv.js';
 import { buildTables, validateAgainstGame, dataHash, DATA_FILES } from '../mod/src/data/tables.js';
 import { MatchEconomy } from '../mod/src/match/economy.js';
-import { zombieCardMap } from '../mod/src/game/placeholders.js';
+import { zombieCardMap, PLACEHOLDER_PLANTS } from '../mod/src/game/placeholders.js';
 
 const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, p]) => [k, fs.readFileSync(new URL('../mod/' + p, import.meta.url), 'utf8')]));
 
@@ -37,7 +37,7 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.deepEqual(t.world('modern').items.map(i => [i.handler, i.cost, i.placements]), [['rift', 1, 1], ['portal', 1, 2]]);
   assert.equal(t.world('cowboy').resource.name, '能量');
   assert.deepEqual(t.world('cowboy').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['gold_rush', 'goldRush', 'none', 4, 60, 0],
+    ['gold_rush', 'goldRush', 'none', 3, 40, 0],
   ]);
   assert.equal(t.world('iceage').resource, null);
   for (const w of t.worlds) assert.ok(w.zombies.length >= 5, w.id + ' has zombies');
@@ -65,6 +65,40 @@ test('tables: shipped CSVs load without warnings', () => {
     }
     assert.ok(game.lawns.includes(w.rules.stage), w.rules.stage);
     if (w.rules.mowers) assert.ok(game.levelModules.includes(w.rules.mowers), w.rules.mowers);
+  }
+});
+
+test('all 236 numbered almanac entries are selectable alongside the original modern lawn cards', () => {
+  const game = JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.meta.url), 'utf8'));
+  const counts = { egypt: 15, pirate: 16, cowboy: 16, kongfu: 42, iceage: 17, lostcity: 17, future: 16,
+    dark: 16, beach: 18, sky: 12, eighties: 18, dino: 12, modern: 29 };
+  const ids = new Set();
+  assert.equal(new Set(PLACEHOLDER_PLANTS).size, PLACEHOLDER_PLANTS.length);
+  for (const { id, zombies } of buildTables(texts).worlds) {
+    const cards = zombieCardMap({ id, zombies });
+    assert.equal(cards.length, counts[id], id);
+    for (const { placeholder, card } of cards) {
+      assert.ok(game.plants.includes(placeholder), placeholder);
+      assert.ok(!ids.has(card.id) && game.zombies.includes(card.id), card.id);
+      ids.add(card.id);
+    }
+  }
+  assert.equal(ids.size, 236 + 8);
+});
+
+test('Kongfu boss cards show and charge their individual brain costs', () => {
+  const world = buildTables(texts).world('kongfu');
+  const cards = zombieCardMap(world).map(entry => entry.card);
+  for (const [id, cost] of [['kongfu_boss_explode', 600], ['kongfu_boss_blade', 800], ['kongfu_boss_chi', 1000]]) {
+    assert.equal(cards.find(card => card.id === id)?.cost, cost, id);
+    const economy = new MatchEconomy(world, { zombies: [id] });
+    economy.brains = cost - 1;
+    assert.equal(economy.validate(id, 2, 8).reason, 'brains', id);
+    economy.brains = cost;
+    const result = economy.validate(id, 2, 8);
+    assert.ok(result.ok, id);
+    economy.commit(result.card);
+    assert.equal(economy.brains, 0, id);
   }
 });
 

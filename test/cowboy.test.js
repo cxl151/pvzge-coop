@@ -30,42 +30,44 @@ function match(t, game, { engine = game.engine || fakeEngine(), testMode = false
   return { lawn, packets, cast, econ: lawn.econ };
 }
 
-test('gold rush unlocks at 60s, charges once and mirrors both waves without selected zombie cards', async t => {
+test('gold rush unlocks at 40s, charges once and mirrors both waves without selected zombie cards', async t => {
   const game = fakeGame({ knownTypes }), peer = fakeGame({ knownTypes });
   const { lawn, packets, cast, econ } = match(t, game);
-  for (let i = 0; i < 59; i++) game.tick(1);
+  for (let i = 0; i < 39; i++) game.tick(1);
   assert.equal(await cast(), 'locked');
   game.tick(1);
-  assert.equal(econ.energy, 3);
+  assert.equal(econ.energy, 2);
   assert.equal(await cast(), 'energy');
   assert.equal(game.spawned.length, 0);
   econ.onPlantKilled(100);
   assert.equal(await cast(), null);
   assert.equal(await cast(3), null); // Same sequence after a lost acknowledgement.
   assert.equal(econ.energy, 0);
-  assert.deepEqual(lanes(game, 'prospector'), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
-
-  const draws = [0, 0, 0, .999, .999, .999];
-  lawn.items.random = () => draws.shift();
-  game.tick(7);
+  const allRows = [0, 1, 2, 3, 4];
+  assert.deepEqual(lanes(game, 'chicken_farmer'), allRows);
+  assert.deepEqual(lanes(game, 'west_bull'), allRows);
+  assert.equal(game.spawned.length, 10);
+  game.tick(4);
   lawn.pause.setDisconnected(true);
   lawn.referee.disconnect();
   game.tick(20);
   lawn.referee.resume();
   lawn.pause.setDisconnected(false);
-  game.tick(7.999);
+  game.tick(3.999);
   await flush();
   assert.equal(game.spawned.length, 10);
   game.tick(.001);
   await flush();
-  assert.deepEqual(lanes(game, 'chicken_farmer'), [0, 1, 2]);
-  assert.deepEqual(lanes(game, 'west_bullrider'), [2, 3, 4]);
+  assert.deepEqual(lanes(game, 'prospector'), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+  assert.deepEqual(lanes(game, 'west_bull_veteran'), allRows);
+  assert.deepEqual(lanes(game, 'poncho'), allRows);
+  assert.equal(lanes(game, 'west_bullrider').length, 0);
   assert.ok(game.find('zombie').every(z => z.col === 8));
   assert.equal(econ.energy, 0);
   assert.equal(econ.stats.itemsUsed, 1);
   assert.equal(econ.stats.brainsSpent, 0);
   assert.equal(econ.stats.zombiesPlaced, 0);
-  assert.equal(packets.filter(p => p.k === M.SPAWNED).length, 16);
+  assert.equal(packets.filter(p => p.k === M.SPAWNED).length, 30);
 
   const replica = new Replica({ world, ctx: peer.ctx, send() {} });
   replica.begin();
@@ -73,8 +75,8 @@ test('gold rush unlocks at 60s, charges once and mirrors both waves without sele
   lawn.sendSnapshot(true);
   for (const packet of packets) replica.onMessage(packet);
   await flush();
-  assert.equal(peer.find('zombie').length, 16);
-  for (const type of ['prospector', 'chicken_farmer', 'west_bullrider']) {
+  assert.equal(peer.find('zombie').length, 30);
+  for (const type of ['prospector', 'chicken_farmer', 'west_bull', 'west_bull_veteran', 'poncho']) {
     assert.deepEqual(lanes(peer, type), lanes(game, type));
   }
 });
@@ -87,17 +89,17 @@ test('overlapping casts use separate lawn deadlines, fire once on long frames an
   assert.equal(await cast(), null);
   lawn.tick({ paused: true, deltaSeconds: 30 });
   assert.equal(game.spawned.length, 20);
-  game.tick(10);
+  game.tick(4);
   await flush();
-  assert.equal(game.spawned.length, 26);
+  assert.equal(game.spawned.length, 40);
   game.tick(20);
   await flush();
-  assert.equal(game.spawned.length, 32);
+  assert.equal(game.spawned.length, 60);
   assert.equal(await cast(), null);
   lawn.stop();
   game.tick(20);
   await flush();
-  assert.equal(game.spawned.length, 42);
+  assert.equal(game.spawned.length, 70);
 });
 
 test('failed native first wave refunds energy and cancels reinforcements', async t => {
@@ -122,5 +124,7 @@ test('the plant bot can exercise gold rush without enabling unsupported individu
   for (let i = 0; i < 150; i++) game.step(.1);
   await flush();
   const waves = packets.filter(p => p.k === M.SPAWNED && p.e[1] === 'zombie').map(p => p.e[2]);
-  assert.deepEqual(waves, [...Array(10).fill('prospector'), ...Array(3).fill('chicken_farmer'), ...Array(3).fill('west_bullrider')]);
+  const inEveryLane = types => Array.from({ length: 5 }, () => types).flat();
+  assert.deepEqual(waves, [...inEveryLane(['chicken_farmer', 'west_bull']),
+    ...inEveryLane(['prospector', 'prospector', 'west_bull_veteran', 'poncho'])]);
 });

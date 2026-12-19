@@ -143,12 +143,14 @@ input { font: inherit; }
   display: flex; align-items: end; justify-content: center; font-size: clamp(10px, 1.15vw, 17px); }
 .gate.pair-1 { --glow: #5bffff; --edge: #073666; }
 .gate.pair-2 { --glow: #ffcf52; --edge: #882819; }
+.gate.pair-3 { --glow: #ff94c8; --edge: #761541; }
 .gate:not(.native-rift)::before, .gate:not(.native-rift)::after { content: ""; position: absolute; inset: 1% 15% 9%;
   border-radius: 50%; transform: skewX(-6deg); border: .24em solid var(--glow);
   box-shadow: 0 0 0 .14em var(--edge), inset 0 0 0 .11em white, inset 0 0 1em .22em var(--glow), 0 0 .68em var(--glow);
   background: linear-gradient(115deg, transparent 15%, #ffffff38 32%, #120d394d 70%); }
 .gate:not(.native-rift)::after { inset: 8% 22% 16%; border: .14em dashed white; box-shadow: none; background: none; }
 .gate.pair-2::after { border-style: double; border-width: .23em; }
+.gate.pair-3::after { border-style: dotted; border-width: .22em; }
 .gate.pending::before { border-style: dashed; box-shadow: 0 0 .4em var(--edge); background: #14274470; }
 .gate.pending::after { display: none; }
 .gate span { position: relative; z-index: 1; padding: 0 .36em; background: var(--edge); white-space: nowrap;

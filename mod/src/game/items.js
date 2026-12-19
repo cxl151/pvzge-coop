@@ -13,8 +13,10 @@ export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
-export const GOLD_RUSH_DELAY = 15;
-export const GOLD_RUSH_TYPES = { miner: 'prospector', farmer: 'chicken_farmer', rider: 'west_bullrider' };
+export const GOLD_RUSH_DELAY = 8;
+const FIRST_WAVE = ['chicken_farmer', 'west_bull'];
+const SECOND_WAVE = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
+export const GOLD_RUSH_TYPES = [...new Set([...FIRST_WAVE, ...SECOND_WAVE])];
 const ALL_LANES = Array.from({ length: LANES }, (_, lane) => lane);
 const RACK_COUNT = 3;
 const CANNON_MAX_TARGETS = 3;
@@ -133,7 +135,7 @@ export function syncSceneItems(engine, scene) {
 
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
-    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie }) {
+    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType }) {
     this.visual = visual;     // visual(event, local = true) reports to the referee and optionally plays here
     this.stepMs = stepMs;
     this.ctx = ctx;
@@ -142,6 +144,7 @@ export class SceneItems {
     this.log = log;
     this.random = random;
     this.moved = moved;
+    this.spawnType = spawnType;
     this.spawnZombie = spawnZombie ?? ((type, laneIndex, columnIndex) =>
       ctx.spawns.spawn({ kind: 'zombie', type, at: { laneIndex, columnIndex } }));
     this.now = now;
@@ -190,18 +193,17 @@ export class SceneItems {
     // Only running lawn time advances these waves, including across a reconnect.
     while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
       this.goldRushWaves.shift();
-      for (const type of [GOLD_RUSH_TYPES.farmer, GOLD_RUSH_TYPES.rider]) {
-        for (const lane of this.pick(ALL_LANES, 3)) this.summonGoldRush(type, lane);
-      }
+      this.summonWave(SECOND_WAVE);
     }
+  }
+
+  summonWave(types) {
+    return Promise.all(ALL_LANES.flatMap(lane => types.map(type => this.summonGoldRush(type, lane))));
   }
 
   async goldRush() {
     const due = this.now() + GOLD_RUSH_DELAY;
-    const results = await Promise.all(ALL_LANES.flatMap(lane => [
-      this.summonGoldRush(GOLD_RUSH_TYPES.miner, lane),
-      this.summonGoldRush(GOLD_RUSH_TYPES.miner, lane),
-    ]));
+    const results = await this.summonWave(FIRST_WAVE);
     if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
     if (!results.some(Boolean)) return { ok: false, reason: 'spawn-failed' };
     // Acknowledge the cast now so another use can have its own second wave.

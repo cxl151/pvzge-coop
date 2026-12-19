@@ -7,12 +7,15 @@ export const PLACEHOLDER_PLANTS = [
   'bonkchoy', 'threepeater', 'iceburg', 'bloomerang', 'splitpea', 'chomper', 'twinsunflower', 'spikeweed',
   'torchwood', 'melonpult', 'lilypad', 'tallnut', 'squash', 'jalapeno', 'cherry_bomb', 'puffshroom',
   'sunshroom', 'starfruit', 'cactus', 'coconutcannon', 'springbean',
+  'lightningreed', 'wintermelon', 'blover', 'spikerock', 'peapod', 'snapdragon', 'chilibean',
+  'fumeshroom', 'firepeashooter', 'primalwallnut', 'primalpotatomine', 'primalpeashooter', 'homingthistle',
 ];
 
 export const MAX_ZOMBIE_SLOTS = 8;
 
 // [{ placeholder, card }] in chooser order
 export function zombieCardMap(world) {
-  return world.zombies.filter(z => z.enabled).slice(0, PLACEHOLDER_PLANTS.length)
-    .map((card, i) => ({ placeholder: PLACEHOLDER_PLANTS[i], card }));
+  const cards = world.zombies.filter(z => z.enabled);
+  if (cards.length > PLACEHOLDER_PLANTS.length) throw new Error(`${world.id} 的僵尸卡超出选卡映射容量`);
+  return cards.map((card, i) => ({ placeholder: PLACEHOLDER_PLANTS[i], card }));
 }

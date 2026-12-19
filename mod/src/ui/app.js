@@ -1,6 +1,6 @@
-// Lobby screens: 联机方式 → 大厅 → 房间 → 选择世界 → (对局：双方在关卡内的原生选卡界面选卡) → 结算
+// Lobby screens: 大厅 → 房间 → 选择世界 → (对局：双方在关卡内的原生选卡界面选卡) → 结算
 import { esc } from './overlay.js';
-import { SIDES, parseInvite } from '../../../shared/protocol.js';
+import { SIDES } from '../../../shared/protocol.js';
 
 const SIDE_TEXT = { plant: '植物方', zombie: '僵尸方' };
 const SIDE_ICON = { plant: '🌻', zombie: '🧟' };
@@ -28,9 +28,11 @@ export class PvpApp {
     this.log = log;
     this.exitLevel = exitLevel;
     this.open = false;
-    this.screen = 'method';
-    this.inputs = { roomName: `${session.me} 的房间`, address: '', invite: '' };
+    this.inputs = { roomName: `${session.me} 的房间`, address: '' };
     this.offs = [
+      link.on('status', status => {
+        if (this.open && status === 'online' && !session.room) link.discover();
+      }),
       session.on('change', () => {
         // the room host went back to the room: clear our finished match and show the room again
         if (match.state?.phase === 'ended' && session.room?.phase === 'room') { this.open = true; match.dismiss(); }
@@ -49,7 +51,7 @@ export class PvpApp {
 
   show() {
     this.open = true;
-    if (!this.session.room) this.screen = 'method';
+    if (!this.session.room && this.link.status === 'online') this.link.discover();
     this.link.connect();
     this.render();
   }
@@ -64,37 +66,22 @@ export class PvpApp {
     const s = this.session;
     switch (action) {
       case 'close': this.hide(); break;
-      case 'method':
-        if (arg === 'lan') { this.screen = 'lobby'; this.link.discover(); }
-        if (arg === 'internet') { this.screen = 'internet'; this.link.discover(false); }
-        break;
       case 'retry': this.link.connect(); break;
       case 'refresh': this.link.discover(); break;
-      case 'back': this.link.discover(false); this.screen = 'method'; break;
-      case 'host': s.hostRoom(this.inputs.roomName.trim(), this.screen === 'internet' ? 'internet' : 'lan'); break;
-      case 'copyInvite': this.copyInvite(); break;
-      case 'joinInvite': {
-        const invite = this.inputs.invite.trim();
-        if (!parseInvite(invite)) return s.say('请粘贴房主发来的完整邀请串，以 PVZ1. 开头。', 'error');
-        this.inputs.invite = '';
-        s.joinRoom({ transport: 'internet', address: invite });
-        break;
-      }
+      case 'host': s.hostRoom(this.inputs.roomName.trim()); break;
       case 'cancelJoin': s.leave(); break;
       case 'join': {
         const room = this.link.rooms.find(r => r.id === arg);
-        if (room) s.joinRoom({ address: room.address, port: room.port, name: room.name });
+        if (room) s.joinRoom({ address: room.address, port: room.port, name: room.name, roomId: room.id });
         break;
       }
       case 'joinAddress': {
-        if (parseInvite(this.inputs.address)) return s.say('这是邀请串。请返回「互联网房间」粘贴加入。', 'info');
         const target = parseJoinAddress(this.inputs.address);
         if (target) s.joinRoom({ ...target, name: target.address });
         else s.say('请填写有效的房主地址，例如 192.168.1.23:47802 或 [::1]:47802。', 'error');
         break;
       }
       case 'leave':
-        this.screen = s.room?.transport === 'internet' ? 'internet' : 'lobby';
         s.leave();
         if (this.match.state?.phase === 'ended') {
           this.exitLevel();
@@ -120,7 +107,7 @@ export class PvpApp {
         this.match.dismiss();
         if (failed) {
           if (s.room.isHost) s.backToRoom({ force: true });
-          else { this.screen = s.room.transport === 'internet' ? 'internet' : 'lobby'; s.leave(); }
+          else s.leave();
         }
         break;
       }
@@ -129,20 +116,6 @@ export class PvpApp {
   }
 
   worldOf(id = this.session.room?.world) { return id ? this.tables.world(id) : null; }
-
-  async copyInvite() {
-    const invite = this.session.room?.hosting?.invite;
-    if (!invite) return;
-    try {
-      await navigator.clipboard.writeText(invite);
-      this.overlay.toast('已复制邀请串，请私信发给对手。', 'success');
-    } catch {
-      const field = this.overlay.layers.screen.querySelector('[data-invite]');
-      field?.focus();
-      field?.select();
-      this.overlay.toast('请按 Ctrl+C 复制选中的邀请串。', 'info');
-    }
-  }
 
   render() {
     const layer = this.overlay.layers.screen;
@@ -168,9 +141,11 @@ export class PvpApp {
       if (room.phase === 'world') return this.worldHtml(room);
       return this.roomHtml(room);
     }
-    if (this.session.joining) return this.frame('正在加入房间…', '<div class="empty">正在连接到房主…</div><button class="btn secondary" data-action="cancelJoin">取消</button>');
-    if (this.screen === 'internet') return this.internetHtml();
-    return this.screen === 'lobby' ? this.lobbyHtml() : this.methodHtml();
+    if (this.session.joining) {
+      const progress = this.session.joiningVia === 'UDP' ? 'TCP 未连通，正在尝试局域网 UDP 直连…' : '正在通过 TCP 连接房主…';
+      return this.frame('正在加入房间…', `<div class="empty">${progress}</div><button class="btn secondary" data-action="cancelJoin">取消</button>`, false);
+    }
+    return this.lobbyHtml();
   }
 
   frame(title, body, closable = true) {
@@ -189,36 +164,11 @@ export class PvpApp {
     return `<span class="status"><i class="dot ${dot}"></i>${text}</span>`;
   }
 
-  methodHtml() {
-    const online = this.link.status === 'online';
-    const internet = online && this.link.transports.internet;
-    const hint = online ? '' : `<div class="notice warning">没有检测到联机助手。请先运行 <b>pvp-helper</b>（随模组附带），Windows 防火墙提示时允许访问专用网络。
-      <div class="row" style="margin-top:8px"><button class="btn secondary" data-action="retry">重新检测</button></div></div>`;
-    return this.frame('PvP 对战', `
-      <div class="sub">两名玩家对战：一方种植物守家，一方用脑子召唤僵尸进攻。先选择联机方式。 ${this.helperStatus()}</div>
-      <div class="methods">
-        <button class="method ${online ? '' : 'disabled'}" data-action="method" data-arg="lan" ${online ? '' : 'disabled'}>
-          <b>🖧 局域网</b><span>同一热点或 Wi-Fi 下，自动搜房或用房主 IP 直连。</span></button>
-        <button class="method ${internet ? '' : 'disabled'}" data-action="method" data-arg="internet" ${internet ? '' : 'disabled'}>
-          <b>🌐 互联网房间 <span class="tag">测试</span></b><span>不同热点、异地或同网无法互访时，用邀请串联机。</span></button>
-      </div>${hint}`);
-  }
-
-  internetHtml() {
-    const disabled = this.link.status === 'online' ? '' : 'disabled';
-    return this.frame('互联网房间', `
-      <div class="sub">${this.helperStatus()} 双方都需要联网。临时房间通过 Piping Server 转发加密对战数据。</div>
-      <h2>创建房间</h2>
-      <div class="row"><input class="field grow" data-input="roomName" data-enter="host" maxlength="40" value="${esc(this.inputs.roomName)}" placeholder="房间名">
-        <button class="btn" data-action="host" ${disabled}>创建临时房间</button></div>
-      <p class="sub">建好后复制邀请串，私信发给对手。房主离开房间后邀请串失效。</p>
-      <h2>加入房间</h2>
-      <div class="row"><input class="field grow" data-input="invite" data-enter="joinInvite" maxlength="128" autocomplete="off" spellcheck="false" value="${esc(this.inputs.invite)}" placeholder="粘贴 PVZ1. 开头的邀请串">
-        <button class="btn" data-action="joinInvite" ${disabled}>加入房间</button></div>
-      <div class="row" style="margin-top:18px"><button class="btn secondary" data-action="back">← 返回</button></div>`);
-  }
-
   lobbyHtml() {
+    if (this.link.status !== 'online') return this.frame('局域网大厅', `
+      <div class="sub">${this.helperStatus()}</div>
+      <div class="notice warning">请先运行新版 pvp-helper，再打开局域网大厅。</div>
+      <button class="btn secondary" data-action="retry">重新检测</button>`);
     const rooms = this.link.rooms;
     const list = rooms.length
       ? rooms.map(r => `<div class="room"><div class="grow"><div class="name">${esc(r.name)}</div>
@@ -235,7 +185,7 @@ export class PvpApp {
       <div class="rooms">${list}</div>
       <div class="row" style="margin-top:10px"><input class="field grow" data-input="address" data-enter="joinAddress" value="${esc(this.inputs.address)}" placeholder="房主 IP（可带端口），如 192.168.1.23:47802">
         <button class="btn secondary" data-action="joinAddress">直接加入</button></div>
-      <div class="row" style="margin-top:16px"><button class="btn secondary" data-action="back">← 返回</button>
+      <div class="row" style="margin-top:16px"><button class="btn secondary" data-action="close">关闭</button>
         <button class="btn secondary" data-action="refresh">重新搜索</button></div>`);
   }
 
@@ -253,17 +203,8 @@ export class PvpApp {
     const s = this.session;
     const myReady = room.isHost ? room.ready.host : room.ready.guest;
     const sub = [];
-    let invitation = '';
-    if (room.transport === 'internet') {
-      sub.push('互联网房间 · Piping Server 临时连接');
-      if (room.isHost && !room.peer) {
-        invitation = room.hosting?.invite ? `
-          <div class="row"><input class="field grow" data-invite readonly aria-label="邀请串" value="${esc(room.hosting.invite)}">
-            <button class="btn" data-action="copyInvite">复制邀请串</button></div>
-          <p class="sub">仅发给对手。对方在「互联网房间」粘贴即可加入。</p>`
-          : '<div class="empty">正在连接中转服务，生成邀请串…</div>';
-      }
-    } else if (room.isHost && room.hosting) {
+    if (room.peer && room.via) sub.push('局域网 ' + esc(room.via));
+    if (room.isHost && room.hosting) {
       const { addresses, port } = room.hosting;
       sub.push(addresses.length ? `同一热点或 Wi-Fi 下可搜房，或直接加入 ${addresses.map(a => esc(a) + ':' + port).join(' / ')}` : '未检测到局域网地址，请连接 Wi-Fi 或手机热点');
     }
@@ -271,7 +212,6 @@ export class PvpApp {
     const mismatch = room.peer && !room.dataOk ? '<div class="notice error">双方的模组版本或数据表（CSV）不一致，请使用同一份模组文件。</div>' : '';
     return this.frame(room.name, `
       <div class="sub">${sub.join(' · ')}</div>
-      ${invitation}
       <div class="versus">${this.seatHtml('host', room)}<div class="vs">VS</div>${this.seatHtml('guest', room)}</div>
       ${mismatch}
       <div class="row" style="margin-top:16px">
