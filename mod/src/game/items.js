@@ -8,6 +8,7 @@
 import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
+import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 
 export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
@@ -18,7 +19,7 @@ const FIRST_WAVE = ['chicken_farmer', 'west_bull'];
 const SECOND_WAVE = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
 export const GOLD_RUSH_TYPES = [...new Set([...FIRST_WAVE, ...SECOND_WAVE])];
 const ALL_LANES = Array.from({ length: LANES }, (_, lane) => lane);
-const RACK_COUNT = 3;
+const RACK_COUNT = 4;
 const CANNON_MAX_TARGETS = 3;
 export const CANNON_FLIGHT_SECONDS = 0.8;
 const CANNON_REPLAY_SECONDS = 1;
@@ -68,6 +69,12 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['thunder', {
+    use: (items, card) => items.engine.castThunder?.(card.param, items.lifetime.signal) ?? { ok: false, reason: 'unsupported' },
+    snapshot: engine => engine.skyCharges?.(),
+    visual: (engine, event) => engine.playThunder?.(event) ?? false,
+  }],
+  ['turbulence', { use: items => items.turbulence() }],
   ['goldRush', { use: items => items.goldRush() }],
   ['chiHole', {
     use: items => items.chiHole(),
@@ -163,6 +170,7 @@ export class SceneItems {
 
   snapshot() {
     const scene = {};
+    if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.modern) scene.modern = this.modern.snapshot();
     for (const handler of this.handlers) {
       const state = EFFECTS.get(handler)?.snapshot?.(this.engine);
@@ -181,6 +189,7 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
+    this.endWind();
     this.modern?.close();
     this.goldRushWaves.length = 0;
     this.storms.clear();
@@ -189,12 +198,39 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.wind) this.updateWind();
     this.modern?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
     while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
       this.goldRushWaves.shift();
       this.summonWave(SECOND_WAVE);
     }
+  }
+
+  turbulence() {
+    // Recasting refreshes both deadlines, never compounding the multiplier.
+    const effect = this.wind?.effect ?? this.engine.startTurbulence?.();
+    if (!effect) return { ok: false, reason: 'unsupported' };
+    this.wind = { start: this.now(), cells: [], effect };
+    return this.updateWind() ? { ok: true, snapshot: true } : { ok: false, reason: 'unsupported' };
+  }
+
+  updateWind() {
+    const age = this.now() - this.wind.start + 1e-8;
+    if (age >= STUN_SECONDS) return this.endWind();
+    try {
+      this.wind.cells = this.wind.effect.update(age < WIND_SECONDS);
+      return true;
+    } catch (e) {
+      this.log('turbulence: ' + e.message);
+      this.endWind();
+    }
+  }
+
+  endWind() {
+    try { this.wind?.effect.close(); }
+    catch (e) { this.log('turbulence cleanup: ' + e.message); }
+    this.wind = null;
   }
 
   summonWave(types) {
@@ -276,17 +312,37 @@ export class SceneItems {
       }
     }
     if (cells.length < RACK_COUNT) return { ok: false, reason: 'rack-space' };
+    const targets = Array.from({ length: RACK_COUNT }, () => ({
+      ...this.drawOne(cells), type: this.pick(RACK_TYPES, 1)[0],
+    }));
     const placed = [];
-    // Draw without replacement. A cell can become busy while the prefab loads.
-    while (cells.length && placed.length < RACK_COUNT && !signal.aborted) {
-      const { lane, col } = this.drawOne(cells);
-      const [type] = this.pick(RACK_TYPES, 1);
-      try {
-        const rack = await engine.spawnWeaponRack(lane, col, type);
-        if (rack) placed.push(rack);
-      } catch (e) { this.log('weapon rack: ' + e.message); break; }
-    }
-    if (placed.length === RACK_COUNT && !signal.aborted) return { ok: true, snapshot: true };
+    try {
+      await engine.prepareWeaponRacks?.(targets.map(t => t.type));
+      // Redraw cells that became unavailable during loading, before the first throw.
+      for (const target of targets) {
+        while (!signal.aborted && !engine.canPlaceWeaponRack(target.lane, target.col)) {
+          if (!cells.length) return { ok: false, reason: 'rack-space' };
+          Object.assign(target, this.drawOne(cells));
+        }
+      }
+      if (signal.aborted) return { ok: false, reason: 'match-over' };
+      // Drain every spawn even if one fails, so a late rack cannot escape
+      // rollback. Never yield between final validation and the four throws.
+      const results = await Promise.allSettled(targets.map(async ({ lane, col, type }) =>
+        engine.spawnWeaponRack(lane, col, type)));
+      for (const result of results) {
+        if (result.status === 'rejected') this.log('weapon rack: ' + result.reason);
+        else if (result.value) placed.push(result.value);
+      }
+      if (!signal.aborted && placed.length === RACK_COUNT && placed.every(rack => rack.ready?.() !== false)) {
+        // Once the first plant is thrown we cannot undo its death or score.
+        // A broken particle or plant callback must not cancel the other racks.
+        for (const rack of placed) {
+          try { rack.commit?.(); } catch (e) { this.log('weapon rack effect: ' + e.message); }
+        }
+        return { ok: true, snapshot: true };
+      }
+    } catch (e) { this.log('weapon rack: ' + e.message); }
     for (const rack of placed) {
       try { rack.eliminate(); } catch (e) { this.log('weapon rack cleanup: ' + e.message); }
     }

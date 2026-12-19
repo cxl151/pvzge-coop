@@ -5,6 +5,7 @@ import { M, SNAPSHOT_MS, unpackEntity, isZombieLife, isPlantLife } from '../../.
 import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 import { readModernScene } from './modern.js';
+import { readWindFrame } from './sky.js';
 import { RACK_TYPES } from './kongfu.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -26,6 +27,8 @@ export class Replica {
     this.ctx = ctx;
     this.engine = engine;
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
+    this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
+    this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
     this.send = send;
     this.log = log;
@@ -88,6 +91,9 @@ export class Replica {
     this.projectiles = null;
     this.sounds = null;
     this.modern = null;
+    this.wind = null;
+    try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
+    this.charges = null;
     for (const command of this.waiting.values()) {
       clearTimeout(command.timer);
       command.resolve?.({ ok: false, reason: 'match-over' });
@@ -161,7 +167,7 @@ export class Replica {
       const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
       let r;
       if (isRack(e) && this.engine?.spawnWeaponRack) {
-        const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type);
+        const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type, true);
         if (!rack) return; // A plant may still be moving out. Retry on the next snapshot.
         r = { ok: true, entities: [rack] };
       } else {
@@ -247,7 +253,7 @@ export class Replica {
     if (kind === 'plant' && message?.effect === 'chiHole') {
       try { if (this.engine?.absorbChiPlant?.(handle.id)) return; } catch {}
     }
-    if (message?.effect === 'smash' || message?.effect === 'burn') {
+    if (message?.effect === 'smash' || message?.effect === 'burn' || (kind === 'plant' && message?.effect === 'throwAway')) {
       const source = this.byRemote.get(message.source)?.handle.id;
       try { if (this.engine?.playPlantDefeat?.(handle.id, message.effect, source)) return; } catch {}
     }
@@ -422,6 +428,16 @@ export class Replica {
   onSnapshot(msg) {
     if (!this.running) return;
     this.modern = readModernScene(msg.sceneItems?.modern);
+    if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
+    if (this.hasThunder) {
+      const charges = msg.sceneItems?.thunder;
+      if (Array.isArray(charges) && (charges.length || this.charges)) {
+        try {
+          this.charges ??= this.engine?.mirrorSkyCharges?.();
+          this.charges?.sync(charges);
+        } catch (e) { this.log('sky charges: ' + e.message); }
+      }
+    }
     // A baseline or a long frame hitch can skip queued events while a model is still on screen.
     if (Array.isArray(msg.deaths)) {
       for (const d of msg.deaths) {

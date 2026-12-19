@@ -77,6 +77,7 @@ export function createPlantReplica({ findPlant, findZombie, displayOf, alignAnim
     const plant = findPlant(id);
     if (!plant?.isAlive()) return false;
     if (effect === 'burn') plant.burn();
+    else if (effect === 'throwAway') plant.throwAway?.();
     else if (effect === 'smash') {
       const source = findZombie(sourceId);
       plant.normalSmash(source);

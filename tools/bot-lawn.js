@@ -1,10 +1,12 @@
-import { LANES, LAST_LAWN_COL } from '../mod/src/match/economy.js';
+import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion } from '../mod/src/game/items.js';
+import { WIND_SPEED } from '../mod/src/game/sky.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
 const PLANTS = {
   sunflower: { cost: 50, hp: 300, cooldown: 5, interval: 9 },
   peashooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
+  skyshooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
   wallnut: { cost: 50, hp: 1200, cooldown: 15 },
 };
 const key = (lane, col) => lane * 9 + col;
@@ -24,6 +26,8 @@ export function createBotLawn(world) {
   const entities = new Map(), plants = new Map(), drops = [];
   const racks = new Map(), holes = [];
   const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col));
+  const canPlaceWeaponRack = (lane, col) => onLawn(lane, col) && !racks.has(key(lane, col)) &&
+    !(plants.get(key(lane, col))?.landing > t);
   const peas = [], hits = [];
   const watches = new Set(), deathWatches = new Set(), stateWatches = new Set();
   const plantDefeats = new Set(), mowerImpacts = new Set();
@@ -37,6 +41,9 @@ export function createBotLawn(world) {
   // Allow both waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
   const goldRushTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : []);
+  const sky = world.id === 'sky';
+  const shooter = sky ? 'skyshooter' : 'peashooter';
+  let windy = false;
   const teamOf = e => isPotion(e.type) ? 'zombie' : e.kind === 'plant' || e.kind === 'zombie' ? e.kind : 'neutral';
   let fog = [];
   let seq = 0, sunSeq = 0, t = 0, sun = 0, sunCollected = 0, nextAction = 0, skyAt = 6, ended = false;
@@ -70,6 +77,7 @@ export function createBotLawn(world) {
       ? (/gargantuar|mech|zomboss/i.test(type) ? 1100 : /armor[2-4]|bucket|brick/i.test(type) ? 530 : /armor1|cone/i.test(type) ? 360 : 190)
       : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
     const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, hp, maxHp: hp, next: t + 4, pose: 'idle' };
+    if (windy && type === 'skyshooter') e.dizzy = true;
     entities.set(e.id, e);
     if (kind === 'plant') plants.set(key(lane, col), e);
     if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
@@ -105,6 +113,7 @@ export function createBotLawn(world) {
   }
   function plant(type, lane, col) {
     const p = PLANTS[type];
+    if (sky && col >= 3 && type !== shooter) return false;
     if (sun < p.cost || t < (availableAt.get(type) ?? 0) || !freeCell(lane, col)) return false;
     if (col < 0 || col > Math.min(8, world.rules.plant_max_col)) return false;
     sun -= p.cost;
@@ -117,12 +126,13 @@ export function createBotLawn(world) {
     function firstFree(type, lane, cols) {
       return cols.some(col => plant(type, lane, col));
     }
-    const defended = lane => [...plants.values()].some(p => p.lane === lane && p.type === 'peashooter');
+    const defended = lane => [...plants.values()].some(p => p.lane === lane && p.type === shooter);
     const threatened = rows.map((row, lane) => ({ lane, front: row[0] })).filter(r => r.front)
       .sort((a, b) => a.front.x - b.front.x);
     for (const { lane, front } of threatened) {
       const ahead = Math.ceil(front.x) - 1;
-      if (!defended(lane) && firstFree('peashooter', lane, [1, 2, 0, 3].filter(col => col <= ahead))) return;
+      const cols = sky ? [3, 2, 1, 0] : [1, 2, 0, 3];
+      if (!defended(lane) && firstFree(shooter, lane, cols.filter(col => col <= ahead))) return;
       if (front.x < 5 && ahead >= 2 && firstFree('wallnut', lane, [ahead, ahead - 1].filter(col => col >= 2))) return;
     }
     const flowers = [...plants.values()].filter(p => p.type === 'sunflower');
@@ -134,7 +144,7 @@ export function createBotLawn(world) {
       }
     }
     for (const { lane, front } of threatened) {
-      if (firstFree('peashooter', lane, [2, 3, 1, 0].filter(col => col < front.x))) return;
+      if (firstFree(shooter, lane, [2, 3, 1, 0].filter(col => col < front.x))) return;
     }
   }
 
@@ -155,7 +165,7 @@ export function createBotLawn(world) {
       }
       return false;
     }
-    if (!plant || !entities.has(plant.id) || !PLANTS[plant.type] || z.x - plant.x >= .43) return false;
+    if (!plant || plant.dizzy || !entities.has(plant.id) || !PLANTS[plant.type] || z.x - plant.x >= .43) return false;
     if (gargantuar(z.type)) {
       z.pose = 'idle';
       z.smash = { target: plant, start: t, hitAt: t + 1.25, endAt: t + 3, hit: false };
@@ -285,17 +295,20 @@ export function createBotLawn(world) {
       nextAction = t + .7;
     }
     for (const p of plants.values()) {
+      if (p.chargeUntil <= t) delete p.charge;
+      if (p.dizzy || p.charge === -2) { p.next += dt; continue; }
+      if (p.charge === 0) p.next += dt / 2;
       if (p.next > t) continue;
       if (p.type === 'sunflower') {
         dropSun(p.col, p.lane, false);
         p.next = t + PLANTS.sunflower.interval;
-      } else if (p.type === 'peashooter') {
+      } else if (p.type === shooter) {
         const target = rows[p.lane].find(z => z.x > p.x && entities.has(z.id)
           && !fog.some(([lane, col]) => z.lane === lane && z.col === col));
         if (target) {
           p.shot = { id: ++seq, at: t };
           peas.push({ id: p.shot.id, lane: p.lane, x: p.x + .4 });
-          p.next = t + PLANTS.peashooter.interval;
+          p.next = t + PLANTS[shooter].interval;
         }
       }
     }
@@ -306,7 +319,7 @@ export function createBotLawn(world) {
         const p = plants.get(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
-        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt;
+        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1);
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -347,6 +360,45 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    startTurbulence() {
+      return {
+        update(active) {
+          windy = active;
+          const cells = [];
+          for (const p of plants.values()) {
+            if (active && p.type === 'skyshooter') p.dizzy = true;
+            if (p.dizzy) cells.push([p.lane, p.col]);
+          }
+          return cells;
+        },
+        close() {
+          windy = false;
+          for (const p of plants.values()) p.dizzy = false;
+        },
+      };
+    },
+    // The CLI has no level controller. Exercise the visual path and charge
+    // combinations on its single-layer board. Damage events require GE.
+    castThunder(count) {
+      const pick = pool => pool[Math.floor(Math.random() * pool.length)];
+      const all = [...plants.values()];
+      if (!all.length) return { ok: false, reason: 'no-target' };
+      const charged = [], sign = pick([-1, 1]);
+      const full = p => [0, 2, -2].includes(p.charge);
+      let target = pick(all);
+      while (target && charged.length < count) {
+        charged.push(target);
+        if (!full(target)) {
+          target.charge = (target.charge ?? 0) + sign;
+          target.chargeUntil = t + 60;
+        }
+        target = pick(all.filter(p => !charged.includes(p) && !full(p) &&
+          Math.abs(p.lane - target.lane) <= 1 && Math.abs(p.col - target.col) <= 1));
+      }
+      const cells = charged.map(p => [p.lane, p.col]);
+      return { ok: true, visual: { handler: 'thunder', sign, cells }, snapshot: true };
+    },
+    skyCharges: () => [...plants.values()].filter(p => p.charge != null).map(p => [p.lane, p.col, p.charge]),
     placeChiHole() {
       holes.push({ next: t + CHI_START, steps: CHI_DISTANCE, limit: new Map() });
       return true;
@@ -355,9 +407,15 @@ export function createBotLawn(world) {
       const p = entities.get(id);
       if (p?.landing > t) return { boardX: p.col - (p.landing - t) / CHI_STEP };
     },
-    canPlaceWeaponRack: freeCell,
-    spawnWeaponRack(lane, col, type) {
-      if (freeCell(lane, col)) return handle(add('tomb', type, lane, col));
+    canPlaceWeaponRack,
+    spawnWeaponRack(lane, col, type, replica = false) {
+      if (!RACK_TYPES.includes(type) || !canPlaceWeaponRack(lane, col)) return;
+      const plant = plants.get(key(lane, col));
+      if (plant && replica) return;
+      const rack = handle(add('tomb', type, lane, col));
+      rack.ready = () => rack.isAlive() && plants.get(key(lane, col)) === plant;
+      rack.commit = () => { if (plant) remove(plant, null, 'throwAway'); };
+      return rack;
     },
     setFogColumns(columns) {
       const tiles = fogTiles(columns);
@@ -379,7 +437,8 @@ export function createBotLawn(world) {
     watchProjectiles: () => ({ snapshot: () => hits.splice(0).concat(peas.map(peaFrame)), close() {} }),
     plantAnimation(id) {
       const plant = entities.get(id);
-      if (plant?.type !== 'peashooter') return;
+      if (plant?.type !== shooter) return;
+      if (plant.dizzy) return ['Idle', 0, 0, 0, 0];
       const shot = plant.shot;
       return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
     },

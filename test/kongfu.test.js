@@ -33,15 +33,15 @@ function match(t, game, engine = game.engine) {
   return { lawn, packets, local, use, econ: lawn.econ };
 }
 
-test('chi hole spends two, runs once, and is replayed only once across snapshots and reconnect', async t => {
+test('chi hole spends one starting energy and plays once across retries, snapshots and reconnect', async t => {
   let casts = 0;
   const game = fakeGame();
   const { lawn, packets, local, use, econ } = match(t, game, { placeChiHole() { casts++; return true; } });
-  assert.equal(await use('black_hole'), 'energy');
-  assert.equal(casts, 0);
-  for (let i = 0; i < 30; i++) game.tick(1);
+  assert.equal(econ.energy, 1);
   assert.equal(await use('black_hole'), null);
-  assert.equal(await use('black_hole', 2), null);
+  assert.equal(econ.energy, 0);
+  assert.equal(await use('black_hole', 1), null);
+  assert.equal(await use('black_hole'), 'energy');
   assert.equal(casts, 1);
   assert.equal(econ.energy, 0);
   assert.equal(local.length, 0);
@@ -249,7 +249,7 @@ test('the bot reports the same absorption over a last-column rack', async () => 
   assert.equal(rack.isAlive(), true);
 });
 
-test('three distinct rear cells get independent native weapons, synchronized even if GP-Next omits them', async t => {
+test('four distinct rear cells get independent native weapons, synchronized even if GP-Next omits them', async t => {
   const live = [];
   const engine = {
     canPlaceWeaponRack: (lane, col) => !(lane === 0 && col === 4),
@@ -261,13 +261,14 @@ test('three distinct rear cells get independent native weapons, synchronized eve
     listTombs: type => live.filter(rack => rack.codename === type),
   };
   const { lawn, use, econ, packets } = match(t, fakeGame(), engine);
-  const rolls = [0, 0, .999, .999, 0, .25];
+  const rolls = [0, 0, .999, .999, 0, .25, 0, .5];
   lawn.items.random = () => rolls.shift();
   assert.equal(await use('weapon_rack'), null);
   assert.equal(econ.energy, 0);
   assert.equal(econ.stats.itemsUsed, 1);
   assert.deepEqual(live.map(r => [r.laneIndex, r.columnIndex, r.codename]), [
     [0, 5, 'kongfu_rack_torch'], [4, 8, 'kongfu_rack_helmet'], [0, 6, 'kongfu_rack_bomb'],
+    [0, 7, 'kongfu_rack_flag'],
   ]);
   const game = fakeGame();
   const replica = new Replica({ ctx: game.ctx, world, send() {} });
@@ -280,7 +281,7 @@ test('three distinct rear cells get independent native weapons, synchronized eve
   live.splice(1, 1);
   lawn.sendSnapshot();
   replica.onMessage(packets.at(-1));
-  assert.equal(game.find('tomb').length, 2);
+  assert.equal(game.find('tomb').length, 3);
   assert.equal(game.find('tomb', 'kongfu_rack_helmet').length, 0);
 });
 
@@ -308,7 +309,7 @@ test('a pooled rack UUID reused on a different square replaces both loaded and p
 });
 
 test('refuse a crowded lawn, roll back incomplete placements and refund unavailable native skills', async t => {
-  const engine = { canPlaceWeaponRack: (lane, col) => !lane && col < 6, spawnWeaponRack: assert.fail };
+  const engine = { canPlaceWeaponRack: (lane, col) => !lane && col < 7, spawnWeaponRack: assert.fail };
   const { use, econ } = match(t, fakeGame(), engine);
   assert.equal(await use('weapon_rack'), 'rack-space');
   assert.equal(econ.energy, 1);
@@ -317,10 +318,122 @@ test('refuse a crowded lawn, roll back incomplete placements and refund unavaila
   engine.spawnWeaponRack = () => ++spawned <= 2 ? { eliminate() { removed++; } } : null;
   assert.equal(await use('weapon_rack'), 'spawn-failed');
   assert.equal(removed, 2);
-  econ.energy = 2;
+  assert.equal(econ.energy, 1);
   assert.equal(await use('black_hole'), 'unsupported');
-  assert.equal(econ.energy, 2);
+  assert.equal(econ.energy, 1);
   assert.equal(econ.stats.itemsUsed, 0);
+});
+
+test('rack asset failure or lost space during loading leaves all plants untouched', async t => {
+  let available = 4, attempts = 0;
+  const engine = {
+    canPlaceWeaponRack: (lane, col) => !lane && col < 4 + available,
+    prepareWeaponRacks(types) {
+      attempts++;
+      assert.equal(types.length, 4);
+      if (attempts === 1) throw new Error('missing rack');
+      available = 3;
+    },
+    spawnWeaponRack: assert.fail,
+  };
+  const { use, econ } = match(t, fakeGame(), engine);
+  assert.equal(await use('weapon_rack'), 'spawn-failed');
+  assert.equal(await use('weapon_rack'), 'rack-space');
+  assert.equal(econ.energy, 1);
+  assert.equal(econ.stats.itemsUsed, 0);
+});
+
+test('rack throws report the full stack including a Turnip override, but ignore unrelated throws', async t => {
+  const events = [];
+  class Plant {
+    constructor(uuid) { this.uuid = uuid; }
+    isAlive() { return !this.dead; }
+    throwAway() { this.normalThrowAway(); }
+    normalThrowAway() { events.push(this.uuid); this.dead = true; }
+  }
+  class TurnipPlant extends Plant {
+    throwAway() { this.normalThrowAway(); }
+  }
+  const stack = [new Plant('pumpkin'), new TurnipPlant('turnip')];
+  const cell = {
+    isInLawn: () => true,
+    getAllPlants: () => stack.filter(p => p.isAlive()),
+    tombable(checkTomb = true, checkPlants = true) {
+      return !(checkTomb && this.tombstone) && !(checkPlants && this.getAllPlants().length);
+    },
+    SpawnGridItem(type, light, sound, allowPlants, checkLawn, particles) {
+      assert.deepEqual([light, sound, allowPlants, checkLawn, particles], [false, false, true, true, false]);
+      assert.equal(this.getAllPlants().length, 2);
+      return this.tombstone = { uuid: 'rack', node: { isValid: true }, tombInLnC: this, isAlive: () => true,
+        playSpawnParticle() { events.push(type); } };
+    },
+  };
+  const Square = { getLnC: () => cell };
+  const engine = createEngine({ unsafe: { engine: { getCc: () => ({
+    director: {}, js: { getClassByName: name => ({ Plant, Square })[name] },
+  }) } } });
+  await engine.init();
+  const defeats = [];
+  t.after(engine.watchPlantDefeats((id, effect) => defeats.push([id, effect])));
+  const place = replica => engine.spawnWeaponRack(2, 6, RACK_TYPES[1], replica);
+  assert.ok(engine.canPlaceWeaponRack(2, 6));
+  assert.equal(await place(true), undefined);
+  for (const flag of ['invincible', 'fooding', 'leapTween']) {
+    stack[1][flag] = true;
+    assert.equal(await place(), undefined);
+    stack[1][flag] = false;
+  }
+  cell.tombstone = {};
+  assert.equal(await place(), undefined);
+  cell.tombstone = null;
+  assert.deepEqual(events, []);
+  const rack = await place();
+  assert.deepEqual(events, []);
+  assert.ok(rack.ready());
+  rack.commit();
+  assert.deepEqual(events, ['pumpkin', 'turnip', RACK_TYPES[1]]);
+  new TurnipPlant('other').throwAway();
+  assert.deepEqual(defeats, [['pumpkin', 'throwAway'], ['turnip', 'throwAway']]);
+  assert.equal(engine.canPlaceWeaponRack(2, 6), false);
+});
+
+test('failed, changed or cancelled rack batches never throw plants or leave late racks behind', async () => {
+  for (const failure of ['occupied', 'rejected', 'protected', 'cancel', null]) {
+    const thrown = [], cells = [];
+    let resume;
+    const wait = new Promise(resolve => { resume = resolve; });
+    for (let col = 4; col < 8; col++) {
+      const plant = { isAlive: () => !thrown.includes(col), throwAway: () => thrown.push(col) };
+      cells[col] = {
+        plant, isInLawn: () => true, getAllPlants: () => [plant],
+        tombable(checkTomb) { return !checkTomb || !this.tombstone; },
+        async SpawnGridItem() {
+          if (col === 5 && failure === 'occupied') return;
+          if (col === 5 && failure === 'rejected') throw new Error('load failed');
+          if (col === 7) await wait;
+          const cell = this;
+          return this.tombstone = { node: { isValid: true }, tombInLnC: cell, isAlive: () => true,
+            die() { cell.tombstone = null; } };
+        },
+      };
+    }
+    const square = { getLnC: (l, c) => !l && cells[c] };
+    const items = new SceneItems({ world, random: () => 0, engine: {
+      canPlaceWeaponRack: (l, c) => !!rackCell(square, l, c),
+      spawnWeaponRack: (...args) => spawnWeaponRack(square, ...args),
+    } });
+    const pending = items.use(rackCard);
+    await flush();
+    assert.deepEqual(thrown, []);
+    if (failure === 'protected') cells[6].plant.invincible = true;
+    if (failure === 'cancel') items.close();
+    resume();
+    const result = await pending;
+    assert.equal(result.ok, !failure, failure);
+    assert.deepEqual(thrown, failure ? [] : [4, 5, 6, 7]);
+    assert.equal(cells.filter(cell => cell.tombstone).length, failure ? 0 : 4);
+    items.close();
+  }
 });
 
 test('native racks use SpawnGridItem, respect occupancy and release only their own component', async () => {
@@ -393,6 +506,26 @@ test('rack helmets use their own native armor type on both sides', async t => {
   mirror.close();
 });
 
+test('a planted back half still accepts four racks without touching other squares', async t => {
+  const bot = createBotLawn(world);
+  const victims = [];
+  for (let lane = 0; lane < 5; lane++) {
+    for (let col = 3; col <= 8; col++) {
+      const [p] = (await bot.ctx.spawns.spawn({ kind: 'plant', type: 'sunflower', at: { laneIndex: lane, columnIndex: col } })).entities;
+      if (lane === 0 && col >= 4 && col <= 7) victims.push(p.id);
+    }
+  }
+  const defeats = [];
+  bot.engine.watchPlantDefeats((id, effect) => defeats.push([id, effect]));
+  const items = new SceneItems({ ...bot, world, random: () => 0 });
+  t.after(() => items.close());
+  assert.ok((await items.use(rackCard)).ok);
+  assert.deepEqual(defeats, victims.map(id => [id, 'throwAway']));
+  assert.equal(bot.ctx.entities.list({ kind: 'plant' }).length, 26);
+  assert.deepEqual(bot.ctx.entities.list({ kind: 'tomb' }).map(h => h.snapshot().columnIndex), [4, 5, 6, 7]);
+  assert.equal(bot.engine.canPlaceWeaponRack(0, 4), false);
+});
+
 test('plant bot moves, absorbs and keeps occupied cells in sync, and zombies take the rolled weapon', async () => {
   const bot = createBotLawn(world);
   const spawn = async (kind, type, laneIndex, columnIndex) =>
@@ -410,11 +543,11 @@ test('plant bot moves, absorbs and keeps occupied cells in sync, and zombies tak
   assert.ok(!bot.engine.canPlaceWeaponRack(1, 4));
   assert.ok((await items.use(rackCard)).ok);
   const racks = () => bot.ctx.entities.list({ kind: 'tomb' });
-  assert.equal(racks().length, 3);
+  assert.equal(racks().length, 4);
   assert.ok(racks().every(h => h.codename === RACK_TYPES[0]));
   await spawn('zombie', 'kongfu', 0, 6);
   bot.step(.1);
-  assert.equal(racks().length, 2);
+  assert.equal(racks().length, 3);
   assert.equal(bot.ctx.entities.list({ kind: 'zombie' })[0].codename, 'kongfu_torch');
   items.close();
 });
