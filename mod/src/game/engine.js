@@ -9,7 +9,7 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
-import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, rackCell, spawnWeaponRack } from './kongfu.js';
+import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, prepareWeaponRacks, rackCell, spawnWeaponRack } from './kongfu.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -554,10 +554,13 @@ export function createEngine(ctx, log = () => {}) {
       torch.detectPlantWithTorch = detectWithSource;
       restore.push(() => { if (torch.detectPlantWithTorch === detectWithSource) torch.detectPlantWithTorch = detectTorch; });
     }
-    for (const [method, effect] of [['defaultBurn', 'burn'], ['smash', 'smash'], ['absorbedByChiHole', 'chiHole']]) {
+    // Turnip overrides throwAway but delegates to the same normalThrowAway.
+    const throwMethod = typeof proto.normalThrowAway === 'function' ? 'normalThrowAway' : 'throwAway';
+    for (const [method, effect] of [['defaultBurn', 'burn'], ['smash', 'smash'], ['absorbedByChiHole', 'chiHole'], [throwMethod, 'throwAway']]) {
       const original = proto[method];
       if (typeof original !== 'function') continue;
       function watched(...args) {
+        if (effect === 'throwAway' && !isRackThrow(this)) return original.apply(this, args);
         // The cell dispatch calls each plant's own normalSmash, including WallNut's override.
         const targets = effect === 'smash' && !this.isAirRaidPlant
           ? (this.inLnC?.getAllPlants?.() ?? [this])
@@ -885,7 +888,8 @@ export function createEngine(ctx, log = () => {}) {
     moveChiPlant: (id, frame) => moveChiPlant(findClass('Square'), findPlant(id), frame),
     absorbChiPlant: id => absorbChiPlant(findClass('Square'), findPlant(id)),
     canPlaceWeaponRack: (lane, col) => !!rackCell(findClass('Square'), lane, col),
-    spawnWeaponRack: (lane, col, type) => spawnWeaponRack(findClass('Square'), lane, col, type),
+    prepareWeaponRacks,
+    spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     plantAnimation: id => characterAnimation(findPlant(id)),
     ...createPlantReplica({ findPlant, findZombie: id => characterPool('zombie').find(z => z.uuid === id),

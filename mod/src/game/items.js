@@ -18,7 +18,7 @@ const FIRST_WAVE = ['chicken_farmer', 'west_bull'];
 const SECOND_WAVE = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
 export const GOLD_RUSH_TYPES = [...new Set([...FIRST_WAVE, ...SECOND_WAVE])];
 const ALL_LANES = Array.from({ length: LANES }, (_, lane) => lane);
-const RACK_COUNT = 3;
+const RACK_COUNT = 4;
 const CANNON_MAX_TARGETS = 3;
 export const CANNON_FLIGHT_SECONDS = 0.8;
 const CANNON_REPLAY_SECONDS = 1;
@@ -276,17 +276,37 @@ export class SceneItems {
       }
     }
     if (cells.length < RACK_COUNT) return { ok: false, reason: 'rack-space' };
+    const targets = Array.from({ length: RACK_COUNT }, () => ({
+      ...this.drawOne(cells), type: this.pick(RACK_TYPES, 1)[0],
+    }));
     const placed = [];
-    // Draw without replacement. A cell can become busy while the prefab loads.
-    while (cells.length && placed.length < RACK_COUNT && !signal.aborted) {
-      const { lane, col } = this.drawOne(cells);
-      const [type] = this.pick(RACK_TYPES, 1);
-      try {
-        const rack = await engine.spawnWeaponRack(lane, col, type);
-        if (rack) placed.push(rack);
-      } catch (e) { this.log('weapon rack: ' + e.message); break; }
-    }
-    if (placed.length === RACK_COUNT && !signal.aborted) return { ok: true, snapshot: true };
+    try {
+      await engine.prepareWeaponRacks?.(targets.map(t => t.type));
+      // Redraw cells that became unavailable during loading, before the first throw.
+      for (const target of targets) {
+        while (!signal.aborted && !engine.canPlaceWeaponRack(target.lane, target.col)) {
+          if (!cells.length) return { ok: false, reason: 'rack-space' };
+          Object.assign(target, this.drawOne(cells));
+        }
+      }
+      if (signal.aborted) return { ok: false, reason: 'match-over' };
+      // Drain every spawn even if one fails, so a late rack cannot escape
+      // rollback. Never yield between final validation and the four throws.
+      const results = await Promise.allSettled(targets.map(async ({ lane, col, type }) =>
+        engine.spawnWeaponRack(lane, col, type)));
+      for (const result of results) {
+        if (result.status === 'rejected') this.log('weapon rack: ' + result.reason);
+        else if (result.value) placed.push(result.value);
+      }
+      if (!signal.aborted && placed.length === RACK_COUNT && placed.every(rack => rack.ready?.() !== false)) {
+        // Once the first plant is thrown we cannot undo its death or score.
+        // A broken particle or plant callback must not cancel the other racks.
+        for (const rack of placed) {
+          try { rack.commit?.(); } catch (e) { this.log('weapon rack effect: ' + e.message); }
+        }
+        return { ok: true, snapshot: true };
+      }
+    } catch (e) { this.log('weapon rack: ' + e.message); }
     for (const rack of placed) {
       try { rack.eliminate(); } catch (e) { this.log('weapon rack cleanup: ' + e.message); }
     }

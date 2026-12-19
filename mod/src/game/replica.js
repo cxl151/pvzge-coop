@@ -161,7 +161,7 @@ export class Replica {
       const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
       let r;
       if (isRack(e) && this.engine?.spawnWeaponRack) {
-        const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type);
+        const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type, true);
         if (!rack) return; // A plant may still be moving out. Retry on the next snapshot.
         r = { ok: true, entities: [rack] };
       } else {
@@ -247,7 +247,7 @@ export class Replica {
     if (kind === 'plant' && message?.effect === 'chiHole') {
       try { if (this.engine?.absorbChiPlant?.(handle.id)) return; } catch {}
     }
-    if (message?.effect === 'smash' || message?.effect === 'burn') {
+    if (message?.effect === 'smash' || message?.effect === 'burn' || (kind === 'plant' && message?.effect === 'throwAway')) {
       const source = this.byRemote.get(message.source)?.handle.id;
       try { if (this.engine?.playPlantDefeat?.(handle.id, message.effect, source)) return; } catch {}
     }

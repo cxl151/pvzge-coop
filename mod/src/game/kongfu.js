@@ -126,21 +126,53 @@ export function absorbChiPlant(square, plant, position) {
   return !plant.isAlive();
 }
 
-export function rackCell(square, lane, col) {
+// Load the selected equipment before any plant is irreversibly thrown.
+export async function prepareWeaponRacks(types) {
+  const tombs = globalThis.System?.get?.('chunks:///_virtual/Tombs.ts')?.tombs;
+  if (typeof tombs?.loadTombByID !== 'function' || typeof tombs.getTombEnumByCodename !== 'function') return;
+  for (const type of new Set(types)) {
+    if (!await tombs.loadTombByID(tombs.getTombEnumByCodename(type))) throw new Error('Cannot load ' + type);
+  }
+}
+
+// Scope the defeat notification to rack casts. The same native method is also
+// used by other mechanics, including rightward pushes by football mechs.
+const rackThrows = new WeakSet();
+export const isRackThrow = plant => rackThrows.has(plant);
+
+function rackTarget(square, lane, col, staged = false) {
   if (!onLawn(lane, col) || typeof square?.getLnC !== 'function') return;
   const cell = square.getLnC(lane, col);
-  if (typeof cell?.isInLawn === 'function' && cell.isInLawn() && !cell._tombwaiting && !cell.plantSpawning &&
-      typeof cell.getAllPlants === 'function' && cell.getAllPlants()?.length === 0 &&
-      typeof cell.tombable === 'function' && cell.tombable() && typeof cell.SpawnGridItem === 'function') return cell;
+  // GE's second tombable argument controls plant occupancy. Keep all other
+  // terrain and grid-item checks, and never displace a protected stack.
+  if (typeof cell?.isInLawn !== 'function' || !cell.isInLawn() || cell._tombwaiting || cell.plantSpawning ||
+      typeof cell.tombable !== 'function' || !cell.tombable(!staged, false) || typeof cell.SpawnGridItem !== 'function' ||
+      typeof cell.getAllPlants !== 'function') return;
+  const all = cell.getAllPlants();
+  if (!Array.isArray(all)) return;
+  const plants = all.filter(p => !p?.TAGS?.includes?.('tile'));
+  if (plants.some(p => typeof p?.throwAway !== 'function' || typeof p.isAlive !== 'function' ||
+      !p.isAlive() || p.invincible || p.fooding || p.leapTween)) return;
+  return { cell, plants };
+}
+
+export function rackCell(square, lane, col) {
+  return rackTarget(square, lane, col)?.cell;
 }
 
 // The level's InitialGridItemPlacements uses SpawnGridItem, which creates the
 // actual breakable rack and registers it in the lane's tomb pool for pickups.
-export async function spawnWeaponRack(square, lane, col, type) {
+export async function spawnWeaponRack(square, lane, col, type, replica = false) {
   if (!RACK_TYPES.includes(type)) return;
-  const cell = rackCell(square, lane, col);
-  if (!cell) return;
-  const rack = await cell.SpawnGridItem(type);
+  const target = rackTarget(square, lane, col);
+  if (!target) return;
+  const { cell, plants } = target;
+  // Only the authoritative lawn may choose victims. The replica receives
+  // their individual removal events and retries a still-occupied tile later.
+  if (replica && plants.length) return;
+  // SpawnTomb's fourth argument allows plants in the square. Suppress the
+  // spawn effects until all four async calls have succeeded on the authority.
+  const rack = replica ? await cell.SpawnGridItem(type) : await cell.SpawnGridItem(type, false, false, true, true, false);
   const alive = () => !!rack?.node?.isValid && rack.tombInLnC === cell && cell.tombstone === rack &&
     typeof rack.isAlive === 'function' && rack.isAlive();
   if (!alive()) return;
@@ -154,6 +186,20 @@ export async function spawnWeaponRack(square, lane, col, type) {
   // component so damage and removal never require a second spawn.
   return {
     id: rack.uuid, kind: 'tomb', isAlive: alive,
+    ready() {
+      if (!alive()) return false;
+      const now = rackTarget(square, lane, col, true);
+      return now?.cell === cell && now.plants.length === plants.length && plants.every(p => now.plants.includes(p));
+    },
+    commit() {
+      for (const plant of plants) {
+        if (!plant.isAlive()) continue;
+        rackThrows.add(plant);
+        try { plant.throwAway(); }
+        finally { rackThrows.delete(plant); }
+      }
+      rack.playSpawnParticle?.();
+    },
     snapshot: () => ({ health: { totalCurrent: rack.health } }),
     damage: amount => change(-amount), heal: change,
     eliminate: () => { if (alive() && typeof rack.die === 'function') rack.die(); },

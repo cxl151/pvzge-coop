@@ -1,4 +1,4 @@
-import { LANES, LAST_LAWN_COL } from '../mod/src/match/economy.js';
+import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion } from '../mod/src/game/items.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
@@ -24,6 +24,8 @@ export function createBotLawn(world) {
   const entities = new Map(), plants = new Map(), drops = [];
   const racks = new Map(), holes = [];
   const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col));
+  const canPlaceWeaponRack = (lane, col) => onLawn(lane, col) && !racks.has(key(lane, col)) &&
+    !(plants.get(key(lane, col))?.landing > t);
   const peas = [], hits = [];
   const watches = new Set(), deathWatches = new Set(), stateWatches = new Set();
   const plantDefeats = new Set(), mowerImpacts = new Set();
@@ -355,9 +357,15 @@ export function createBotLawn(world) {
       const p = entities.get(id);
       if (p?.landing > t) return { boardX: p.col - (p.landing - t) / CHI_STEP };
     },
-    canPlaceWeaponRack: freeCell,
-    spawnWeaponRack(lane, col, type) {
-      if (freeCell(lane, col)) return handle(add('tomb', type, lane, col));
+    canPlaceWeaponRack,
+    spawnWeaponRack(lane, col, type, replica = false) {
+      if (!RACK_TYPES.includes(type) || !canPlaceWeaponRack(lane, col)) return;
+      const plant = plants.get(key(lane, col));
+      if (plant && replica) return;
+      const rack = handle(add('tomb', type, lane, col));
+      rack.ready = () => rack.isAlive() && plants.get(key(lane, col)) === plant;
+      rack.commit = () => { if (plant) remove(plant, null, 'throwAway'); };
+      return rack;
     },
     setFogColumns(columns) {
       const tiles = fogTiles(columns);

@@ -60,7 +60,7 @@
 | `animation` | 房主助手 → 两端 | `id, animation: AnimationFrame`，原生骨骼动作开始。 |
 | `moved` | 房主助手 → 两端 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
-| `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole'`、攻击者生命 ID `source`、`position: [lane, boardX]`。黑洞吞噬植物时不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
+| `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway'`、攻击者生命 ID `source`、`position: [lane, boardX]`。黑洞吞噬和武器架顶飞植物时不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
 | `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
 | `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
@@ -102,7 +102,7 @@ type EntityTuple = [
 - `x` 是实体快照报告的 X 坐标，`hp` 为本体加防具的总当前血量，两者保留 1 位小数，缺失用 `null`。`boardX` 为连续草坪坐标，从同行首格中心算起，以格宽为 1，最多 3 位小数。副本优先使用 `boardX`，旧帧可回退到 `col`。
 - 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为采样时的归一化进度（`0–1`），供副本起播和校正同一动作的进度。副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
 - `knightHp` 是黑暗时代骑士头盔或功夫世界武器架头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方根据拾取能力选择原生护甲预制体，再校正身体生命值。
-- 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。不足三个可用格时，技能返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
+- 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。可顶飞植物的格子也参与抽取，不足四个可用格时返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
 - `elevation` 以一行高度为单位，正值表示离地，负值表示低于地面。`facing` 是原生水平缩放的符号。缺少这两项时保留既有的原生表现。`animation.speed` 包含骨骼显示和动作实例各自的速度倍率。
 
 编码与消费见 [打包与解包](../shared/protocol.js) · [原生僵尸帧](../mod/src/game/engine.js) · [镜像校正](../mod/src/game/replica.js)。
@@ -169,13 +169,14 @@ type EntityTuple = [
 | `teleportZombie(id, fromLane, lane, col)` | 传送门排除首领后，更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
 | `zombieFrame(id, lane, x)`、`trackReplicaZombie(id, lane)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)`、`close(message?)`。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
-| `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?)` | 监听烧灼、砸击和 `Plant.absorbedByChiHole`，返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本通过 `playPlantDefeat` 回放烧灼和砸击。吞噬使用 `effect: 'chiHole'`，没有攻击者 ID，副本调用 `absorbChiPlant`。 |
+| `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?)` | 监听烧灼、砸击、黑洞吞噬和武器架顶飞。通过 `normalThrowAway` 捕获白萝卜等覆写 `throwAway` 的植物，只上报武器架触发的顶飞。该接口返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本通过 `playPlantDefeat` 回放烧灼、砸击和武器架触发的 `Plant.throwAway()`。吞噬使用 `effect: 'chiHole'`，副本调用 `absorbChiPlant` 回放 `Plant.absorbedByChiHole`。 |
 | `placeChiHole(replica = false, age = 0, signal?)` | 调用 `Square.placeKongfuChiHole`，返回是否创建成功。`age` 为已过去的对局秒数。植物方在黑洞更新期间限制每株植物的移动距离，黑洞结束或对局的 `AbortSignal` 触发时恢复原生方法。副本只播放黑洞和预警。 |
 | `chiPlantFrame(id)` | 读取 `plantInLnC` 和植物的世界坐标，返回 `{lane, col, boardX}`。移动开始时 `col` 已指向落点，`boardX` 记录当前进度。原生坐标不可用时返回 `undefined`。 |
 | `moveChiPlant(id, frame)` | 副本按目标格和剩余距离调用 `Plant.leapTo`。跳跃中、已到位或目标无效时跳过。 |
 | `absorbChiPlant(id)` | 副本收到吞噬事件后，调用 `Plant.absorbedByChiHole` 将植物吸向右侧黑洞。返回是否已移除植物，失败时沿用通用移除流程。 |
-| `canPlaceWeaponRack(lane, col)` | 检查草坪边界、植物、正在生成的物件及原生 `LnC.tombable()`，返回该格是否可放置。道具层通过 `min_col` 限定候选列。 |
-| `spawnWeaponRack(lane, col, type)` | 再次检查格子和装备类型，异步调用 `LnC.SpawnGridItem`。成功后返回带有 `id`、`kind`、`isAlive`、`snapshot`、`damage`、`heal` 和 `eliminate` 的句柄。格子被占或原生组件不可用时返回 `undefined`。 |
+| `canPlaceWeaponRack(lane, col)` | 通过 `LnC.tombable(true, false)` 检查地形和已有物件，另行检查生成状态和各层植物能否顶飞。道具层通过 `min_col` 限定候选列。 |
+| `prepareWeaponRacks(types)` | 若 GE 提供资源加载接口，在顶飞植物前加载本次抽到的装备。加载失败时中止施放并退费。 |
+| `spawnWeaponRack(lane, col, type, replica = false)` | 植物方用 `LnC.SpawnGridItem` 允许植物暂留。四个句柄的 `ready()` 都确认武器架和植物仍有效后，统一调用 `commit()` 顶飞植物并播放特效。任一落点失效则撤回全部武器架。副本等待对应植物的移除事件。成功后返回带有 `id`、`kind`、`isAlive`、`snapshot`、`damage`、`heal` 和 `eliminate` 的句柄。格子不可用或缺少原生组件时返回 `undefined`。 |
 | `watchMowers(fn)`、`replicaMowers()` | 植物方回调 `fn(zombieId, position, mowerFrame, direction)`，监听对象含 `snapshot()` 与 `close()`。副本用 `sync(available, frames)`、`impact(lane, frame)`、`tick(dt)`、`close()`。 |
 | `watchSunDrops()`、`mirrorSunDrops()` | 原生草坪返回 `snapshot()` 与 `close()`。副本返回 `sync(frames)`、`tick(dt)` 与 `close()`。从原生 `Droppings` 读层级，通过 `NodePools` 生成和回收阳光。 |
 | `setFogColumns(columns)`、`fogSnapshot()`、`syncFog(tiles)` | 通过 `Square` 读写具有 `PvPSceneFog` 标记的原生迷雾格。 |

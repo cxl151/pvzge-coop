@@ -10,7 +10,7 @@ const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.ma
 const itemHints = {
   goldRush: `金矿热潮 · 每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
   chiHole: '时空黑洞 · 将五行植物向右吸两列，越过右边界的植物会被吞噬',
-  weaponRack: '武器架 · 在第 5–9 列随机选三个空格，每架独立随机一种装备',
+  weaponRack: '武器架 · 在第 5–9 列随机选择四格，四个武器架同时顶飞格内植物，每架装备随机',
   rift: `时空裂缝 · 后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
   portal: `传送门 · 在第 5–9 列点两格开启双向传送，僵王除外。持续 30 秒，最多 ${MAX_PORTAL_PAIRS} 组`,
 };

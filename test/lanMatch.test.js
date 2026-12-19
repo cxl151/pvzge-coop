@@ -185,7 +185,7 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   assert.equal(host.match.state.result.stats.itemsUsed, 7);
 });
 
-test('Kongfu helper peers share rack rolls, pickup, a single hole and the new plant column', async t => {
+test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('kongfu');
@@ -197,15 +197,28 @@ test('Kongfu helper peers share rack rolls, pickup, a single hole and the new pl
   await until(() => host.session.canChooseWorld, 'world selection');
   host.session.selectWorld('kongfu');
   host.session.setTestMode(true);
+  let reportDefeat;
+  host.match.engine.watchPlantDefeats = fn => { reportDefeat = fn; };
   host.session.confirmWorld();
   await until(() => guest.match.replica && host.match.lawn, 'Kongfu levels');
-  const casts = [];
+  const casts = [], throws = [];
   Object.assign(host.match.engine, {
     canPlaceWeaponRack: () => true,
-    spawnWeaponRack: (lane, col, type) => host.game.add('tomb', type, lane, col),
+    spawnWeaponRack(lane, col, type) {
+      for (const plant of host.game.ctx.entities.listInCell(lane, col, { kind: 'plant' })) {
+        host.game.kill(plant.id);
+        reportDefeat(plant.id, 'throwAway');
+      }
+      return host.game.add('tomb', type, lane, col);
+    },
     placeChiHole(replica = false) { casts.push(replica); return true; },
   });
   Object.assign(guest.match.engine, {
+    playPlantDefeat(id, effect) {
+      throws.push([guest.game.ents.get(id).col, effect]);
+      guest.game.kill(id);
+      return true;
+    },
     placeChiHole(replica) { casts.push(replica); return true; },
     moveChiPlant(id, e) { guest.game.ents.get(id).col = e.col; },
   });
@@ -213,18 +226,22 @@ test('Kongfu helper peers share rack rolls, pickup, a single hole and the new pl
   await until(() => guest.match.replica.running && host.match.lawn.ready, 'Kongfu begin');
   const [hole, rack] = tables.world('kongfu').items;
   const plant = host.game.add('plant', 'sunflower', 2, 1);
+  host.game.add('plant', 'wallnut', 0, 5);
+  await until(() => { guest.game.tick(.2); return guest.game.find('plant').length === 2; }, 'plants before racks');
   host.match.lawn.items.random = () => 0;
   guest.match.useItem(rack);
-  await until(() => { guest.game.tick(.2); return guest.game.find('tomb').length === 3; }, 'rack placements');
+  await until(() => { guest.game.tick(.2); return guest.game.find('tomb').length === 4; }, 'rack placements');
+  assert.deepEqual(throws, [[5, 'throwAway']]);
+  assert.equal(guest.game.find('plant').length, 1);
   assert.deepEqual(guest.game.find('tomb').map(e => [e.codename, e.col]),
-    [4, 5, 6].map(col => ['kongfu_rack_torch', col]));
+    [4, 5, 6, 7].map(col => ['kongfu_rack_torch', col]));
   host.game.kill(host.game.find('tomb')[0].id);
   guest.match.useItem(hole);
   await until(() => { guest.game.tick(.2); return casts.length === 2; }, 'both hole effects');
   plant.moveToCell(2, 3);
   host.game.interval();
   await until(() => { guest.game.tick(.2); return guest.game.find('plant')[0]?.col === 3; }, 'pull');
-  assert.equal(guest.game.find('tomb').length, 2);
+  assert.equal(guest.game.find('tomb').length, 3);
   assert.deepEqual(casts, [false, true]);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Kongfu verdict');

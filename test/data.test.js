@@ -31,7 +31,7 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.equal(t.world('pirate').resource.name, '火药');
   assert.equal(t.world('kongfu').resource.name, '能量');
   assert.deepEqual(t.world('kongfu').items.map(i => [i.id, i.handler, i.target, i.cost, i.minCol]), [
-    ['black_hole', 'chiHole', 'none', 2, 0], ['weapon_rack', 'weaponRack', 'none', 1, 4],
+    ['black_hole', 'chiHole', 'none', 1, 0], ['weapon_rack', 'weaponRack', 'none', 1, 4],
   ]);
   assert.equal(t.world('modern').resource.name, '时空能量');
   assert.deepEqual(t.world('modern').items.map(i => [i.handler, i.cost, i.placements]), [['rift', 1, 1], ['portal', 1, 2]]);
