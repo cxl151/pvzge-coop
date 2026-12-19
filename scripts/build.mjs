@@ -50,11 +50,11 @@ await build({
 });
 fs.writeFileSync(path.join(helperDir, 'pvp-helper.cmd'), '@echo off\r\ntitle PvZGE PvP 联机助手\r\nnode "%~dp0pvp-helper.cjs" %*\r\npause\r\n');
 const builtExe = tryBuildExe(helperDir);
-if (process.argv.includes('--internet')) {
+if (process.argv.includes('--lan')) {
   if (!builtExe || process.platform !== 'win32' || process.arch !== 'x64') {
     throw new Error('The complete Windows package requires x64 Windows and Node with --build-sea support.');
   }
-  packageInternet();
+  packageLan();
 }
 
 for (const f of fs.readdirSync(dist)) {
@@ -91,12 +91,12 @@ function tryBuildExe(dir) {
 }
 
 // Only include the files needed for a match, even if dist has older builds.
-function packageInternet() {
+function packageLan() {
   const files = ['pvzge.pvp.zip', 'pvp-helper/pvp-helper.exe', 'pvp-helper/pvp-helper.cjs', 'pvp-helper/pvp-helper.cmd']
     .map(name => ({ name, data: fs.readFileSync(path.join(dist, name)) }));
   files.push({ name: '安装说明.txt', data: fs.readFileSync(rel('docs/安装说明.txt')) });
   const modVersion = JSON.parse(fs.readFileSync(rel('mod/pack.json'), 'utf8')).version;
-  writeZip(files, path.join(dist, `pvzge-pvp-${modVersion}-Online.zip`));
+  writeZip(files, path.join(dist, `pvzge-pvp-${modVersion}-LAN.zip`));
 }
 
 // ---------- minimal zip writer (deflate) ----------

@@ -1,6 +1,6 @@
 // Shared by the mod, the helper and the bot peer. Keep it dependency-free.
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 export const APP_ID = 'pvzge-pvp';
 
 export const HELPER_PORT = 47800;        // 127.0.0.1, mod <-> helper (HTTP + WebSocket)
@@ -20,13 +20,6 @@ export const plantLifeId = sequence => `p:${sequence}`;
 export const isPlantLife = id => typeof id === 'string' && id.startsWith('p:');
 export const isForfeit = msg => msg?.k === M.CMD && (msg.op === 'left' || msg.op === 'surrender');
 
-// A temporary room has a 192-bit random invitation. There is no user-supplied URL.
-export function parseInvite(value) {
-  if (typeof value !== 'string') return null;
-  const match = /^PVZ1\.([A-Za-z0-9_-]{32})$/.exec(value.trim());
-  return match ? { key: match[1] } : null;
-}
-
 // Control messages between the mod and its local helper ({ t: <type>, ... }).
 export const C = Object.freeze({
   // mod -> helper
@@ -34,14 +27,15 @@ export const C = Object.freeze({
   HOST: 'host',              // { transport, room: { name, meta } }
   UNHOST: 'unhost',
   DISCOVER: 'discover',      // { transport, on }
-  JOIN: 'join',              // { transport, address, port }
+  JOIN: 'join',              // { transport, address, port, roomId? }
   SEND: 'send',              // { data }
   LEAVE: 'leave',
   // helper -> mod
   WELCOME: 'welcome',        // { helperVersion, protocol, transports, addresses }
-  HOSTING: 'hosting',        // LAN { port, addresses, roomId } or internet { transport, invite, roomId }
+  HOSTING: 'hosting',        // { port, addresses, roomId }
+  FALLBACK: 'fallback',      // TCP failed, trying the LAN datagram path
   ROOMS: 'rooms',            // { rooms: [{ id, name, hostName, address, port, players, meta }] }
-  PEER_OPEN: 'peerOpen',     // { role: 'host'|'guest', remote }
+  PEER_OPEN: 'peerOpen',     // { role: 'host'|'guest', remote, via }
   PEER: 'peer',              // { data }
   PEER_CLOSE: 'peerClose',   // { reason }
   ERROR: 'error',            // { code, message }

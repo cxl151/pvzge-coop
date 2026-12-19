@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import WebSocket from 'ws';
 import { startHelper } from '../helper/src/index.js';
 import { Referee } from '../helper/src/referee.js';
-import { fakeRelay } from './fakeRelay.js';
 import { HelperClient } from '../mod/src/net/helperClient.js';
 import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
@@ -84,21 +83,27 @@ test('real helper sockets, swapped sides, placement, reconnect, death and confir
   assert.equal(host.match.state.result.winner, 'zombie');
 });
 
-test('internet invitation connects two helpers, hides wallets and reconnects with the same invitation', async t => {
-  const relay = await fakeRelay(t);
-  const host = await player(t, 47960, 47962, relay);
-  const guest = await player(t, 47970, 47972, relay);
+test('a discovered room falls back to reliable UDP when TCP is blocked, including reconnect', async t => {
+  const host = await player(t, 47960, 47962);
+  // Give the guest a distinct local socket since these two "computers" share loopback.
+  const guest = await player(t, 47970, 47972, { discoveryPort: 47971 });
+  const lan = guest.helper.lan;
+  lan.discoveryPort = 47961;
   let connections = 0;
   host.helper.lan.on('peer-open', () => { connections++; });
-  host.session.hostRoom('private', 'internet');
-  await until(() => host.session.room?.hosting?.invite, 'invitation');
-  const { invite } = host.session.room.hosting;
-  assert.equal(host.helper.lan.server, null);
-  assert.equal(host.helper.lan.announceTimer, null);
-  assert.equal(host.session.room.hosting.addresses, undefined);
-  guest.session.joinRoom({ transport: 'internet', address: invite });
-  await until(() => host.session.room.hello && guest.session.room?.hello, 'internet hello');
-  assert.equal(guest.session.room.hosting, null);
+  host.session.hostRoom('campus');
+  await until(() => host.session.room?.hosting, 'room');
+  host.helper.lan.server.close(); // UDP announcements remain active, no TCP listener
+  const { roomId, port } = host.session.room.hosting;
+  const address = '127.0.0.1';
+  host.helper.lan.discoveryPort = 47971;
+  host.helper.lan.announce(address);
+  host.helper.lan.discoveryPort = 47961;
+  await until(() => guest.session.link.rooms.some(r => r.id === roomId), 'UDP discovery');
+  guest.session.joinRoom({ roomId, port, address });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'UDP hello');
+  assert.equal(guest.session.room.via, 'UDP');
+  assert.equal(host.session.room.via, 'UDP');
   host.session.setReady(true);
   guest.session.setReady(true);
   await until(() => host.session.canChooseWorld, 'world selection');
@@ -112,19 +117,14 @@ test('internet invitation connects two helpers, hides wallets and reconnects wit
   assert.ok(guest.match.state.econ.brains < 150);
   guest.helper.lan.peer.terminate();
   await until(() => connections > 1 && host.session.room.hello && guest.session.room.hello &&
-    !guest.match.replica.waitingForBaseline && !host.match.state.peerLost, 'internet reconnect');
+    !guest.match.replica.waitingForBaseline && !host.match.state.peerLost, 'UDP reconnect');
   assert.deepEqual(Object.keys(host.match.state.econ).sort(), ['t', 'testMode', 'timeLeft']);
   host.match.surrender();
   await until(() => guest.match.state.resultConfirmed && host.match.state.resultConfirmed, 'verdict');
   assert.equal(host.match.state.result.stats.brainsSpent, undefined);
   assert.equal(guest.match.state.result.stats.brainsSpent, card.cost);
   host.session.leave();
-  await until(() => !host.helper.lan.invite && !relay.channels.size, 'temporary room removal');
-  assert.equal(new Set(relay.paths).size, 2);
-  assert.ok(!relay.paths.join('').includes(invite.slice(5)));
-  const bytes = Buffer.concat(relay.chunks);
-  assert.ok(bytes.length > 200);
-  for (const plain of ['private', 'brainsSpent', invite.slice(5), 'placeZombie']) assert.equal(bytes.includes(plain), false);
+  await until(() => !host.helper.lan.room && !guest.helper.lan.peer, 'release room');
 });
 
 test('modern skills cross the helper sockets, including both portal clicks and the rift summon', async t => {
@@ -144,34 +144,45 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   host.game.setState({ running: true });
   await until(() => guest.match.replica.running && host.match.lawn.ready, 'modern begin');
   const [rift, portal] = tables.world('modern').items;
+  const warnings = [];
   const hud = Object.assign(Object.create(Hud.prototype), {
-    match: guest.match, tables, update() {}, overlay: { toast: message => assert.fail(message) },
+    match: guest.match, tables, update() {}, overlay: { toast: message => warnings.push(message) },
     engine: { screenToCell: (col, lane) => ({ laneIndex: lane, columnIndex: col }) },
   });
   guest.match.useItem(portal);
+  await hud.click(3, 0, []);
   await hud.click(4, 0, []);
+  await hud.click(3, 3, []);
+  assert.deepEqual(warnings, ['传送门只能放在第 5–9 列', '传送门只能放在第 5–9 列']);
   assert.equal(guest.match.selectedId, 'portal');
   assert.match(hud.barHtml(guest.match.state.econ), /放 B 门/);
-  await hud.click(1, 3, []);
+  await hud.click(6, 3, []);
   assert.equal(guest.match.selectedId, null);
   host.match.lawn.items.random = () => 0;
   guest.match.useItem(rift);
   const mirror = guest.match.replica;
   await until(() => { guest.game.tick(.2); return mirror.modern?.rifts.length; }, 'rift and paired gates');
-  assert.deepEqual(mirror.modern.portals, [{ group: 1, a: [0, 4], b: [3, 1], left: 30 }]);
+  assert.deepEqual(mirror.modern.portals, [{ group: 1, a: [0, 4], b: [3, 6], left: 30 }]);
   host.game.tick(6);
   await until(() => { guest.game.tick(.2); return guest.game.find('zombie', 'mummy').length; }, 'cross-world summon');
   host.game.tick(.1);
   host.game.interval();
   await until(() => { guest.game.tick(.2); return guest.game.find('zombie')[0]?.lane === 3; }, 'portal transport');
-  assert.equal(guest.game.find('zombie')[0].col, 1);
+  assert.equal(guest.game.find('zombie')[0].col, 6);
   assert.equal(guest.game.spawned.length, 1);
-  for (let i = 0; i < 2; i++) assert.equal((await guest.match.place(rift)).ok, true);
-  await until(() => { guest.game.tick(.2); return mirror.modern?.rifts.length === 3; }, 'three simultaneous rifts');
+  for (let i = 0; i < 3; i++) assert.equal((await guest.match.place(rift)).ok, true);
+  await until(() => { guest.game.tick(.2); return mirror.modern?.rifts.length === 4; }, 'four simultaneous rifts');
   assert.equal((await guest.match.place(rift)).reason, 'rift-limit');
+  for (const lane of [1, 2]) {
+    assert.equal((await guest.match.place(portal, lane, 4)).ok, true);
+    assert.equal((await guest.match.place(portal, lane, 8)).ok, true);
+  }
+  await until(() => { guest.game.tick(.2); return mirror.modern?.portals[2]?.b; }, 'three portal pairs');
+  assert.deepEqual(mirror.modern.portals.map(p => p.group), [1, 2, 3]);
+  assert.equal((await guest.match.place(portal, 4, 4)).reason, 'portal-limit');
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'modern verdict');
-  assert.equal(host.match.state.result.stats.itemsUsed, 4);
+  assert.equal(host.match.state.result.stats.itemsUsed, 7);
 });
 
 test('Kongfu helper peers share rack rolls, pickup, a single hole and the new plant column', async t => {

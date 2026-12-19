@@ -452,6 +452,7 @@ test('leaving from the result screen dismisses the finished match and opens the 
   let left = false, exited = false;
   Object.assign(app, {
     session: { leave: () => { left = true; } },
+    link: { status: 'online', rooms: [], addresses: [] }, inputs: { roomName: 'test', address: '' },
     match: { state: { phase: 'ended' }, dismiss() { this.state = null; } },
     exitLevel: () => { exited = true; },
     render() {},
@@ -461,7 +462,7 @@ test('leaving from the result screen dismisses the finished match and opens the 
   assert.equal(exited, true);
   assert.equal(app.match.state, null);
   assert.equal(app.open, true);
-  assert.equal(app.screen, 'lobby');
+  assert.match(app.screenHtml(), /局域网大厅/);
 });
 
 test('authority waits for the zombie loadout before the clock runs', async () => {

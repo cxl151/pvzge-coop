@@ -25,6 +25,7 @@ export class NativeLawn {
     this.time = 0;
     this.items = new SceneItems({ ctx, engine, world, log, visual: (v, local) => this.emitVisual(v, local),
       spawnZombie: (type, lane, col, rift) => this.spawnZombie(type, lane, col, rift),
+      spawnType: id => this.zombies.get(id)?.type,
       moved: handles => this.announceMove(handles), now: () => this.time });
     this.commands = new Map();
     this.sequence = 0;

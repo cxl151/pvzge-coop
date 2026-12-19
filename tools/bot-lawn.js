@@ -36,7 +36,7 @@ export function createBotLawn(world) {
   const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type);
   // Allow both waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
-  const goldRushTypes = new Set(world.id === 'cowboy' ? Object.values(GOLD_RUSH_TYPES) : []);
+  const goldRushTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : []);
   const teamOf = e => isPotion(e.type) ? 'zombie' : e.kind === 'plant' || e.kind === 'zombie' ? e.kind : 'neutral';
   let fog = [];
   let seq = 0, sunSeq = 0, t = 0, sun = 0, sunCollected = 0, nextAction = 0, skyAt = 6, ended = false;
