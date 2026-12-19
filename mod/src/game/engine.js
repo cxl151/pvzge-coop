@@ -9,6 +9,7 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
+import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, prepareWeaponRacks, rackCell, spawnWeaponRack } from './kongfu.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
@@ -56,6 +57,7 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   const findClass = name => { try { return cc?.js?.getClassByName(name) || null; } catch { return null; } };
+  const zombieClass = () => globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features');
   const valid = obj => !!obj && (!cc?.isValid || cc.isValid(obj, true));
 
   function sceneName() {
@@ -878,8 +880,7 @@ export function createEngine(ctx, log = () => {}) {
     watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
       globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
     lightenReplicaFog: () => lightenReplicaFog(findClass('Fog'), fog => litFogs.has(fog)),
-    watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'),
-      globalThis.System?.get?.('chunks:///_virtual/Zombie.ts')?.Zombie ?? findClass('Zombie Features'), callback),
+    watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'), zombieClass(), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame,
     zombieType: (id, lane) => findLaneZombie(findClass('Square'), lane, id)?.Zombie_Type,
@@ -891,6 +892,15 @@ export function createEngine(ctx, log = () => {}) {
     prepareWeaponRacks,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
+    castThunder: (count, signal) => castThunder(levelController(), count, signal),
+    playThunder: event => playThunder(findClass('Square'), event),
+    skyCharges() {
+      try { return skyCharges(findClass('Square')); }
+      catch (e) { log('sky charge snapshot: ' + e.message); }
+    },
+    mirrorSkyCharges: () => mirrorSkyCharges(findClass('Square')),
+    startTurbulence: () => startTurbulence(zombieClass(),
+      globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.PlantPool, log),
     plantAnimation: id => characterAnimation(findPlant(id)),
     ...createPlantReplica({ findPlant, findZombie: id => characterPool('zombie').find(z => z.uuid === id),
       displayOf, alignAnimation, log }),

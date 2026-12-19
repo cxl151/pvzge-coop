@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.1**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **6**，联机助手 **0.4.1**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.2**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **6**，联机助手 **0.4.1**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -61,7 +61,7 @@
 | `moved` | 房主助手 → 两端 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway'`、攻击者生命 ID `source`、`position: [lane, boardX]`。黑洞吞噬和武器架顶飞植物时不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
-| `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
+| `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
 | `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
 
@@ -121,6 +121,8 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.thunder` | `[lane, col, charge][]` | 场上有效电荷，取值为 -2、-1、0、1、2。零代表正负电荷组合，空数组清除全部电荷。 |
+| `sceneItems.turbulence` | `{age, cells: [lane, col][]}` | `age` 为施放后经过的草坪秒数。前 3 秒显示全场风带，前 4 秒在受影响格显示星环。字段省略时撤去特效。 |
 | `sceneItems.modern.rifts` | `{lane, col, left}[]` | 最多 4 条。每条记录独立的行、列（从 0 开始）和剩余秒数。空数组表示全部关闭。 |
 | `sceneItems.modern.portals` | `{group, a, b, left}[]` | 最多 3 组，组号为 1–3。每个端点是 `[lane,col]`，列索引限 4–8（第 5–9 列）。等待配对时 `b` 和 `left` 均为 `null`。配对后 `left` 为该组剩余秒数。 |
 | `sceneItems.recentVisuals` | 带 `frame`、`at` 和 `replayUntil` 的 `item` 消息数组 | 时空黑洞保留至吸引结束。海盗炮的飞行消息保留至落地（0.8 秒），命中消息保留 1 秒。按原帧号去重，补播时沿用对局时钟。 |
@@ -165,6 +167,10 @@ type EntityTuple = [
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
 | `spawnZombieAt(type, lane, col, rift = false)` | 调用 `LnC.SpawnZombieByZombieType(type, appear)`。裂缝召唤时额外调用 `playTeleportSpawn`。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
+| `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
+| `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
+| `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
+| `startTurbulence()` | 返回 `update(windy)` 和 `close()`。前者返回眩晕格坐标，`windy` 为假时释放移速加成并停止纳入新植物。后者撤销本次所有临时效果。 |
 | `zombieType(id, lane)` | 读取当前行中僵尸组件的 `Zombie_Type`，供传送门识别首领。 |
 | `teleportZombie(id, fromLane, lane, col)` | 传送门排除首领后，更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
 | `zombieFrame(id, lane, x)`、`trackReplicaZombie(id, lane)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)`、`close(message?)`。 |

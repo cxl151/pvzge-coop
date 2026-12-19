@@ -8,6 +8,7 @@
 import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
+import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 
 export const SANDSTORM_MAX = 3;
 export const SANDSTORM_STEP_MS = 150;
@@ -68,6 +69,12 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['thunder', {
+    use: (items, card) => items.engine.castThunder?.(card.param, items.lifetime.signal) ?? { ok: false, reason: 'unsupported' },
+    snapshot: engine => engine.skyCharges?.(),
+    visual: (engine, event) => engine.playThunder?.(event) ?? false,
+  }],
+  ['turbulence', { use: items => items.turbulence() }],
   ['goldRush', { use: items => items.goldRush() }],
   ['chiHole', {
     use: items => items.chiHole(),
@@ -163,6 +170,7 @@ export class SceneItems {
 
   snapshot() {
     const scene = {};
+    if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.modern) scene.modern = this.modern.snapshot();
     for (const handler of this.handlers) {
       const state = EFFECTS.get(handler)?.snapshot?.(this.engine);
@@ -181,6 +189,7 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
+    this.endWind();
     this.modern?.close();
     this.goldRushWaves.length = 0;
     this.storms.clear();
@@ -189,12 +198,39 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.wind) this.updateWind();
     this.modern?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
     while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
       this.goldRushWaves.shift();
       this.summonWave(SECOND_WAVE);
     }
+  }
+
+  turbulence() {
+    // Recasting refreshes both deadlines, never compounding the multiplier.
+    const effect = this.wind?.effect ?? this.engine.startTurbulence?.();
+    if (!effect) return { ok: false, reason: 'unsupported' };
+    this.wind = { start: this.now(), cells: [], effect };
+    return this.updateWind() ? { ok: true, snapshot: true } : { ok: false, reason: 'unsupported' };
+  }
+
+  updateWind() {
+    const age = this.now() - this.wind.start + 1e-8;
+    if (age >= STUN_SECONDS) return this.endWind();
+    try {
+      this.wind.cells = this.wind.effect.update(age < WIND_SECONDS);
+      return true;
+    } catch (e) {
+      this.log('turbulence: ' + e.message);
+      this.endWind();
+    }
+  }
+
+  endWind() {
+    try { this.wind?.effect.close(); }
+    catch (e) { this.log('turbulence cleanup: ' + e.message); }
+    this.wind = null;
   }
 
   summonWave(types) {

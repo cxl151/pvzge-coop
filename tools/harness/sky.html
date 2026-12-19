@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>天空之城 · 气流紊乱特效预览</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#102842; color:#fff7d9;
+    font: bold 16px "Microsoft YaHei",sans-serif }
+  main { width:min(960px,96vw) }
+  header,footer { display:flex; gap:14px; align-items:center; flex-wrap:wrap; padding:12px 3% }
+  header img { width:62px; height:62px; object-fit:contain }
+  h1 { margin:0; font-size:clamp(20px,3vw,29px) }
+  small { color:#a0d3e4 }
+  output { margin-left:auto; color:#ffe85b; font-variant-numeric:tabular-nums }
+  section { position:relative; border-radius:24px; overflow:hidden; background:linear-gradient(#226497,#65bdcc) }
+  #board { position:absolute; inset:7.143% 3.125% 3.571%; display:grid; grid-template: repeat(5,1fr) / repeat(9,1fr) }
+  #board div { display:grid; place-items:center; border:1px solid #caefff2e; color:#103550 }
+  #board div:nth-child(9n+1),#board div:nth-child(9n+2),#board div:nth-child(9n+3) { background:#6d535e66 }
+  span { padding:.4em .7em; border-radius:2em; font-size:clamp(9px,1.7vw,16px); background:#c9fc86; box-shadow:0 3px #174856 }
+  .stun span.air { background:#ebceff; color:#512d72 }
+  canvas { width:100%; position:relative; display:block; pointer-events:none }
+  footer { justify-content:space-between }
+  input { flex:1; min-width:100px; accent-color:#ffd638 }
+  button { border:0; cursor:pointer; border-radius:12px; color:#163253; background:#ffc543; padding:8px 18px; font:inherit }
+  button:hover { background:#fff27d }
+  #status { min-width:15em; font-size:14px; text-align:right }
+</style>
+<main>
+  <header><img src="/mod/assets/sky/turbulence.png" alt=""><div><small>天空之城　 /　 僵尸技能　 /　 2 点能量</small>
+    <h1>气流紊乱 · 特效预览</h1></div><output></output></header>
+  <section><div id="board"></div><canvas width="1440" height="840"></canvas></section>
+  <footer>
+    <button id="toggle">暂停</button><button id="reset">重播</button>
+    <input type="range" min="0" max="4" step=".01" value="0" aria-label="技能经过时间">
+    <div id="status"></div>
+  </footer>
+</main>
+<script type="module">
+import { drawSkyWind } from '/mod/src/ui/skyOverlay.js';
+import { STUN_SECONDS, WIND_SECONDS } from '/mod/src/game/sky.js';
+const ctx = document.querySelector('canvas').getContext('2d');
+const board = document.querySelector('#board'), clock = document.querySelector('output');
+const slider = document.querySelector('input'), status = document.querySelector('#status');
+const toggle = document.querySelector('#toggle');
+const cells = [[0,4],[1,2],[2,6],[3,4],[4,5]];
+for (let i = 0; i < 45; i++) {
+  const cell = document.createElement('div');
+  const fly = cells.some(([l,c]) => i === l * 9 + c);
+  if (fly || i === 19) {
+    const label = document.createElement('span');
+    label.textContent = !fly ? '地面' : i === 24 || i === 31 ? '花盆上' : '飞行';
+    if (fly) label.className = 'air';
+    cell.append(label);
+  }
+  board.append(cell);
+}
+let age = 0, playing = true, previous = performance.now();
+function show(t) {
+  age = t;
+  slider.value = t;
+  clock.textContent = t.toFixed(2) + ' / 4.00 秒';
+  board.classList.toggle('stun', t < STUN_SECONDS);
+  toggle.textContent = playing ? '暂停' : '播放';
+  status.textContent = t < WIND_SECONDS ? '僵尸移速 +30%　飞行植物眩晕' :
+    t < STUN_SECONDS ? '僵尸恢复常速　飞行植物仍眩晕' : '飞行植物恢复攻防';
+  drawSkyWind(ctx, t, cells);
+}
+function frame(now) {
+  if (playing) {
+    const t = Math.min(STUN_SECONDS, age + (now - previous) / 1000);
+    if (t === STUN_SECONDS) playing = false;
+    show(t);
+  }
+  previous = now;
+  requestAnimationFrame(frame);
+}
+slider.oninput = () => { playing = false; show(+slider.value); };
+toggle.onclick = () => { playing = !playing; show(age === STUN_SECONDS ? 0 : age); };
+document.querySelector('#reset').onclick = () => { playing = true; show(0); };
+if (location.hash) { playing = false; show(Math.min(4, Math.max(0, +location.hash.slice(1) || 0))); }
+requestAnimationFrame(frame);
+</script>
+</html>

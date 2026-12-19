@@ -5,6 +5,7 @@ import { M, SNAPSHOT_MS, unpackEntity, isZombieLife, isPlantLife } from '../../.
 import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 import { readModernScene } from './modern.js';
+import { readWindFrame } from './sky.js';
 import { RACK_TYPES } from './kongfu.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -26,6 +27,8 @@ export class Replica {
     this.ctx = ctx;
     this.engine = engine;
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
+    this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
+    this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
     this.send = send;
     this.log = log;
@@ -88,6 +91,9 @@ export class Replica {
     this.projectiles = null;
     this.sounds = null;
     this.modern = null;
+    this.wind = null;
+    try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
+    this.charges = null;
     for (const command of this.waiting.values()) {
       clearTimeout(command.timer);
       command.resolve?.({ ok: false, reason: 'match-over' });
@@ -422,6 +428,16 @@ export class Replica {
   onSnapshot(msg) {
     if (!this.running) return;
     this.modern = readModernScene(msg.sceneItems?.modern);
+    if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
+    if (this.hasThunder) {
+      const charges = msg.sceneItems?.thunder;
+      if (Array.isArray(charges) && (charges.length || this.charges)) {
+        try {
+          this.charges ??= this.engine?.mirrorSkyCharges?.();
+          this.charges?.sync(charges);
+        } catch (e) { this.log('sky charges: ' + e.message); }
+      }
+    }
     // A baseline or a long frame hitch can skip queued events while a model is still on screen.
     if (Array.isArray(msg.deaths)) {
       for (const d of msg.deaths) {

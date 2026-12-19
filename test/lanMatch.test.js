@@ -185,6 +185,59 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   assert.equal(host.match.state.result.stats.itemsUsed, 7);
 });
 
+test('Sky City relays the native lightning path and resumes in the one-second wind recovery', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('sky');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('sky');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Sky City levels');
+  const cells = [[0, 4], [1, 5]], bolts = [];
+  let boosted, charges = [];
+  host.match.engine.castThunder = () => {
+    charges = cells.map(cell => [...cell, -1]);
+    return { ok: true, visual: { handler: 'thunder', cells, sign: -1 }, snapshot: true };
+  };
+  host.match.engine.skyCharges = () => charges;
+  host.match.engine.startTurbulence = () => ({
+    update(active) { boosted = active; return cells; }, close() { boosted = false; },
+  });
+  guest.match.engine.playThunder = event => { bolts.push([event.cells, event.sign]); return true; };
+  let mirrored;
+  guest.match.engine.mirrorSkyCharges = () => ({ sync(value) { mirrored = value; }, close() {} });
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Sky City begin');
+  const [thunder, wind] = tables.world('sky').items;
+  assert.ok((await guest.match.place(thunder, null, null)).ok);
+  assert.ok((await guest.match.place(wind, null, null)).ok);
+  await until(() => { guest.game.tick(.1); return mirror.wind && mirrored?.length; }, 'wind and charges');
+  assert.deepEqual(bolts, [[cells, -1]]);
+  assert.deepEqual(mirrored, charges);
+  assert.deepEqual(mirror.wind.cells, cells);
+  assert.equal(boosted, true);
+  host.game.tick(3.5);
+  assert.equal(boosted, false);
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'recovery baseline');
+  assert.ok(Math.abs(mirror.playTime - mirror.wind.start - 3.5) < 1e-8);
+  assert.equal(bolts.length, 1);
+  host.game.tick(.5);
+  host.game.interval();
+  await until(() => { guest.game.tick(.1); return !mirror.wind; }, 'recovered plants');
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Sky City verdict');
+  assert.equal(host.match.state.result.stats.itemsUsed, 2);
+});
+
 test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
