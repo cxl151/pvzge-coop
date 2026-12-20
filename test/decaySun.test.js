@@ -137,6 +137,119 @@ test('only a zombie click can consume a sun, every live layer in its cell takes 
   assert.equal(lawn.econ.brains, before + 9 * 8 + 150);
 });
 
+function failNextPlantScan(game) {
+  const list = game.ctx.entities.list;
+  game.ctx.entities.list = query => {
+    if (query.kind !== 'plant') return list(query);
+    game.ctx.entities.list = list;
+    throw new Error('plant pool unavailable');
+  };
+}
+
+test('failed decay scan restores the same cell and deadline and pays all four landings once', async t => {
+  const { lawn, game, cast, click, advance, packets } = match(t);
+  lawn.econ.energy = 2;
+  await cast();
+  advance(1);
+  const [drop] = lawn.decaySuns.values();
+  const target = game.add('plant', 'wallnut', drop.lane, drop.col, 1000);
+  const before = lawn.econ.brains;
+  failNextPlantScan(game);
+  const failed = await click(drop.id);
+  assert.equal(failed.reason, 'unsupported');
+  assert.equal((await click(drop.id, { seq: failed.seq })).reason, 'unsupported');
+  advance(1);
+  assert.deepEqual(lawn.decaySuns.get(drop.id), drop);
+  assert.equal(target.getHealth().current, 1000);
+  advance(7);
+  assert.equal(lawn.econ.brains, before + 8 * 9 + 200);
+  assert.equal(packets.filter(m => m.k === M.ITEM && m.phase === 'land' && m.id === drop.id).length, 1);
+});
+
+test('a fresh click can detonate a restored sun, a replay of the failed click cannot restore it twice', async t => {
+  const { lawn, game, cast, click, advance } = match(t);
+  lawn.econ.energy = 2;
+  await cast();
+  advance(1);
+  const [{ id, lane, col }] = lawn.decaySuns.values();
+  const target = game.add('plant', 'wallnut', lane, col, 1800);
+  failNextPlantScan(game);
+  const failed = await click(id);
+  assert.equal(failed.reason, 'unsupported');
+  assert.ok((await click(id)).ok);
+  assert.equal((await click(id, { seq: failed.seq })).reason, 'unsupported');
+  assert.equal((await click(id)).reason, 'sun-gone');
+  assert.equal(target.getHealth().current, 1100);
+  const before = lawn.econ.brains;
+  advance(8);
+  assert.equal(lawn.econ.brains, before + 8 * 9 + 150);
+});
+
+test('a late failed scan credits the reserved sun once even if the lawn resends the result', async t => {
+  const { lawn, game, cast, advance, packets } = match(t);
+  lawn.econ.energy = 2;
+  await cast();
+  advance(1);
+  const [{ id }] = lawn.decaySuns.values();
+  const before = lawn.econ.brains;
+  let delayed;
+  const send = lawn.send;
+  lawn.send = msg => msg.k === M.EXECUTED ? (delayed = msg) : send(msg);
+  failNextPlantScan(game);
+  await lawn.referee.receive('zombie', { k: M.CMD, seq: 2, op: 'detonateSun', id });
+  assert.equal(delayed.reason, 'unsupported');
+  advance(8);
+  assert.equal(lawn.econ.brains, before + 8 * 9 + 150);
+  send(delayed);
+  assert.equal(lawn.econ.brains, before + 8 * 9 + 200);
+  send(delayed);
+  advance(1);
+  assert.equal(lawn.econ.brains, before + 9 * 9 + 200);
+  assert.equal(packets.filter(m => m.k === M.ITEM && m.phase === 'land' && m.id === id).length, 1);
+  assert.equal(lawn.decaySuns.size, 0);
+});
+
+test('an ambiguous failure after damage never restores a sun or grants a landing reward', async t => {
+  const { lawn, game, cast, click, advance } = match(t);
+  lawn.econ.energy = 2;
+  await cast();
+  advance(1);
+  const [{ id, lane, col }] = lawn.decaySuns.values();
+  const target = game.add('plant', 'wallnut', lane, col, 1800);
+  lawn.items.detonateSun = () => {
+    target.damage(700);
+    throw new Error('native action interrupted');
+  };
+  assert.equal((await click(id)).reason, 'unsupported');
+  assert.equal((await click(id)).reason, 'sun-gone');
+  assert.equal(target.getHealth().current, 1100);
+  const before = lawn.econ.brains;
+  advance(8);
+  assert.equal(lawn.econ.brains, before + 8 * 9 + 150);
+});
+
+for (const hook of ['onVisual', 'sendSnapshot']) {
+  test(`decay damage stays committed if ${hook} fails after the hit`, async t => {
+    const { lawn, game, cast, click, advance } = match(t);
+    lawn.econ.energy = 2;
+    await cast();
+    advance(1);
+    const [{ id, lane, col }] = lawn.decaySuns.values();
+    const target = game.add('plant', 'wallnut', lane, col, 1800);
+    const original = lawn[hook];
+    lawn[hook] = () => { throw new Error('presentation unavailable'); };
+    const ack = await click(id);
+    lawn[hook] = original;
+    assert.equal(ack.ok, true);
+    assert.equal((await click(id, { seq: ack.seq })).ok, true);
+    assert.equal((await click(id)).reason, 'sun-gone');
+    assert.equal(target.getHealth().current, 1100);
+    const before = lawn.econ.brains;
+    advance(8);
+    assert.equal(lawn.econ.brains, before + 8 * 9 + 150);
+  });
+}
+
 test('overlapping casts and clicks in empty cells remain independent, including a pending click at match end', async t => {
   const { lawn, cast, click, advance } = match(t);
   lawn.econ.energy = 4;

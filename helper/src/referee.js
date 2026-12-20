@@ -71,13 +71,17 @@ export class Referee {
       return;
     }
     this.econ.tick(seconds);
+    this.expireSuns();
+    if (this.econ.timeLeft <= 0) this.finish(PLANT, 'timer');
+  }
+
+  expireSuns() {
     if (this.suns?.drops.size) {
       this.econ.brains += this.suns.expire(this.econ.t, ({ id, lane, col }) => {
         this.deliver(ZOMBIE, { k: M.ITEM, frame: ++this.frame, at: this.econ.t,
           handler: 'decaySun', phase: 'land', id, lane, col });
       });
     }
-    if (this.econ.timeLeft <= 0) this.finish(PLANT, 'timer');
   }
 
   disconnect() {
@@ -188,7 +192,7 @@ export class Referee {
       const drop = this.suns?.take(id, this.econ.t);
       if (!drop) return reject('sun-gone');
       const execute = { k: M.EXECUTE, seq, op, id, lane: drop.lane, col: drop.col };
-      this.commands.set(seq, { execute });
+      this.commands.set(seq, { execute, drop });
       return this.deliver(PLANT, execute);
     }
     if (this.pendingItems.has(id)) return reject('busy');
@@ -208,12 +212,17 @@ export class Referee {
     return this.deliver(PLANT, execute);
   }
 
-  executed({ seq, ok, reason }) {
+  executed({ seq, ok, reason, sunUnspent }) {
     const pending = this.commands.get(seq);
     if (!pending?.execute) return;
     if (pending.card) {
       this.pendingItems.delete(pending.card.id);
       if (ok !== true) this.econ.refund(pending.card);
+    } else if (pending.drop && ok === false && sunUnspent === true) {
+      // Keep the original cell and deadline. If the failure arrived after
+      // landing, settle it now through the normal one-shot reward path.
+      this.suns.drops.set(pending.drop.id, pending.drop);
+      this.expireSuns();
     }
     this.ack(seq, { ok: ok === true, reason: ok === true ? null : String(reason || 'spawn-failed') });
   }

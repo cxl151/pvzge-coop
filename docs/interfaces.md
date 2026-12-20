@@ -53,7 +53,7 @@
 | `loadout` | 僵尸端 → 房主助手 | `zombies: string[]`、`items: string[]`，最多八张启用的僵尸卡。 |
 | `begin` | 房主助手 → 两端 | `econ, matchS, botLawn`。助手收到草坪运行和僵尸选卡事件后开局。 |
 | `cmd` | 玩家 → 房主助手 | 僵尸端放置使用 `placeZombie` 或 `useItem`，提交 `seq, op, id, lane, col, option?`。点击腐朽阳光只提交 `seq, op: "detonateSun", id`，助手忽略客户端传入的坐标。两端均可提交 `surrender` 或 `left`。 |
-| `execute` / `executed` | 房主助手 ↔ 原生草坪 | 助手校验后发 `seq, id, lane, col, option?`。引爆阳光时另带 `op: "detonateSun"`，落点取自助手记录。草坪按序号去重，回复 `seq, ok, reason`。已扣费的放置指令失败时退费，引爆无需另付费用。 |
+| `execute` / `executed` | 房主助手 ↔ 原生草坪 | 助手校验后发 `seq, id, lane, col, option?`。引爆阳光时另带 `op: "detonateSun"`，落点取自助手记录。草坪按序号去重，回复 `seq, ok, reason`。仅在引爆前查询植物列表失败时附带 `sunUnspent: true`。已扣费的放置指令失败时退费，引爆无需另付费用。 |
 | `resync` / `pause` | 房主助手 → 客户端 | 请求草坪发送基准快照，或向另一端传递 `paused` 状态。 |
 | `ack` | 房主助手 → 僵尸方 | `seq, ok, reason, econ`。重发同序号的请求可取得缓存结果。 |
 | `spawned` | 房主助手 → 两端 | `e: EntityTuple`，尽快生成新对象的镜像。 |
@@ -225,7 +225,9 @@ type EntityTuple = [
 
 `EFFECTS` 是 `items.js` 内部的 `Map`。复用现有行为时改 CSV 即可，新增行为时按 `handler` 注册以下约定。返回值中的 `ok` 决定是否保留权威扣费。 [道具分派实现](../mod/src/game/items.js)
 
-「腐朽阳光」由房主助手直接处理 `decaySun` 的扣费、生成和到期奖励。僵尸方点击后，助手按 ID 消耗阳光，过期或重复点击返回 `sun-gone`。原生草坪只执行获准的 `detonateSun(id, lane, col)`，逐层应用伤害。
+「腐朽阳光」由房主助手直接处理 `decaySun` 的扣费、生成和到期奖励。僵尸方点击后，助手按 ID 暂时移除阳光，保留原落点和截止时间。原生草坪执行获准的 `detonateSun(id, lane, col)`，逐层应用伤害。
+
+仅当草坪返回 `ok: false` 且 `sunUnspent: true` 时，助手才恢复原阳光。若此时已到期，立即按触地规则发放一次 50 脑子。未到期可用新序号重试，重发旧序号只返回原结果。伤害生效后，特效或快照发送失败均不恢复阳光。已消耗或已到期的阳光再次被点击时返回 `sun-gone`。
 
 | 回调 | 约定 |
 | --- | --- |

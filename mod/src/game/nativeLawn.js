@@ -340,14 +340,17 @@ export class NativeLawn {
 
   async executeCommand({ id, lane, col, option, op }) {
     if (op === 'detonateSun' && this.running) {
-      try {
-        const result = this.items.detonateSun(id, lane, col);
-        if (result.ok) this.sendSnapshot();
-        return result;
-      } catch (e) {
+      let result;
+      try { result = this.items.detonateSun(id, lane, col); }
+      catch (e) {
         this.log('decay sun: ' + e.message);
         return { ok: false, reason: 'unsupported' };
       }
+      if (result.ok) {
+        try { this.sendSnapshot(); }
+        catch (e) { this.log('decay sun snapshot: ' + e.message); }
+      }
+      return result;
     }
     const base = [...this.world.zombies, ...this.world.items].find(card => card.id === id && card.enabled);
     const card = base && itemChoice(base, option);

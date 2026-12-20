@@ -242,8 +242,15 @@ export class SceneItems {
   // using its live layers at click time, even if it was empty at cast time.
   detonateSun(id, lane, col) {
     if (!this.handlers.has('decaySun') || !decayCell(lane, col)) return { ok: false, reason: 'no-target' };
+    // Finish the query before applying damage. Only a failure here proves
+    // that the same drop can safely be restored by the referee.
+    let targets;
+    try { targets = [...this.ctx.entities.list({ kind: 'plant', alive: true })]; }
+    catch (e) {
+      this.log('decay sun scan: ' + e.message);
+      return { ok: false, reason: 'unsupported', sunUnspent: true };
+    }
     const seen = new Set();
-    const targets = this.ctx.entities.list({ kind: 'plant', alive: true });
     for (const plant of targets) {
       try {
         if (seen.has(plant.id) || plant.signal?.aborted || !plant.isAlive()) continue;
@@ -254,7 +261,8 @@ export class SceneItems {
         if (!this.engine.damagePlantLayer?.(plant.id, lane, col, DECAY_DAMAGE)) plant.damage(DECAY_DAMAGE);
       } catch (e) { this.log(`decay sun ${plant.id}: ${e.message}`); }
     }
-    this.visual({ handler: 'decaySun', id, lane, col });
+    try { this.visual({ handler: 'decaySun', id, lane, col }); }
+    catch (e) { this.log('decay sun visual: ' + e.message); }
     return { ok: true };
   }
 
