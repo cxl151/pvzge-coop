@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { readTsunamis, SWEEP_SECONDS, TSUNAMI_SECONDS } from '../mod/src/game/beach.js';
 import { Replica } from '../mod/src/game/replica.js';
-import { M } from '../shared/protocol.js';
+import { M, isPlantLife, isZombieLife } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, flush } from './fakeGame.js';
 import { LocalMatch } from './localMatch.js';
@@ -77,6 +77,35 @@ test('two energy buys one right-to-left sweep of all 45 tiles, including across 
   game.tick(TSUNAMI_SECONDS - 2.25);
   assert.equal(lawn.items.snapshot().tsunami, undefined);
 });
+
+for (const mode of ['multi-kind query', 'snapshot', 'handle and snapshot']) {
+  test(`tsunami removes each kind once when GP-Next returns entity for the ${mode}`, async t => {
+    const game = fakeGame();
+    const list = game.ctx.entities.list;
+    game.ctx.entities.list = query => list(query).map(h => {
+      if (mode === 'multi-kind query') return query.kinds ? { ...h, kind: 'entity' } : h;
+      return { ...h, kind: mode === 'snapshot' ? h.kind : 'entity',
+        snapshot: () => ({ ...h.snapshot(), kind: 'entity' }) };
+    });
+    const { lawn, cast, packets } = beach(t, game);
+    const plant = game.add('plant', 'peashooter', 0, 8);
+    const zombie = game.add('zombie', 'beach', 1, 8);
+    assert.equal(await cast(1), null);
+    game.tick(.25);
+    await flush();
+    game.interval();
+    assert.equal(plant.isAlive(), false);
+    assert.equal(zombie.isAlive(), false);
+    const removed = packets.filter(m => m.k === M.REMOVED);
+    assert.equal(removed.length, 2);
+    assert.ok(removed.every(m => m.effect === 'tsunami'));
+    assert.deepEqual(removed.find(m => isPlantLife(m.id))?.position, [0, 8]);
+    assert.deepEqual(removed.find(m => isZombieLife(m.id))?.position, [1, 8]);
+    assert.deepEqual(lawn.items.snapshot().tsunami[0].hits, [[.25, 1, 8, 'zombie'], [.25, 0, 8, 'plant']]);
+    assert.equal(lawn.econ.stats.plantsKilled, 1);
+    assert.equal(lawn.econ.energy, 0);
+  });
+}
 
 test('deep water traits, native flags and spawn aliases protect divers, giants and bosses only', async t => {
   const game = fakeGame(), natives = new Map();

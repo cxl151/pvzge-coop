@@ -30,6 +30,19 @@ function plantTags(ctx, unit, type) {
   } catch { return []; }
 }
 
+// GP-Next may label both the handle and its snapshot as "entity". Only
+// the single-kind query reliably identifies which pool supplied a unit.
+function* waveTargets(entities, crossedColumn) {
+  for (const kind of crossedColumn ? ['zombie', 'plant'] : ['zombie']) {
+    const seen = new Set();
+    for (const h of entities.list({ kind, alive: true })) {
+      if (h.signal?.aborted || seen.has(h.id)) continue;
+      seen.add(h.id);
+      yield { kind, h };
+    }
+  }
+}
+
 export class Tsunami {
   constructor(start) {
     this.start = start;
@@ -53,19 +66,16 @@ export class Tsunami {
     const crossedColumn = Math.ceil(this.front) !== Math.ceil(next);
     const pads = new Set(), plants = [], positions = new Map();
     const { ctx, engine, log } = items;
-    const kinds = crossedColumn ? ['zombie', 'plant'] : ['zombie'];
-    const seen = new Set();
-    for (const h of ctx.entities.list({ kinds, alive: true })) {
-      if (h.signal?.aborted || seen.has(h.id)) continue;
-      seen.add(h.id);
+    for (const { kind, h } of waveTargets(ctx.entities, crossedColumn)) {
       try {
-        const snap = h.snapshot();
+        const raw = h.snapshot();
+        const snap = raw.kind === kind ? raw : { ...raw, kind };
         const { laneIndex: lane, columnIndex: col, codename: type } = snap;
         if (!snap.alive || !Number.isInteger(lane) || lane < 0 || lane >= LANES) continue;
-        if (h.kind === 'plant') {
+        if (kind === 'plant') {
           if (!onLawn(lane, col) || col >= this.front || col < next || snap.team === 'zombie' ||
               snap.team === 'neutral' || type?.startsWith('zombiepotion_')) continue;
-          const unit = engine.tsunamiTarget?.(h.kind, h.id, lane)?.unit;
+          const unit = engine.tsunamiTarget?.(kind, h.id, lane)?.unit;
           const tags = plantTags(ctx, unit, type);
           const cell = lane * (LAST_LAWN_COL + 1) + col;
           if (type === 'lilypad' || tags.includes('lilypad') || (unit && unit.plantInLnC?.lilypad === unit)) {
@@ -77,8 +87,7 @@ export class Tsunami {
           plants.push({ h, snap, unit, cell });
           continue;
         }
-        if (h.kind !== 'zombie') continue;
-        const target = engine.tsunamiTarget?.(h.kind, h.id, lane);
+        const target = engine.tsunamiTarget?.(kind, h.id, lane);
         const unit = target?.unit;
         if (unit?.isGargantuar || unit?.isBoss || unit?.objdataOwn?.LivesInDeepWater ||
             [type, h.codename, unit?.Zombie_Type, items.spawnType?.(h.id)].some(protectedType)) continue;
@@ -109,11 +118,11 @@ export class Tsunami {
       items.drowning = h.id;
       // Native deep-water deaths bypass armor and leave the underlying
       // terrain (including a surviving lily pad) untouched.
-      if (h.kind === 'plant' && unit?.drown) unit.drown();
-      else if (h.kind === 'zombie' && unit?.chomp) unit.chomp();
+      if (snap.kind === 'plant' && unit?.drown) unit.drown();
+      else if (snap.kind === 'zombie' && unit?.chomp) unit.chomp();
       else h.eliminate();
       if (!h.signal?.aborted && h.isAlive()) return;
-      this.hits.push([age, snap.laneIndex, x, h.kind]);
+      this.hits.push([age, snap.laneIndex, x, snap.kind]);
       items.onDrowned(snap, x);
     } catch (e) { items.log('tsunami defeat ' + h.id + ': ' + e.message); }
     finally { items.drowning = null; }
