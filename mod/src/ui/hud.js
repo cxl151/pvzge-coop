@@ -6,11 +6,15 @@ import { cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, 
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
+import { showTsunamis } from './tsunamiOverlay.js';
+import { showTumbleweeds } from './desertOverlay.js';
 import { CRISIS_SECONDS } from '../game/future.js';
 import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  desertTravel: '沙漠旅行 · 消耗 2 点能量。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
+  tsunami: '海啸来袭 · 消耗 2 点能量，五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。可在水上独立生存的植物安全，莲叶上的普通植物有 10% 概率死亡，其他植物被冲走。海啸击杀不回能量。',
   decaySun: '腐朽阳光 · 消耗 2 点能量，左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害。未点击的每颗落地时获得 50 脑子。',
   bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
   pirateLanding: '海盗大登陆 · 消耗 2 格火药，无冷却。每行召唤 2 只荡索僵尸、1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
@@ -18,8 +22,8 @@ const itemHints = {
   thunder: '电闪雷鸣 · 消耗 1 点能量，随机落雷，向相邻植物传导同极电荷',
   turbulence: '气流紊乱 · 消耗 2 点能量，僵尸移速提高 30% 持续 3 秒。飞行植物和飞天花盆上的植物无法攻击或阻挡，风停 1 秒后恢复',
   goldRush: `金矿热潮 · 每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
-  chiHole: '时空黑洞 · 将五行植物向右吸两列，越过右边界的植物会被吞噬',
-  weaponRack: '武器架 · 在第 5–9 列随机选择四格，四个武器架同时顶飞格内植物，每架装备随机',
+  chiHole: '时空黑洞 · 五行植物向右最多移动两列，撞上武器架会弹飞，越界会被吞噬',
+  weaponRack: '武器架 · 第 5–9 列随机放置四架，装备随机。顶飞格内植物，也会弹飞被推拉撞架的植物',
   rift: `时空裂缝 · 后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
   portal: `传送门 · 在第 5–9 列点两格开启双向传送，僵王除外。持续 30 秒，最多 ${MAX_PORTAL_PAIRS} 组`,
 };
@@ -277,6 +281,19 @@ export class Hud {
     const s = this.state;
     let rects;
     const source = this.match.lawn ?? this.match.replica;
+    const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
+    if (balls?.length || this.desertCanvas) {
+      if (balls?.length) rects = this.rects();
+      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
+      this.desertCanvas = showTumbleweeds(this.overlay.layers.effects, this.desertCanvas, rects, balls, now,
+        this.match.textures?.items?.desert_travel);
+    }
+    const waves = s?.phase === 'running' && (this.match.lawn?.items?.tsunamis ?? this.match.replica?.tsunamis);
+    if (waves?.length || this.tsunamiCanvas) {
+      if (waves?.length) rects = this.rects();
+      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
+      this.tsunamiCanvas = showTsunamis(this.overlay.layers.effects, this.tsunamiCanvas, rects, waves, now);
+    }
     const drops = s?.phase === 'running' && source?.decaySuns;
     if (drops?.size) {
       const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
@@ -443,6 +460,8 @@ export class Hud {
   }
 
   dispose() {
+    this.tsunamiCanvas?.remove();
+    this.desertCanvas?.remove();
     this.windCanvas?.remove();
     this.decayView?.clear();
     this.modernView?.clear();

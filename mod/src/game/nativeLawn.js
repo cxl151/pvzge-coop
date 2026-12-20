@@ -27,6 +27,7 @@ export class NativeLawn {
     this.items = new SceneItems({ ctx, engine, world, log, visual: (v, local) => this.emitVisual(v, local),
       spawnZombie: (type, lane, col, rift) => this.spawnZombie(type, lane, col, rift),
       spawnType: id => this.zombies.get(id)?.type,
+      onDrowned: (snap, x) => this.onDrowned(snap, x),
       moved: handles => this.announceMove(handles), now: () => this.time });
     this.commands = new Map();
     this.sequence = 0;
@@ -64,14 +65,18 @@ export class NativeLawn {
     for (const kind of SYNC_KINDS.filter(kind => kind !== 'zombie')) {
       this.offs.push(ctx.entities.watch({ kind }, ev => this.onEntity(ev, kind), { emitInitial: true, emitRemoved: true, intervalMs: 100, fields: ['identity', 'alive'] }));
     }
-    const stopPlantDefeats = this.engine.watchPlantDefeats?.((id, effect, source, position, before) => {
+    const stopPlantDefeats = this.engine.watchPlantDefeats?.((id, effect, source, position, before, direction) => {
       if (!this.running) return;
       if (!this.known.has(id) && before?.codename) {
         this.publish({ k: M.SPAWNED, e: packEntity(this.describeHandle(null, 'plant', before)) });
       }
-      this.forgetEntity(id, { effect, source: this.zombies.get(source)?.id, position });
+      this.forgetEntity(id, { effect, source: this.zombies.get(source)?.id, position, direction });
     }, id => !this.known.has(id));
     if (stopPlantDefeats) this.offs.push(stopPlantDefeats);
+    if (this.items.handlers.has('weaponRack')) {
+      const off = this.engine.watchRackCollisions?.();
+      if (off) this.offs.push(off);
+    }
     if (this.world.rules.lawnmower) this.mowerWatch = this.engine.watchMowers?.((id, position, mower, direction) => {
       if (!this.running || !this.zombies.has(id)) return;
       this.deadZombies.add(id);
@@ -251,6 +256,7 @@ export class NativeLawn {
   onDeath(ev) {
     if (!this.running) return;
     const before = ev.before;
+    if (this.items.drowning === before?.id) return; // onDrowned confirms this after the native action.
     const life = this.zombies.get(before?.id);
     if (life) {
       try {
@@ -274,6 +280,22 @@ export class NativeLawn {
 
   reportPlantKill({ id, codename }, cost = plantSunCost(this.ctx.plants, codename)) {
     this.send({ k: M.NATIVE, event: 'plantKilled', id: this.plantIds.get(id), cost });
+  }
+
+  onDrowned(snap, x) {
+    const details = { effect: 'tsunami', position: [snap.laneIndex, x] };
+    if (snap.kind === 'zombie') {
+      this.deadZombies.add(snap.id);
+      this.retireZombie(snap.id, details);
+    } else {
+      // A plant can arrive and drown between two watcher samples.
+      if (!this.known.has(snap.id) && snap.codename) {
+        this.publish({ k: M.SPAWNED, e: packEntity(this.describeHandle(null, 'plant', snap)) });
+      }
+      // As for the pirate cannon, a mass elimination cannot fund the next cast.
+      this.reportPlantKill(snap, 0);
+      this.forgetEntity(snap.id, details);
+    }
   }
 
   queueDeath(rawId, life) {

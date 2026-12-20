@@ -6,6 +6,8 @@ import { MatchPause } from './matchPause.js';
 import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.js';
 import { readModernScene } from './modern.js';
 import { readWindFrame } from './sky.js';
+import { readTsunamis } from './beach.js';
+import { readTumbleweeds } from './desert.js';
 import { readCrisisStart } from './future.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 import { RACK_TYPES } from './kongfu.js';
@@ -30,6 +32,8 @@ export class Replica {
     this.engine = engine;
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
     this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
+    this.hasTsunami = world?.items?.some(item => item.handler === 'tsunami');
+    this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
@@ -96,6 +100,8 @@ export class Replica {
     this.sounds = null;
     this.modern = null;
     this.wind = null;
+    this.tsunamis = [];
+    this.tumbleweeds = [];
     this.crisisStart = null;
     this.decaySuns?.clear();
     try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
@@ -259,9 +265,10 @@ export class Replica {
     if (kind === 'plant' && message?.effect === 'chiHole') {
       try { if (this.engine?.absorbChiPlant?.(handle.id)) return; } catch {}
     }
-    if (message?.effect === 'smash' || message?.effect === 'burn' || (kind === 'plant' && message?.effect === 'throwAway')) {
+    if (message?.effect === 'smash' || message?.effect === 'burn' ||
+        (kind === 'plant' && (message?.effect === 'throwAway' || message?.effect === 'tsunami'))) {
       const source = this.byRemote.get(message.source)?.handle.id;
-      try { if (this.engine?.playPlantDefeat?.(handle.id, message.effect, source)) return; } catch {}
+      try { if (this.engine?.playPlantDefeat?.(handle.id, message.effect, source, message.direction)) return; } catch {}
     }
     if (kind === 'plant') {
       try { if (this.engine?.discardReplicaPlant?.(handle.id)) return; }
@@ -435,6 +442,8 @@ export class Replica {
     if (!this.running) return;
     this.modern = readModernScene(msg.sceneItems?.modern);
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
+    if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
+    if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasCrisis) this.crisisStart = readCrisisStart(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasThunder) {
       const charges = msg.sceneItems?.thunder;

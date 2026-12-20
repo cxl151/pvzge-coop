@@ -1,5 +1,5 @@
 import { LANES, LAST_LAWN_COL as LAST_COL, onLawn } from '../match/economy.js';
-import { patchMethod } from './nativePatch.js';
+import { patchMethod, patchMethods } from './nativePatch.js';
 
 // The display enum has additional skins which KongfuBasicZombie.judgeTombDetectAsRack ignores.
 export const RACK_TYPES = ['torch', 'bomb', 'flag', 'hammer', 'helmet'].map(name => 'kongfu_rack_' + name);
@@ -13,42 +13,81 @@ export const CHI_STEP = 1;
 const CHI_LIFESPAN = (CHI_DISTANCE - .5) * CHI_STEP;
 export const CHI_SECONDS = CHI_START + CHI_LIFESPAN;
 
-// chi_right visits the front of the lane first. A plant that can move has
-// already reserved its destination. putPlantAvailable(false, ...) ignores
-// occupants, so also check that the previous stack actually vacated the tile.
-function chiLanding(cell, stack, limit) {
-  for (let col = cell.cIndex + 1; col <= limit; col++) {
-    if (col > LAST_COL) return col;
-    cell = cell.righter;
-    if (cell?.cIndex !== col || typeof cell.putPlantAvailable !== 'function' ||
-        typeof cell.getAllPlants !== 'function' || cell.plantSpawning || cell._tombwaiting) return;
-    if (!stack.every(p => cell.putPlantAvailable(false, p.ID, false))) continue;
-    // Never enter native recursion on a blocked stack: a failed recursive
-    // push makes the game throw away the plant behind it, even in mid-lawn.
+const RACK_HIT = Symbol('rack');
+const stagedRacks = new WeakSet();
+const footballMech = () => globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.footballmech;
+
+function blocksPush(rack) {
+  // GE can also place other rack variants in a level. A rack still awaiting
+  // the four-cell commit must never cause a kill if placement rolls back.
+  return typeof rack?.Tombstone_Type === 'string' && rack.Tombstone_Type.startsWith('kongfu_rack_') &&
+    !stagedRacks.has(rack) && !rack.dead && rack.node?.isValid !== false &&
+    typeof rack.isAlive === 'function' && rack.isAlive();
+}
+
+function movableStack(cell) {
+  if (!Number.isInteger(cell?.cIndex) || typeof cell.getAllPlants !== 'function') return;
+  const stack = cell.getAllPlants(true, false);
+  if (!Array.isArray(stack) || !stack.length || stack.some(p => !p || p.invincible || p.fooding ||
+      p.leapTween || p.objdata?.CannotBePushedByFootballMech || p.leapDisable?.())) return;
+  return stack;
+}
+
+// Follow GE's search for a landing square, stopping at the first rack in the
+// actual path. Other unplantable terrain can still be crossed.
+function pushLanding(cell, stack, step, distance, skipBlocked = true) {
+  for (let i = 0; i < distance; i++) {
+    const col = cell.cIndex + step;
+    if (col < 0 || col > LAST_COL) return col;
+    cell = step < 0 ? cell.lefter : cell.righter;
+    if (cell?.cIndex !== col || cell.plantSpawning || cell._tombwaiting) return;
+    if (blocksPush(cell.tombstone)) return RACK_HIT;
+    if (typeof cell.putPlantAvailable !== 'function' || typeof cell.getAllPlants !== 'function') return;
+    if (skipBlocked && !stack.every(p => cell.putPlantAvailable(false, p.ID, false))) continue;
+    // GE checks occupants recursively for ordinary pushes. The black hole
+    // visits the front first and must never push a blocked occupant again.
     if (cell.getAllPlants(true, false)?.length === 0) return col;
     return;
   }
 }
 
+// Both directions of zombie chi and other horizontal attacks use this pair.
+// Install only on the authoritative Kongfu lawn, for the duration of the match.
+export function watchRackCollisions() {
+  const mech = footballMech();
+  if (!mech) return;
+  return patchMethods(patch => {
+    for (const [method, step] of [['pushPlantLeft', -1], ['pushPlantRight', 1]]) {
+      patch(mech, method, push => function (...args) {
+        const cell = args[0]?.plantInLnC;
+        const skipBlocked = args[5]; // GE's optional sixth argument controls terrain checks.
+        const stack = movableStack(cell);
+        if (stack && pushLanding(cell, stack, step, LAST_COL, skipBlocked) === RACK_HIT) {
+          return throwFromRack(stack, step);
+        }
+        return push.apply(this, args);
+      });
+    }
+  });
+}
+
 // Only intercept pushes inside this hole's synchronous update, never a zombie's.
 function limitChiDistance(hole, square, signal) {
-  const mech = globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.footballmech;
+  const mech = footballMech();
   if (typeof mech?.pushPlantRight !== 'function') return;
   const limits = new WeakMap();
   const restore = patchMethod(hole, 'characterUpdate', update => function (...args) {
     if (!this.absorbing || this.AbsorbCD > 0) return update.apply(this, args);
     const undo = patchMethod(mech, 'pushPlantRight', push => function (plant, damage, seconds = CHI_STEP, ...rest) {
       const cell = plant?.plantInLnC;
-      if (!Number.isInteger(cell?.cIndex) || typeof cell.getAllPlants !== 'function' || plant.leapTween) return false;
-      const stack = cell.getAllPlants(true, false);
-      if (!Array.isArray(stack) || !stack.length || stack.some(p => !p || p.invincible || p.fooding ||
-          p.leapTween || p.objdata?.CannotBePushedByFootballMech || p.leapDisable?.())) return false;
+      const stack = movableStack(cell);
+      if (!stack || plant.leapTween) return false;
       if (!limits.has(plant)) limits.set(plant, cell.cIndex + CHI_DISTANCE);
-      const col = chiLanding(cell, stack, limits.get(plant));
+      const col = pushLanding(cell, stack, 1, limits.get(plant) - cell.cIndex);
       if (col == null) return false;
+      if (col === RACK_HIT) return throwFromRack(stack, 1);
       if (col > LAST_COL) {
-        // Skipping a rack at the edge would use throwAway instead of the
-        // native absorption watched by both the game and our death reporter.
+        // Only an unobstructed crossing reaches the black hole.
         let absorbed = false;
         for (const p of stack) {
           if (p.canBeChied?.() !== false && absorbChiPlant(square, p, hole.worldPosition)) absorbed = true;
@@ -135,10 +174,20 @@ export async function prepareWeaponRacks(types) {
   }
 }
 
-// Scope the defeat notification to rack casts. The same native method is also
-// used by other mechanics, including rightward pushes by football mechs.
+// Scope the defeat notification to rack placement and rack collisions.
 const rackThrows = new WeakSet();
 export const isRackThrow = plant => rackThrows.has(plant);
+
+function throwFromRack(plants, direction) {
+  if (plants.some(p => typeof p.throwAway !== 'function' || typeof p.isAlive !== 'function')) return false;
+  for (const plant of plants) {
+    if (!plant.isAlive()) continue;
+    rackThrows.add(plant);
+    try { plant.throwAway(direction < 0); }
+    finally { rackThrows.delete(plant); }
+  }
+  return true;
+}
 
 function rackTarget(square, lane, col, staged = false) {
   if (!onLawn(lane, col) || typeof square?.getLnC !== 'function') return;
@@ -176,6 +225,7 @@ export async function spawnWeaponRack(square, lane, col, type, replica = false) 
   const alive = () => !!rack?.node?.isValid && rack.tombInLnC === cell && cell.tombstone === rack &&
     typeof rack.isAlive === 'function' && rack.isAlive();
   if (!alive()) return;
+  if (!replica) stagedRacks.add(rack);
   const change = amount => {
     if (!alive() || !Number.isFinite(rack.health) || !Number.isFinite(amount) || typeof rack.onDamaged !== 'function') return;
     const old = rack.health;
@@ -192,16 +242,15 @@ export async function spawnWeaponRack(square, lane, col, type, replica = false) 
       return now?.cell === cell && now.plants.length === plants.length && plants.every(p => now.plants.includes(p));
     },
     commit() {
-      for (const plant of plants) {
-        if (!plant.isAlive()) continue;
-        rackThrows.add(plant);
-        try { plant.throwAway(); }
-        finally { rackThrows.delete(plant); }
-      }
+      stagedRacks.delete(rack);
+      throwFromRack(plants, -1);
       rack.playSpawnParticle?.();
     },
     snapshot: () => ({ health: { totalCurrent: rack.health } }),
     damage: amount => change(-amount), heal: change,
-    eliminate: () => { if (alive() && typeof rack.die === 'function') rack.die(); },
+    eliminate() {
+      stagedRacks.delete(rack);
+      if (alive() && typeof rack.die === 'function') rack.die();
+    },
   };
 }

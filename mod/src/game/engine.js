@@ -2,7 +2,7 @@
 // Everything here is best effort and guarded: a missing class or method returns null/false instead of throwing.
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
-import { mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
+import { interceptFlatShots, mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
 import { mirrorBattleSounds, watchBattleSounds } from './nativeSounds.js';
 import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
@@ -11,7 +11,8 @@ import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
 import { createMechCrisis } from './future.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
-import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, prepareWeaponRacks, rackCell, spawnWeaponRack } from './kongfu.js';
+import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
+  prepareWeaponRacks, rackCell, spawnWeaponRack } from './kongfu.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -402,6 +403,23 @@ export function createEngine(ctx, log = () => {}) {
     return true;
   }
 
+  function zombieBoardX(id, lane, x) {
+    const square = findClass('Square');
+    if (!square?.SquareWidth || !Number.isInteger(lane) || lane < 0 || lane >= LANES) return;
+    const zombie = findLaneZombie(square, lane, id);
+    return ((zombie?.worldPositionX ?? x) - square.getSquareWorldPosition(lane, 0).x) / square.SquareWidth;
+  }
+
+  // Preserve the fractional offset within the cell, armor and current action.
+  function pushZombieLeft(id, lane, distance) {
+    const square = findClass('Square');
+    const zombie = findLaneZombie(square, lane, id) || characterPool('zombie').find(z => z.uuid === id);
+    if (!zombie?.isAlive?.() || !Number.isFinite(zombie.worldPositionX) || !(square?.SquareWidth > 0)) return false;
+    zombie.worldPositionX -= distance * square.SquareWidth;
+    zombie.judgeInLnC?.();
+    return true;
+  }
+
   function teleportZombie(id, fromLane, lane, col) {
     const square = findClass('Square');
     const zombie = findLaneZombie(square, fromLane, id);
@@ -584,6 +602,11 @@ export function createEngine(ctx, log = () => {}) {
           if (plant.isAlive()) continue;
           const source = effect === 'burn' ? burningZombie : args[0];
           try {
+            if (effect === 'throwAway') {
+              // Native normalThrowAway's first argument means "to the left".
+              callback(plant.uuid, effect, undefined, undefined, before.get(plant.uuid), args[0] === false ? 1 : -1);
+              continue;
+            }
             const lane = source?.lIndex;
             const x = Number.isInteger(lane) && Square?.SquareWidth && Number.isFinite(source.worldPositionX)
               ? (source.worldPositionX - Square.getSquareWorldPosition(lane, 0).x) / Square.SquareWidth : null;
@@ -723,7 +746,8 @@ export function createEngine(ctx, log = () => {}) {
           else delete z[key];
         }
         if (z.node?.isValid && z.isAlive()) {
-          if (message?.effect === 'mower' && typeof z.meetMower === 'function') z.meetMower(message.direction);
+          if (message?.effect === 'tsunami' && typeof z.chomp === 'function') z.chomp();
+          else if (message?.effect === 'mower' && typeof z.meetMower === 'function') z.meetMower(message.direction);
           else if (typeof playDie === 'function') {
             const flags = message?.flags;
             const args = Array.isArray(flags) ? flags.slice(0, 7).map((v, i) =>
@@ -885,12 +909,20 @@ export function createEngine(ctx, log = () => {}) {
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame,
     zombieType: (id, lane) => findLaneZombie(findClass('Square'), lane, id)?.Zombie_Type,
+    tsunamiTarget(kind, id, lane) {
+      if (kind === 'plant') return { unit: findPlant(id) };
+      const square = findClass('Square');
+      const unit = findLaneZombie(square, lane, id) || characterPool('zombie').find(z => z.uuid === id);
+      if (!unit || !square?.SquareWidth || !Number.isFinite(unit.worldPositionX)) return { unit };
+      const origin = square.getSquareWorldPosition(lane, 0).x;
+      return { unit, boardX: (unit.worldPositionX - origin) / square.SquareWidth };
+    },
     placeChiHole: (replica, age, signal) => placeChiHole(findClass('Square'), replica, age, signal),
     chiPlantFrame: id => chiPlantFrame(findClass('Square'), findPlant(id)),
     moveChiPlant: (id, frame) => moveChiPlant(findClass('Square'), findPlant(id), frame),
     absorbChiPlant: id => absorbChiPlant(findClass('Square'), findPlant(id)),
     canPlaceWeaponRack: (lane, col) => !!rackCell(findClass('Square'), lane, col),
-    prepareWeaponRacks,
+    prepareWeaponRacks, watchRackCollisions,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
@@ -917,6 +949,8 @@ export function createEngine(ctx, log = () => {}) {
     ...createPlantReplica({ findPlant, findZombie: id => characterPool('zombie').find(z => z.uuid === id),
       displayOf, alignAnimation, log }),
     watchProjectiles: () => watchProjectiles(findClass('Square'), log),
+    zombieBoardX, pushZombieLeft,
+    interceptFlatShots: callback => interceptFlatShots(findClass('Square'), callback, log),
     mirrorProjectiles: () => mirrorProjectiles(cc, findClass('Square'), log),
     watchBattleSounds: () => watchBattleSounds(findPlant, log),
     mirrorBattleSounds: () => mirrorBattleSounds(cc, log),

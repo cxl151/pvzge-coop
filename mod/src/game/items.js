@@ -7,6 +7,8 @@
 // The native lawn reports visual events to the referee for ordered playback.
 import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
+import { Tsunami, TSUNAMI_SECONDS } from './beach.js';
+import { DesertTravel } from './desert.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
@@ -72,6 +74,7 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['tsunami', { use: items => items.tsunami() }],
   ['thunder', {
     use: (items, card) => items.engine.castThunder?.(card.param, items.lifetime.signal) ?? { ok: false, reason: 'unsupported' },
     snapshot: engine => engine.skyCharges?.(),
@@ -81,6 +84,7 @@ const EFFECTS = new Map([
   ['mechCrisis', { use: items => items.mechCrisis() }],
   ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE) }],
   ['goldRush', { use: items => items.goldRush() }],
+  ['desertTravel', { use: items => (items.desert ??= new DesertTravel(items)).cast() }],
   ['chiHole', {
     use: items => items.chiHole(),
     visual: (engine, v, textures, elapsed) => engine.placeChiHole?.(true, Math.max(0, elapsed?.() ?? 0)) ?? false,
@@ -147,7 +151,7 @@ export function syncSceneItems(engine, scene) {
 
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
-    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType }) {
+    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType, onDrowned = () => {} }) {
     this.visual = visual;     // visual(event, local = true) reports to the referee and optionally plays here
     this.stepMs = stepMs;
     this.ctx = ctx;
@@ -157,6 +161,8 @@ export class SceneItems {
     this.random = random;
     this.moved = moved;
     this.spawnType = spawnType;
+    this.onDrowned = onDrowned;
+    this.tsunamis = [];
     this.spawnZombie = spawnZombie ?? ((type, laneIndex, columnIndex) =>
       ctx.spawns.spawn({ kind: 'zombie', type, at: { laneIndex, columnIndex } }));
     this.now = now;
@@ -179,6 +185,8 @@ export class SceneItems {
 
   snapshot() {
     const scene = {};
+    if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
+    if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.crisisStart != null) scene.mechCrisis = { age: this.now() - this.crisisStart };
     if (this.modern) scene.modern = this.modern.snapshot();
@@ -205,6 +213,8 @@ export class SceneItems {
     catch (e) { this.log('mech crisis cleanup: ' + e.message); }
     this.crisis = null;
     this.modern?.close();
+    this.desert?.close();
+    this.tsunamis.length = 0;
     this.goldRushWaves.length = 0;
     this.storms.clear();
     this.recentVisuals.clear();
@@ -212,9 +222,15 @@ export class SceneItems {
   }
 
   tick() {
+    for (const wave of this.tsunamis) {
+      try { wave.tick(this); }
+      catch (e) { this.log('tsunami scan: ' + e.message); }
+    }
+    while (this.tsunamis.length && this.now() - this.tsunamis[0].start + 1e-8 >= TSUNAMI_SECONDS) this.tsunamis.shift();
     if (this.wind) this.updateWind();
     if (this.crisisStart != null) this.updateCrisis();
     this.modern?.tick();
+    this.desert?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
     while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
       this.goldRushWaves.shift();
@@ -264,6 +280,11 @@ export class SceneItems {
     this.crisisStart = null;
     try { this.crisis.end(); }
     catch (e) { this.log('mech crisis restore: ' + e.message); }
+  }
+
+  tsunami() {
+    this.tsunamis.push(new Tsunami(this.now()));
+    return { ok: true, snapshot: true };
   }
 
   turbulence() {

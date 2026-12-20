@@ -6,11 +6,14 @@
 #          bombardment = 至少有一株非一次性植物的格子可选，按整格阳光总价（含一次性植物，最低 0）选最高、最低和中间价，随机补足 param 格（1-3），命中后整格清除
 #          pirateLanding = 每行立即召唤 2 只荡索僵尸、1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸
 #          rift = 后五列随机开启时空裂缝，最多 4 条；portal = 从第 5 列起放置两扇门，配对后开启，最多 3 组，僵王不能传送
-#          chiHole = 右侧黑洞将五行植物向右吸两列；weaponRack = 从 min_col 起随机选四格，顶飞格内植物后各放一个随机武器架
+#          chiHole = 向右吸引最多两列，撞上武器架会弹飞，越界会被吞噬
+#          weaponRack = 从 min_col 起随机选四格，四架就位时顶飞格内植物。左右推拉时撞架的植物沿移动方向弹飞
 #          goldRush = 每行一只鸡贼僵尸和一只机械牛，8 秒后每行两只淘金僵尸、一只骑牛竞技传奇和一只斗篷僵尸
+#          desertTravel = 每行一团风滚草，向左推僵尸半格，在左起第 2 列停下并继续抵挡非穿透平射
 #          mechCrisis = 僵尸方机械单位（含僵王）攻速、移速、攻击力、防御力提高 50%，免疫脉冲黄桃，持续 5 秒
 #          decaySun = 左侧四列随机降下四颗绿阳光，僵尸方点击后该格每株植物受到 700 点伤害，未点击的每颗落地时获得 50 脑子
 #          thunder = 原生雷电波次，param 为连锁格数上限；turbulence = 全场气流 3 秒，飞行植物再眩晕 1 秒
+#          tsunami = 五行巨浪从右向左横扫全场，按浪头触及的单位结算，莲叶上的普通植物逐株判定 10% 死亡率
 # texture: 道具槽贴图（模组内 png，留空则用 icon 列的 emoji）
 # fog 的 param 是每次增加的列数，从右向左扩展，最多覆盖五列；选项在 scene_item_options.csv，placements 是一次付费可放置的数量。
 # option_cooldowns=1 为每个选项保留独立冷却；留空表示整张道具共享冷却。
@@ -20,12 +23,14 @@ egypt,raise_dead,召唤亡灵,🪦,3,45,60,none,0,necromancy,gravestone_egypt,3,
 pirate,pirate_cannon,海盗炮,💣,2,20,40,none,0,bombardment,,3,1
 pirate,pirate_landing,海盗大登陆,⛵,2,0,0,none,0,pirateLanding,,,2,assets/pirate/pirate_landing.png
 cowboy,gold_rush,金矿热潮,⛏️,3,0,40,none,0,goldRush,,,1
+cowboy,desert_travel,沙漠旅行,🌾,2,0,0,none,0,desertTravel,,,2,assets/cowboy/tumbleweed.png
 kongfu,black_hole,时空黑洞,🌌,1,0,0,none,0,chiHole,,,1
 kongfu,weapon_rack,武器架,⚔️,1,0,0,none,4,weaponRack,,,2
 future,mech_crisis,智械危机,⚙️,2,0,0,none,0,mechCrisis,,,1,assets/future/mech_crisis.png
 future,decay_sun,腐朽阳光,🟢,2,0,0,none,0,decaySun,,,2,assets/future/decay_sun.png
 dark,fog,迷雾,🌫️,1,0,0,none,0,fog,,,1,assets/dark/fog.png
 dark,potions,僵尸药水,🧪,1,15,0,cell,0,potion,,,2,assets/dark/potions.png,3
+beach,tsunami,海啸来袭,🌊,2,0,0,none,0,tsunami,,,1,assets/beach/tsunami.png
 sky,thunder,电闪雷鸣,⛈️,1,0,0,none,0,thunder,,3,1,assets/sky/thunder.png
 sky,turbulence,气流紊乱,🌪️,2,0,0,none,0,turbulence,,,2,assets/sky/turbulence.png
 dino,dinosaur,召唤恐龙,🦖,1,20,30,lane,0,dino,,,1,assets/dino/dinosaur.png,1,1

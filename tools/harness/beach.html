@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>巨浪沙滩 · 海啸来袭</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; background:radial-gradient(ellipse at top,#194c69,#081933);
+    display:grid; place-items:center; color:#fffbdf; font:600 15px "Microsoft YaHei",sans-serif }
+  main { width:min(96vw,1040px); padding:16px 0 }
+  header,footer { display:flex; gap:16px; align-items:center; padding:12px 2%; flex-wrap:wrap }
+  img { width:70px }
+  h1 { margin:0; font-size:clamp(22px,3vw,32px) }
+  small { color:#9de9eb; letter-spacing:.08em }
+  output { margin-left:auto; color:#ffe266; font-variant-numeric:tabular-nums }
+  section { position:relative; overflow:hidden; border-radius:24px;
+    background:linear-gradient(98deg,#e0b269,#ffe0a1 39%,#faedc3 42%,#a3f5e0 43%,#40cccb 47%,#137dbc 90%) }
+  #board { display:grid; position:absolute; inset:14.516% 6.731% 4.839%; grid-template:repeat(5,1fr)/repeat(9,1fr) }
+  #board div { display:grid; place-items:center; border:1px solid #22567021 }
+  #board div:nth-child(odd) { background:#ffffdf26 }
+  #board span { border-radius:18px; background:#bdf365; color:#184926; box-shadow:0 3px #33823e;
+    font-size:clamp(8px,1.5vw,15px); padding:.32em .55em }
+  #board .zombie { background:#5f577e; color:#fff; box-shadow:0 3px #302c54 }
+  #board .safe { border:2px solid white }
+  canvas { position:relative; display:block; width:100%; pointer-events:none }
+  button { cursor:pointer; padding:8px 18px; background:#ffd25d; color:#182b44; border:0; border-radius:12px; font:inherit }
+  button:hover { background:#ffec90 }
+  input { flex:1; min-width:90px; accent-color:#ffd25d }
+  p { margin:0 2%; font-size:13px; color:#c2e5f0; line-height:1.8 }
+</style>
+<main>
+  <header>
+    <img src="/mod/assets/beach/tsunami.png" alt="">
+    <div><small>巨浪沙滩　 /　 僵尸技能　 /　 2 点能量</small><h1>海啸来袭</h1></div>
+    <output></output>
+  </header>
+  <section>
+    <div id="board"></div>
+    <canvas width="1560" height="930"></canvas>
+  </section>
+  <footer>
+    <button id="toggle">暂停</button><button id="reset">重播</button>
+    <input type="range" min="0" step=".01" value="0" aria-label="调整播放时间">
+    <label><input id="slow" type="checkbox"> 慢放</label>
+  </footer>
+  <p>特效预览　绿色代表植物，紫色代表僵尸。白边标出本次存活的单位。莲叶上的植物每次独立判定，预览固定展示一株幸存、一株被冲走。</p>
+</main>
+<script type="module">
+import { drawTsunamis } from '/mod/src/ui/tsunamiOverlay.js';
+import { TSUNAMI_SECONDS, tsunamiFront } from '/mod/src/game/beach.js';
+const find = selector => document.querySelector(selector);
+const ctx = find('canvas').getContext('2d');
+const slider = find('[type=range]'), toggle = find('#toggle');
+slider.max = TSUNAMI_SECONDS;
+const cells = Array.from({length:45}, () => find('#board').appendChild(document.createElement('div')));
+const hits = [], targets = [];
+function place(lane, col, label, kind, safe = false) {
+  const tag = document.createElement('span');
+  tag.textContent = label;
+  tag.className = kind + (safe ? ' safe' : '');
+  cells[lane * 9 + col].append(tag);
+  if (!safe) {
+    const time = (tsunamiFront(0) - col) / (tsunamiFront(0) - tsunamiFront(1));
+    hits.push([time, lane, col, kind]);
+    targets.push({ tag, time });
+  }
+}
+place(0, 1, '向日葵', 'plant');
+place(0, 3, '鳄梨', 'plant', true);
+place(0, 6, '铁桶', 'zombie');
+place(0, 8, '浮潜', 'zombie', true);
+place(1, 0, '豌豆', 'plant');
+place(1, 2, '莲叶上', 'plant', true);
+place(1, 5, '莲叶上', 'plant');
+place(1, 7, '巨人', 'zombie', true);
+place(2, 1, '坚果', 'plant');
+place(2, 4, '路障', 'zombie');
+place(2, 6, '冲浪', 'zombie');
+place(3, 0, '向日葵', 'plant');
+place(3, 3, '高坚果', 'plant', true);
+place(3, 5, '向日葵', 'plant');
+place(3, 8, '僵王', 'zombie', true);
+place(4, 2, '豌豆', 'plant');
+place(4, 4, '缠绕水草', 'plant', true);
+place(4, 6, '小鬼', 'zombie');
+place(4, 8, '飞机头', 'zombie');
+let age = 0, playing = true, previous = performance.now();
+function show(time) {
+  age = Math.min(TSUNAMI_SECONDS, Math.max(0, time));
+  if (age >= TSUNAMI_SECONDS) playing = false;
+  slider.value = age;
+  toggle.textContent = playing ? '暂停' : '播放';
+  find('output').textContent = age.toFixed(2) + ' / ' + TSUNAMI_SECONDS.toFixed(2) + ' 秒';
+  for (const entry of targets) entry.tag.hidden = age >= entry.time;
+  drawTsunamis(ctx, [{ start:0, hits }], age);
+}
+function frame(now) {
+  if (playing) show(age + (now - previous) / (find('#slow').checked ? 3000 : 1000));
+  previous = now;
+  requestAnimationFrame(frame);
+}
+slider.oninput = () => { playing = false; show(+slider.value); };
+toggle.onclick = () => { playing = !playing; show(age === TSUNAMI_SECONDS ? 0 : age); };
+find('#reset').onclick = () => { playing = true; show(0); };
+if (location.hash) playing = false;
+show(+location.hash.slice(1) || 0);
+requestAnimationFrame(frame);
+</script>
+</html>

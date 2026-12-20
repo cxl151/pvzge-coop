@@ -42,8 +42,13 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.equal(t.world('cowboy').resource.name, '能量');
   assert.deepEqual(t.world('cowboy').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['gold_rush', 'goldRush', 'none', 3, 40, 0],
+    ['desert_travel', 'desertTravel', 'none', 2, 0, 0],
   ]);
   assert.equal(t.world('iceage').resource, null);
+  assert.equal(t.world('beach').resource.name, '能量');
+  assert.deepEqual(t.world('beach').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
+    ['tsunami', 'tsunami', 'none', 2, 0, 0],
+  ]);
   assert.equal(t.world('future').resource.name, '能量');
   assert.deepEqual(t.world('future').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['mech_crisis', 'mechCrisis', 'none', 2, 0, 0],
@@ -68,7 +73,7 @@ test('tables: shipped CSVs load without warnings', () => {
       if (i.handler === 'dino') assert.deepEqual(i.options.map(o => o.type).sort(), [...game.dinosaurs].sort());
       else if (i.handler === 'potion') assert.deepEqual(i.options.map(o => o.type).sort(), game.plants.filter(p => p.startsWith('zombiepotion_')).sort());
       else if (i.handler === 'fog') assert.deepEqual(i.options.map(o => [o.param, o.cost]), [1, 2, 3, 4, 5].map(n => [n, n]));
-      else assert.ok(['sandstorm', 'necromancy', 'bombardment', 'pirateLanding', 'rift', 'portal', 'chiHole', 'weaponRack', 'goldRush', 'mechCrisis', 'decaySun', 'thunder', 'turbulence'].includes(i.handler), i.handler);
+      else assert.ok(['sandstorm', 'necromancy', 'bombardment', 'pirateLanding', 'rift', 'portal', 'chiHole', 'weaponRack', 'goldRush', 'desertTravel', 'mechCrisis', 'decaySun', 'tsunami', 'thunder', 'turbulence'].includes(i.handler), i.handler);
       for (const choice of [i, ...i.options]) assert.ok(choice.cost >= 1 && choice.cost <= w.resource.max, i.id);
     }
     if (w.resource) assert.ok(w.resource.max <= 5, w.id);

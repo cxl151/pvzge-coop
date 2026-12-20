@@ -30,6 +30,7 @@ export function createBotLawn(world) {
   const canPlaceWeaponRack = (lane, col) => onLawn(lane, col) && !racks.has(key(lane, col)) &&
     !(plants.get(key(lane, col))?.landing > t);
   const peas = [], hits = [];
+  let intercept;
   const watches = new Set(), deathWatches = new Set(), stateWatches = new Set();
   const plantDefeats = new Set(), mowerImpacts = new Set();
   const ticks = new Set(), intervals = new Set(), availableAt = new Map();
@@ -39,8 +40,9 @@ export function createBotLawn(world) {
   const ordinaryTypes = new Set([basicType, ...['armor1', 'armor2', 'armor3', 'armor4', 'flag'].map(suffix => basicType + '_' + suffix),
     world.id + '_imp']);
   const future = world.id === 'future';
+  const beachTypes = new Set(world.id === 'beach' ? world.zombies.map(card => card.type) : []);
   const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type) ||
-    (future && isMechanicalType(type));
+    beachTypes.has(type) || (future && isMechanicalType(type));
   // Allow summoned waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
   const summonTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : world.id === 'pirate' ? PIRATE_LANDING_WAVE : []);
@@ -92,7 +94,7 @@ export function createBotLawn(world) {
     return e;
   }
 
-  function remove(e, source = null, effect = null) {
+  function remove(e, source = null, effect = null, direction) {
     if (!entities.has(e.id)) return;
     const before = snapshot(e);
     entities.delete(e.id);
@@ -100,7 +102,7 @@ export function createBotLawn(world) {
     if (e.kind === 'tomb') racks.delete(key(e.lane, e.col));
     for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
-      for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x]);
+      for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x], undefined, direction);
     }
     for (const w of watches) {
       if (w.kind === e.kind) w.fn({ type: 'removed', handle: handle(e), previous: before });
@@ -191,10 +193,10 @@ export function createBotLawn(world) {
         for (const p of [...plants.values()].sort((a, b) => b.col - a.col)) {
           if (p.landing > hole.next) continue;
           if (!hole.limit.has(p)) hole.limit.set(p, p.col + CHI_DISTANCE);
-          let col = p.col + 1;
-          while (col <= LAST_LAWN_COL && col <= hole.limit.get(p) && racks.has(key(p.lane, col))) col++;
+          const col = p.col + 1;
           if (col > hole.limit.get(p)) continue;
           if (col > LAST_LAWN_COL) { remove(p, null, 'chiHole'); continue; }
+          if (racks.has(key(p.lane, col))) { remove(p, null, 'throwAway', 1); continue; }
           if (plants.has(key(p.lane, col))) continue;
           plants.delete(key(p.lane, p.col));
           p.landing = hole.next + (col - p.col) * CHI_STEP;
@@ -265,6 +267,13 @@ export function createBotLawn(world) {
       const pea = peas[i];
       const next = pea.x + dt * 7;
       const target = rows[pea.lane].find(z => z.x >= pea.x - .25 && z.x <= next + .25 && entities.has(z.id));
+      const shield = intercept?.(pea.lane, pea.x, next, 25, edge => target && target.x - .25 < edge);
+      if (shield != null) {
+        pea.x = shield;
+        hits.push([...peaFrame(pea), true]);
+        peas.splice(i, 1);
+        continue;
+      }
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
@@ -428,7 +437,7 @@ export function createBotLawn(world) {
       if (plant && replica) return;
       const rack = handle(add('tomb', type, lane, col));
       rack.ready = () => rack.isAlive() && plants.get(key(lane, col)) === plant;
-      rack.commit = () => { if (plant) remove(plant, null, 'throwAway'); };
+      rack.commit = () => { if (plant) remove(plant, null, 'throwAway', -1); };
       return rack;
     },
     setFogColumns(columns) {
@@ -455,6 +464,18 @@ export function createBotLawn(world) {
       if (plant.dizzy) return ['Idle', 0, 0, 0, 0];
       const shot = plant.shot;
       return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
+    },
+    interceptFlatShots(callback) {
+      intercept = callback;
+      return () => { intercept = null; };
+    },
+    zombieBoardX: (_id, _lane, x) => x,
+    pushZombieLeft(id, lane, distance) {
+      const z = entities.get(id);
+      if (!z || z.lane !== lane) return false;
+      z.x -= distance;
+      z.col = Math.round(z.x);
+      return true;
     },
     zombieFrame(id, _lane, x) {
       const zombie = entities.get(id);

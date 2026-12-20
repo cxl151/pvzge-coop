@@ -84,7 +84,7 @@ test('native hole uses five lanes, two pulls and a display-only replica with war
   assert.equal(placeChiHole({}), false);
 });
 
-test('a skipped rack counts toward the two columns and the native push method is restored', t => {
+test('skipping non-rack terrain still counts toward two columns and restores the native push', t => {
   const previous = globalThis.System;
   t.after(() => { globalThis.System = previous; });
   const plant = { ID: 1 };
@@ -119,15 +119,22 @@ async function nativeHole(t) {
     cIndex, lIndex: 0, isInLawn: () => true,
     getAllPlants: () => plants.filter(p => p.isAlive() && p.plantInLnC === cells[cIndex]),
     putPlantAvailable: () => !racks.has(cIndex),
+    get tombstone() { return racks.has(cIndex) ? { Tombstone_Type: 'kongfu_rack_torch', isAlive: () => true } : null; },
+    get lefter() { return cells[cIndex - 1]; },
     get righter() { return cells[cIndex + 1]; },
   }));
   class Plant {
     constructor(col) { this.ID = 1; this.uuid = 'plant-' + plants.length; this.plantInLnC = cells[col]; plants.push(this); }
     isAlive() { return !this.dead; }
     absorbedByChiHole(pos) { this.dead = true; this.absorbedAt = pos; }
-    throwAway() { this.dead = true; thrown.push(this.uuid); }
+    throwAway(left = true) { this.dead = true; thrown.push([this.uuid, left]); }
   }
   const mech = {
+    pushPlantLeft(p) {
+      if (p.invincible || p.fooding || p.leapTween || p.objdata?.CannotBePushedByFootballMech) return false;
+      p.plantInLnC = p.plantInLnC.lefter;
+      return true;
+    },
     pushPlantRight(p, damage, seconds) {
       let dest = p.plantInLnC.righter;
       while (dest && !dest.putPlantAvailable(false, p.ID, false)) dest = dest.righter;
@@ -153,36 +160,71 @@ async function nativeHole(t) {
     director: {}, js: { getClassByName: name => ({ Plant, Square })[name] },
   }) } } });
   await engine.init();
-  const stop = engine.watchPlantDefeats((id, effect) => deaths.push([id, effect]));
+  const stop = engine.watchPlantDefeats((id, effect, source, position, before, direction) => deaths.push([id, effect, direction]));
   const items = new SceneItems({ engine });
   const original = hole.characterUpdate;
   assert.equal((await items.use(world.items[0])).ok, true);
   t.after(() => { items.close(); stop(); });
-  return { Plant, cells, racks, hole, deaths, thrown, items, original, mech };
+  return { Plant, cells, racks, hole, deaths, thrown, items, original, mech, engine };
 }
 
-test('a rack blocks adjacent plants without the native recursive throwAway', async t => {
+test('a second-step rack throws only the stack reaching it, without recursive losses behind it', async t => {
   const { Plant, racks, hole, thrown, deaths } = await nativeHole(t);
   const plants = [new Plant(3), new Plant(4), new Plant(5)];
   racks.add(7);
   hole.absorbing = true;
   hole.characterUpdate();
   hole.characterUpdate();
-  assert.deepEqual(thrown, []);
-  assert.deepEqual(deaths, []);
-  assert.deepEqual(plants.map(p => p.plantInLnC.cIndex), [4, 5, 6]);
+  hole.characterUpdate();
+  assert.deepEqual(thrown, [[plants[2].uuid, false]]);
+  assert.deepEqual(deaths, [[plants[2].uuid, 'throwAway', 1]]);
+  assert.deepEqual(plants.filter(p => p.isAlive()).map(p => p.plantInLnC.cIndex), [5, 6]);
 });
 
-test('crossing a last-column rack reports native chiHole absorption instead of throwAway', async t => {
+test('a last-column rack throws to the right before the plant can reach the hole', async t => {
   const { Plant, racks, hole, thrown, deaths } = await nativeHole(t);
   const edge = new Plant(7);
   racks.add(8);
   hole.absorbing = true;
   hole.characterUpdate();
   hole.characterUpdate();
+  assert.deepEqual(thrown, [[edge.uuid, false]]);
+  assert.deepEqual(deaths, [[edge.uuid, 'throwAway', 1]]);
+  assert.equal(edge.absorbedAt, undefined);
+});
+
+test('the unobstructed lawn edge still triggers black hole absorption', async t => {
+  const { Plant, hole, thrown, deaths } = await nativeHole(t);
+  const edge = new Plant(8);
+  hole.absorbing = true;
+  hole.characterUpdate();
   assert.deepEqual(thrown, []);
-  assert.deepEqual(deaths, [[edge.uuid, 'chiHole']]);
+  assert.deepEqual(deaths, [[edge.uuid, 'chiHole', undefined]]);
   assert.deepEqual(edge.absorbedAt, hole.worldPosition);
+});
+
+test('native pushes throw toward the rack on either side, preserve immunity and restore both methods', async t => {
+  const { Plant, cells, racks, engine, mech, thrown, deaths } = await nativeHole(t);
+  const { pushPlantLeft, pushPlantRight } = mech;
+  const stop = engine.watchRackCollisions();
+  t.after(stop);
+  racks.add(5);
+  const a = new Plant(4), b = new Plant(4), c = new Plant(6), guard = new Plant(6);
+  guard.invincible = true;
+  assert.equal(mech.pushPlantLeft(guard), false);
+  assert.deepEqual(thrown, []);
+  guard.invincible = false;
+  assert.equal(mech.pushPlantLeft(c), true);
+  assert.equal(mech.pushPlantRight(a), true);
+  assert.deepEqual(thrown, [[c.uuid, true], [guard.uuid, true], [a.uuid, false], [b.uuid, false]]);
+  assert.deepEqual(deaths, thrown.map(([id, left]) => [id, 'throwAway', left ? -1 : 1]));
+  const clear = new Plant(2);
+  assert.ok(mech.pushPlantRight(clear));
+  assert.equal(clear.plantInLnC, cells[3]);
+  assert.equal(thrown.length, 4);
+  stop();
+  assert.equal(mech.pushPlantLeft, pushPlantLeft);
+  assert.equal(mech.pushPlantRight, pushPlantRight);
 });
 
 test('leaving during the warning restores the native update without waiting for a tick', async t => {
@@ -190,6 +232,31 @@ test('leaving during the warning restores the native update without waiting for 
   assert.notEqual(hole.characterUpdate, original);
   items.close();
   assert.equal(hole.characterUpdate, original);
+});
+
+test('only live, committed weapon racks trigger a collision', async t => {
+  const { Plant, cells, hole, thrown } = await nativeHole(t);
+  const dest = cells[5];
+  const plant = new Plant(4);
+  const tomb = { Tombstone_Type: 'gravestone_egypt', isAlive() { return !this.dead; },
+    node: { isValid: true }, tombInLnC: dest };
+  Object.defineProperty(dest, 'tombstone', { value: tomb });
+  dest.tombable = () => true;
+  dest.SpawnGridItem = type => { tomb.Tombstone_Type = type; return tomb; };
+  // A second obstacle makes this route impassable, without being a rack.
+  dest.putPlantAvailable = cells[6].putPlantAvailable = () => false;
+  hole.absorbing = true;
+  hole.characterUpdate();
+  const staged = await spawnWeaponRack({ getLnC: () => dest }, 0, 5, RACK_TYPES[0]);
+  hole.characterUpdate();
+  assert.equal(staged.ready(), true);
+  staged.commit();
+  tomb.dead = true;
+  hole.characterUpdate();
+  assert.deepEqual(thrown, []);
+  tomb.dead = false;
+  hole.characterUpdate();
+  assert.deepEqual(thrown, [[plant.uuid, false]]);
 });
 
 test('missing native neighbors or placement methods never enter the destructive push path', async t => {
@@ -235,16 +302,21 @@ test('incomplete native geometry and rack adapters safely skip unsupported actio
   assert.equal(cell.tombstone.health, 800);
 });
 
-test('the bot reports the same absorption over a last-column rack', async () => {
+test('the bot distinguishes first- and second-step rack collisions from an unobstructed edge', async () => {
   const bot = createBotLawn(world);
   const deaths = [];
-  bot.engine.watchPlantDefeats((id, effect) => deaths.push([id, effect]));
-  const [edge] = (await bot.ctx.spawns.spawn({ kind: 'plant', type: 'sunflower', at: { laneIndex: 2, columnIndex: 7 } })).entities;
+  bot.engine.watchPlantDefeats((id, effect, source, position, before, direction) => deaths.push([id, effect, direction]));
+  const plant = async (laneIndex, columnIndex) => (await bot.ctx.spawns.spawn({
+    kind: 'plant', type: 'sunflower', at: { laneIndex, columnIndex },
+  })).entities[0];
+  const edge = await plant(2, 7), next = await plant(1, 4), clear = await plant(0, 8);
   const rack = bot.engine.spawnWeaponRack(2, 8, RACK_TYPES[0]);
+  bot.engine.spawnWeaponRack(1, 6, RACK_TYPES[1]);
   bot.engine.placeChiHole();
   bot.step(CHI_START + .1);
+  assert.equal(next.snapshot().columnIndex, 5);
   bot.step(1);
-  assert.deepEqual(deaths, [[edge.id, 'chiHole']]);
+  assert.deepEqual(deaths, [[clear.id, 'chiHole', undefined], [edge.id, 'throwAway', 1], [next.id, 'throwAway', 1]]);
   assert.equal(edge.isAlive(), false);
   assert.equal(rack.isAlive(), true);
 });

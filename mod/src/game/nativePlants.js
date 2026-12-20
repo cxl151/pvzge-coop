@@ -73,11 +73,12 @@ export function createPlantReplica({ findPlant, findZombie, displayOf, alignAnim
     mirroredPlantActions.set(db, actionId);
   }
 
-  function playPlantDefeat(id, effect, sourceId) {
+  function playPlantDefeat(id, effect, sourceId, direction) {
     const plant = findPlant(id);
     if (!plant?.isAlive()) return false;
     if (effect === 'burn') plant.burn();
-    else if (effect === 'throwAway') plant.throwAway?.();
+    else if (effect === 'tsunami') plant.drown?.();
+    else if (effect === 'throwAway') plant.throwAway?.(direction !== 1);
     else if (effect === 'smash') {
       const source = findZombie(sourceId);
       plant.normalSmash(source);

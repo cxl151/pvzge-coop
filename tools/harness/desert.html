@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>沙漠旅行 · 狂野西部技能预览</title>
+<style>
+* { box-sizing:border-box }
+body { background:radial-gradient(ellipse at top,#663320,#241717 82%); margin:0; min-height:100vh;
+  display:grid; place-items:center; color:#ffe6b2; font:600 16px "Microsoft YaHei",sans-serif }
+main { width:min(96vw,1040px); padding:20px 0 }
+header,footer { display:flex; gap:14px; align-items:center; padding:0 2%; flex-wrap:wrap }
+h1 { margin:2px 0; color:#fff6d9; font-size:clamp(24px,3vw,34px); letter-spacing:.05em }
+small { color:#ffbf55; letter-spacing:.1em }
+output { margin-left:auto; font-variant-numeric:tabular-nums }
+section { position:relative; margin:16px 0; border-radius:20px; overflow:hidden; background:#693b25;
+  box-shadow:inset 0 0 0 3px #985328,0 8px 32px #1d0b0855 }
+#board { position:absolute; inset:9.6774% 6.7308%; display:grid; grid-template:repeat(5,1fr)/repeat(9,1fr);
+  background:linear-gradient(125deg,#d99251,#f4c16f 55%,#d98e4a); box-shadow:0 0 0 3px #482114 }
+#board div { border:1px solid #88420217; position:relative }
+#board div:nth-child(odd) { background:#88440010 }
+#board div:nth-child(9n+2) { background:#ffea7938; box-shadow:inset 0 0 0 2px #ffe5938a }
+#board span,#board b { color:#fedc99; font-size:clamp(9px,1.4vw,16px); position:absolute; text-align:center }
+#board b { left:-72%; top:40%; width:70% }
+#board span { top:-42%; width:100% }
+#board .end { color:#fff6a4; background:#995723; border-radius:12px }
+canvas { width:100%; position:relative; display:block; pointer-events:none }
+input { flex:1; min-width:100px; accent-color:#ffbb42 }
+button { cursor:pointer; background:#ffc75b; color:#552713; font:inherit; border:0; border-radius:10px; padding:8px 18px }
+button:hover { background:#ffe593 }
+p { margin:14px 2% 0; line-height:1.7; font-size:14px }
+</style>
+<main>
+  <header>
+    <img src="/mod/assets/cowboy/tumbleweed.png" width="72" alt="">
+    <div><small>狂野西部　 /　 僵尸技能　 /　 2 点能量</small><h1>沙漠旅行</h1></div>
+    <output></output>
+  </header>
+  <section><div id="board"></div><canvas width="1560" height="930"></canvas></section>
+  <footer><button id="toggle">暂停</button><input type="range" min="0" max="6" step=".01" value="0" aria-label="预览时间"><button id="reset">重播</button></footer>
+  <p>每团风滚草有 700 点生命，4 秒滚到左起第 2 列。拖动进度条可查看半格推撞、平射拦截、穿透与碎裂。图中的「僵」表示僵尸的位置。</p>
+</main>
+<script type="module">
+import { drawTumbleweeds } from '../../mod/src/ui/desertOverlay.js';
+import { rollX } from '../../mod/src/game/desert.js';
+
+const find = q => document.querySelector(q);
+const canvas = find('canvas'), ctx = canvas.getContext('2d'), art = find('img'), slider = find('input');
+const layer = document.createElement('canvas');
+layer.width = canvas.width;
+layer.height = canvas.height;
+const labels = ['滚动', '推撞', '平射', '穿透', '碎裂'];
+for (let i = 0; i < 45; i++) {
+  const tile = document.createElement('div');
+  if (i < 9) tile.innerHTML = '<span class="' + (i === 1 ? 'end' : '') + '">' + (i + 1) + '</span>';
+  if (!(i % 9)) tile.innerHTML += '<b>' + labels[i / 9] + '</b>';
+  find('#board').append(tile);
+}
+await art.decode();
+let time = 0, playing = !location.hash, previous = performance.now();
+function dot(x, lane, r, color) {
+  ctx.beginPath();
+  ctx.arc(120 + x * 100, 110 + lane * 100, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = '#502e22';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+}
+function show(t) {
+  time = Math.min(6, Math.max(0, t));
+  if (time >= 6) playing = false;
+  slider.value = time;
+  find('output').textContent = time.toFixed(2) + ' / 6.00 秒';
+  find('#toggle').textContent = playing ? '暂停' : '播放';
+  const balls = labels.map((_, lane) => ({ lane, start:0, hp:700 }));
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.scale(1.5, 1.5);
+  const contact = 2;
+  if (time >= contact) balls[1].push = contact;
+  const x = rollX(contact) - .4 - (time >= contact ? .5 : 0);
+  dot(x, 1, 24, '#50534a');
+  ctx.fillStyle = '#ffffc7';
+  ctx.font = 'bold 22px Microsoft YaHei';
+  ctx.textAlign = 'center';
+  ctx.fillText('僵', 120 + x * 100, 218);
+  function shot(lane, at, damage) {
+    const pos = rollX(at) - .4 + (time - at) * 6;
+    if (pos >= 0 && pos <= 8.4 && (time < at || !damage)) dot(pos, lane, 9, damage ? '#acfc42' : '#46f1ff');
+    if (damage && time >= at) {
+      const b = balls[lane];
+      b.hit = at;
+      b.hp -= damage;
+      if (!b.hp) b.broken = at;
+    }
+  }
+  for (const at of [1, 2.05, 3.2, 4.7]) shot(2, at, 150);
+  for (const at of [1, 1.9, 3.4, 4.6]) shot(3, at, 0);
+  shot(4, 1, 350);
+  shot(4, 2, 350);
+  ctx.restore();
+  drawTumbleweeds(layer.getContext('2d'), balls, time, art);
+  ctx.drawImage(layer, 0, 0);
+}
+slider.oninput = () => { playing = false; show(+slider.value); };
+find('#toggle').onclick = () => { playing = !playing; show(time >= 6 ? 0 : time); };
+find('#reset').onclick = () => { playing = true; show(0); };
+show(Number(location.hash.slice(1)) || 0);
+requestAnimationFrame(function step(stamp) {
+  if (playing) show(time + (stamp - previous) / 1000);
+  previous = stamp;
+  requestAnimationFrame(step);
+});
+</script>
+</html>
