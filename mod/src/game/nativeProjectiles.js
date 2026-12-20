@@ -1,9 +1,50 @@
-// Render-only copies. Running commonShot on the replica would re-run collision,
-// damage and plant spawning (and send bogus local death reports).
+// Only the plant lawn runs commonShot. The replica renders inert copies.
 import { patchMethod } from './nativePatch.js';
 
 const round = n => Math.round(n * 1000) / 1000;
 const native = name => globalThis.System?.get?.('chunks:///_virtual/' + name + '.ts');
+
+// Hook the native swept test before damage. Piercing shots (thorns, boomerangs,
+// etc.) implement their own detector, including some that delegate to super.
+export function interceptFlatShots(square, intercept, log = () => {}) {
+  const Shot = native('commonShot')?.commonShot;
+  if (!(square?.SquareWidth > 0) || !Shot?.prototype.fade) return;
+  const target = native('Character')?.CharacterType?.zombie ?? 0;
+  function blocked(shot) {
+    const dx = shot.linearVelocity?.x;
+    if (shot.enemyType !== target || !shot.inLane || !shot.detectEnemyOn || shot.dead || shot.popWaiting ||
+        !dx || Math.abs(shot.linearVelocity.y) > 1e-6 || shot.bodyLinearVelocity || shot.gravity || shot.LocatedZombie ||
+        shot.maxPierceAmount || !Number.isInteger(shot.lIndex)) return false;
+    const damage = shot.damage * (shot.damageScale ?? 1) * (shot.havePeaBuff ? 1.5 : 1);
+    if (!Number.isFinite(damage) || damage < 0) return false;
+    const rect = shot.bodyRec(), span = rect.prjX();
+    const origin = square.getSquareWorldPosition(shot.lIndex, 0).x, width = square.SquareWidth;
+    const left = (span.x - origin) / width, right = (span.y - origin) / width;
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return false;
+    const zombieFirst = edge => {
+      const front = origin + edge * width;
+      for (const z of shot.inLane.zombiePool?.() ?? []) {
+        if (shot.targetLocked && shot.targetLocked !== z) continue;
+        const body = shot.JudgesZombieBodyRecForShooter ? z.bodyRecForShooter : z.bodyRec;
+        if (!body?.judgeCrossRec(rect)) continue;
+        const bounds = body.prjX();
+        if (dx > 0 ? bounds.x < front : bounds.y > front) return true;
+      }
+      return false;
+    };
+    return intercept(shot.lIndex, dx > 0 ? left : right, dx > 0 ? right : left, damage, zombieFirst) != null;
+  }
+  return patchMethod(Shot.prototype, 'detectEnemy', original => function shieldCheck(dt) {
+    let hit = false;
+    try { hit = this.detectEnemy === shieldCheck && blocked(this); }
+    catch (e) { log('flat shot: ' + e.message); }
+    if (!hit) return original.call(this, dt);
+    // pop() would also create secondary projectiles or plants behind the shield.
+    try { this.playParticle?.(); this.playPopSound?.(); }
+    catch (e) { log('shield impact: ' + e.message); }
+    this.fade();
+  });
+}
 
 function resources(square) {
   const { projectile, projectileRes } = native('Projectiles') ?? {};

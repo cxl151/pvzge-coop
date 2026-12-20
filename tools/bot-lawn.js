@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
-import { fogTiles, GOLD_RUSH_TYPES, isPotion } from '../mod/src/game/items.js';
+import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
 const PLANTS = {
@@ -29,6 +30,7 @@ export function createBotLawn(world) {
   const canPlaceWeaponRack = (lane, col) => onLawn(lane, col) && !racks.has(key(lane, col)) &&
     !(plants.get(key(lane, col))?.landing > t);
   const peas = [], hits = [];
+  let intercept;
   const watches = new Set(), deathWatches = new Set(), stateWatches = new Set();
   const plantDefeats = new Set(), mowerImpacts = new Set();
   const ticks = new Set(), intervals = new Set(), availableAt = new Map();
@@ -37,13 +39,18 @@ export function createBotLawn(world) {
   const basicType = world.zombies.find(card => card.enabled)?.type;
   const ordinaryTypes = new Set([basicType, ...['armor1', 'armor2', 'armor3', 'armor4', 'flag'].map(suffix => basicType + '_' + suffix),
     world.id + '_imp']);
-  const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type);
-  // Allow both waves to be tested with basic movement. Individual cards still
+  const future = world.id === 'future';
+  const beachTypes = new Set(world.id === 'beach' ? world.zombies.map(card => card.type) : []);
+  const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type) ||
+    beachTypes.has(type) || (future && isMechanicalType(type));
+  // Allow summoned waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
-  const goldRushTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : []);
+  const summonTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : world.id === 'pirate' ? PIRATE_LANDING_WAVE : []);
   const sky = world.id === 'sky';
   const shooter = sky ? 'skyshooter' : 'peashooter';
   let windy = false;
+  let crisis = false;
+  const mechFactor = e => crisis && e.kind === 'zombie' && isMechanicalType(e.type) ? CRISIS_FACTOR : 1;
   const teamOf = e => isPotion(e.type) ? 'zombie' : e.kind === 'plant' || e.kind === 'zombie' ? e.kind : 'neutral';
   let fog = [];
   let seq = 0, sunSeq = 0, t = 0, sun = 0, sunCollected = 0, nextAction = 0, skyAt = 6, ended = false;
@@ -57,7 +64,7 @@ export function createBotLawn(world) {
     id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
     snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
     damage: amount => {
-      e.hp = Math.max(0, e.hp - amount);
+      e.hp = Math.max(0, e.hp - amount / mechFactor(e));
       if (e.hp === 0) remove(e);
       return { ok: true };
     },
@@ -87,7 +94,7 @@ export function createBotLawn(world) {
     return e;
   }
 
-  function remove(e, source = null, effect = null) {
+  function remove(e, source = null, effect = null, direction) {
     if (!entities.has(e.id)) return;
     const before = snapshot(e);
     entities.delete(e.id);
@@ -95,7 +102,7 @@ export function createBotLawn(world) {
     if (e.kind === 'tomb') racks.delete(key(e.lane, e.col));
     for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
-      for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x]);
+      for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x], undefined, direction);
     }
     for (const w of watches) {
       if (w.kind === e.kind) w.fn({ type: 'removed', handle: handle(e), previous: before });
@@ -149,12 +156,14 @@ export function createBotLawn(world) {
   }
 
   function attackPlant(z, plant, dt) {
+    const rate = mechFactor(z);
     if (z.smash) {
-      if (t >= z.smash.hitAt && !z.smash.hit) {
+      z.smash.age += dt * rate;
+      if (z.smash.age >= 1.25 && !z.smash.hit) {
         z.smash.hit = true;
         remove(z.smash.target, z, 'smash');
       }
-      if (t < z.smash.endAt) return true;
+      if (z.smash.age < 3) return true;
       z.smash = null;
     }
     if (torch(z.type)) {
@@ -168,10 +177,10 @@ export function createBotLawn(world) {
     if (!plant || plant.dizzy || !entities.has(plant.id) || !PLANTS[plant.type] || z.x - plant.x >= .43) return false;
     if (gargantuar(z.type)) {
       z.pose = 'idle';
-      z.smash = { target: plant, start: t, hitAt: t + 1.25, endAt: t + 3, hit: false };
+      z.smash = { target: plant, start: t, age: 0, hit: false };
     } else {
       z.pose = 'eat';
-      plant.hp -= 90 * dt;
+      plant.hp -= (90 * rate) * (dt * rate); // Bite power and attack time scale independently.
       if (plant.hp <= 0) remove(plant, z);
     }
     return true;
@@ -184,10 +193,10 @@ export function createBotLawn(world) {
         for (const p of [...plants.values()].sort((a, b) => b.col - a.col)) {
           if (p.landing > hole.next) continue;
           if (!hole.limit.has(p)) hole.limit.set(p, p.col + CHI_DISTANCE);
-          let col = p.col + 1;
-          while (col <= LAST_LAWN_COL && col <= hole.limit.get(p) && racks.has(key(p.lane, col))) col++;
+          const col = p.col + 1;
           if (col > hole.limit.get(p)) continue;
           if (col > LAST_LAWN_COL) { remove(p, null, 'chiHole'); continue; }
+          if (racks.has(key(p.lane, col))) { remove(p, null, 'throwAway', 1); continue; }
           if (plants.has(key(p.lane, col))) continue;
           plants.delete(key(p.lane, p.col));
           p.landing = hole.next + (col - p.col) * CHI_STEP;
@@ -258,12 +267,20 @@ export function createBotLawn(world) {
       const pea = peas[i];
       const next = pea.x + dt * 7;
       const target = rows[pea.lane].find(z => z.x >= pea.x - .25 && z.x <= next + .25 && entities.has(z.id));
+      const shield = intercept?.(pea.lane, pea.x, next, 25, edge => target && target.x - .25 < edge);
+      if (shield != null) {
+        pea.x = shield;
+        hits.push([...peaFrame(pea), true]);
+        peas.splice(i, 1);
+        continue;
+      }
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
-        const blocked = Math.min(target.helmet || 0, 25);
+        const damage = 25 / mechFactor(target);
+        const blocked = Math.min(target.helmet || 0, damage);
         if (blocked) target.helmet -= blocked;
-        target.hp -= 25 - blocked;
+        target.hp -= damage - blocked;
         if (target.hp <= 0) remove(target, { team: 'plant' });
       }
       if (target || next > 9) peas.splice(i, 1);
@@ -319,7 +336,7 @@ export function createBotLawn(world) {
         const p = plants.get(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
-        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1);
+        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1) * mechFactor(z);
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -351,7 +368,7 @@ export function createBotLawn(world) {
       watchDeath: fn => subscribe(deathWatches, fn),
     },
     spawns: { async spawn({ kind, type, at: { laneIndex, columnIndex } }) {
-      if (kind === 'zombie' && !supportsZombie(type) && !goldRushTypes.has(type)) {
+      if (kind === 'zombie' && !supportsZombie(type) && !summonTypes.has(type)) {
         return { ok: false, reason: 'native-zombie-required', entities: [] };
       }
       if (kind === 'plant' && !freeCell(laneIndex, columnIndex)) return { ok: false, reason: 'occupied' };
@@ -360,6 +377,12 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    createMechCrisis: () => ({
+      start() { crisis = true; },
+      update() {},
+      end() { crisis = false; },
+      close() { crisis = false; },
+    }),
     startTurbulence() {
       return {
         update(active) {
@@ -414,7 +437,7 @@ export function createBotLawn(world) {
       if (plant && replica) return;
       const rack = handle(add('tomb', type, lane, col));
       rack.ready = () => rack.isAlive() && plants.get(key(lane, col)) === plant;
-      rack.commit = () => { if (plant) remove(plant, null, 'throwAway'); };
+      rack.commit = () => { if (plant) remove(plant, null, 'throwAway', -1); };
       return rack;
     },
     setFogColumns(columns) {
@@ -442,6 +465,18 @@ export function createBotLawn(world) {
       const shot = plant.shot;
       return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
     },
+    interceptFlatShots(callback) {
+      intercept = callback;
+      return () => { intercept = null; };
+    },
+    zombieBoardX: (_id, _lane, x) => x,
+    pushZombieLeft(id, lane, distance) {
+      const z = entities.get(id);
+      if (!z || z.lane !== lane) return false;
+      z.x -= distance;
+      z.col = Math.round(z.x);
+      return true;
+    },
     zombieFrame(id, _lane, x) {
       const zombie = entities.get(id);
       const attack = zombie?.smash;
@@ -449,7 +484,7 @@ export function createBotLawn(world) {
         boardX: x,
         pose: zombie?.pose,
         animation: attack ? ['Smash', Math.round(attack.start * 1000), 1,
-          Math.min(1, (t - attack.start) / (attack.endAt - attack.start)), 1] : undefined,
+          Math.min(1, attack.age / 3), mechFactor(zombie)] : undefined,
         ignited: zombie && torch(zombie.type) ? true : undefined,
         knightHp: zombie?.helmet,
       };
