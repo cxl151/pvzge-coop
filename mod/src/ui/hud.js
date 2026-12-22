@@ -7,6 +7,7 @@ import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
 import { showTsunamis } from './tsunamiOverlay.js';
+import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
 import { CRISIS_SECONDS } from '../game/future.js';
 import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
@@ -15,6 +16,7 @@ const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.ma
 const itemHints = {
   desertTravel: '沙漠旅行 · 消耗 2 点能量。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
   tsunami: '海啸来袭 · 消耗 2 点能量，五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。可在水上独立生存的植物安全，莲叶上的普通植物有 10% 概率死亡，其他植物被冲走。海啸击杀不回能量。',
+  octopusParty: '章鱼派对 · 消耗 2 点能量，从海里抛出 4 只章鱼，随机捆住不同格的植物。每只章鱼有 400 点生命，被击破或捆绑满 20 秒后解除。保护伞可以拦截。',
   decaySun: '腐朽阳光 · 消耗 2 点能量，左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害。未点击的每颗落地时获得 50 脑子。',
   bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
   pirateLanding: '海盗大登陆 · 消耗 2 格火药，无冷却。每行召唤 2 只荡索僵尸、1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
@@ -294,6 +296,13 @@ export class Hud {
       const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.tsunamiCanvas = showTsunamis(this.overlay.layers.effects, this.tsunamiCanvas, rects, waves, now);
     }
+    const shots = s?.phase === 'running' && (this.match.lawn?.items?.octopusParty?.shots ?? this.match.replica?.octopusShots);
+    if (shots?.length || this.octopusCanvas) {
+      if (shots?.length) rects ??= this.rects();
+      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
+      this.octopusCanvas = showOctopusParty(this.overlay.layers.effects, this.octopusCanvas, rects, shots, now,
+        this.match.textures?.items?.octopus_party);
+    }
     const drops = s?.phase === 'running' && source?.decaySuns;
     if (drops?.size) {
       const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
@@ -461,6 +470,7 @@ export class Hud {
 
   dispose() {
     this.tsunamiCanvas?.remove();
+    this.octopusCanvas?.remove();
     this.desertCanvas?.remove();
     this.windCanvas?.remove();
     this.decayView?.clear();

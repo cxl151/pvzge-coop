@@ -12,7 +12,8 @@ import { showRift } from './nativeRift.js';
 import { createMechCrisis } from './future.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
-  prepareWeaponRacks, rackCell, spawnWeaponRack } from './kongfu.js';
+  rackCell, spawnWeaponRack } from './kongfu.js';
+import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -345,7 +346,27 @@ export function createEngine(ctx, log = () => {}) {
     });
   }
 
+  async function prepareTombs(types) {
+    const tombs = globalThis.System?.get?.('chunks:///_virtual/Tombs.ts')?.tombs;
+    if (typeof tombs?.loadTombByID !== 'function' || typeof tombs.getTombEnumByCodename !== 'function') return;
+    for (const type of new Set(types)) {
+      if (!await tombs.loadTombByID(tombs.getTombEnumByCodename(type))) throw new Error('Cannot load ' + type);
+    }
+  }
+
   function listTombs(type) {
+    // LnC spawns GridOctopus directly. It can be absent from GridItemPool.
+    if (type === OCTOPUS_TYPE) {
+      const square = findClass('Square'), squids = [];
+      for (let lane = 0; lane < LANES; lane++) {
+        for (let col = 0; col < COLS; col++) {
+          const squid = square?.getLnC?.(lane, col)?.octopus;
+          if (squid?.isAlive()) squids.push({ id: squid.uuid, kind: 'tomb', codename: type,
+            laneIndex: lane, columnIndex: col, hp: squid.health });
+        }
+      }
+      return squids;
+    }
     const pool = globalThis.System?.get?.('chunks:///_virtual/GridItem.ts')?.GridItemPool;
     if (!pool) return null;
     return pool.PoolByType(`RTID(${type}@GridItemTypes)`).flatMap(grid => {
@@ -922,7 +943,10 @@ export function createEngine(ctx, log = () => {}) {
     moveChiPlant: (id, frame) => moveChiPlant(findClass('Square'), findPlant(id), frame),
     absorbChiPlant: id => absorbChiPlant(findClass('Square'), findPlant(id)),
     canPlaceWeaponRack: (lane, col) => !!rackCell(findClass('Square'), lane, col),
-    prepareWeaponRacks, watchRackCollisions,
+    prepareOctopus: () => prepareTombs([OCTOPUS_TYPE]),
+    canBindOctopus: (lane, col) => canBindOctopus(findClass('Square')?.getLnC?.(lane, col)),
+    spawnOctopus: (lane, col, replica) => spawnOctopus(findClass('Square')?.getLnC?.(lane, col), replica),
+    prepareWeaponRacks: prepareTombs, watchRackCollisions,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     castThunder: (count, signal) => castThunder(levelController(), count, signal),

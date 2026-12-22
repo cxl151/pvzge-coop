@@ -7,6 +7,7 @@ import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.
 import { readModernScene } from './modern.js';
 import { readWindFrame } from './sky.js';
 import { readTsunamis } from './beach.js';
+import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
 import { readCrisisStart } from './future.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
@@ -20,10 +21,11 @@ const MAX_PLAYBACK_LAG = 2;
 const COMMAND_TIMEOUT_MS = 4000;
 const MISSING_FROM_SCAN = {};
 const isRack = entry => entry.kind === 'tomb' && RACK_TYPES.includes(entry.type);
-// A native rack node can be recycled between two snapshots. Its replacement
-// can carry the same weapon, but a different cell requires a new grid item.
+const isOctopus = entry => entry.kind === 'tomb' && entry.type === OCTOPUS_TYPE;
+const isFixedTomb = entry => isRack(entry) || isOctopus(entry);
+// Grid nodes can be recycled between snapshots. A changed cell requires a fresh spawn.
 const sameSpawn = (a, b) => a.type === b.type && a.kind === b.kind &&
-  (!isRack(b) || (a.lane === b.lane && a.col === b.col));
+  (!isFixedTomb(b) || (a.lane === b.lane && a.col === b.col));
 
 export class Replica {
   constructor({ ctx, send, world, engine = null, log = () => {}, trace = () => {}, now = () => Date.now(), onVisual = () => {} }) {
@@ -33,6 +35,7 @@ export class Replica {
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
     this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
     this.hasTsunami = world?.items?.some(item => item.handler === 'tsunami');
+    this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
@@ -87,7 +90,7 @@ export class Replica {
     this.offMotion?.();
     this.offMotion = null;
     for (const [id, entry] of this.byRemote) {
-      if (entry.motion || entry.plant || isRack(entry)) this.remove(id);
+      if (entry.motion || entry.plant || isFixedTomb(entry)) this.remove(id);
     }
     this.mowers?.close();
     this.mowers = null;
@@ -101,6 +104,7 @@ export class Replica {
     this.modern = null;
     this.wind = null;
     this.tsunamis = [];
+    this.octopusShots = [];
     this.tumbleweeds = [];
     this.crisisStart = null;
     this.decaySuns?.clear();
@@ -178,7 +182,11 @@ export class Replica {
     try {
       const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
       let r;
-      if (isRack(e) && this.engine?.spawnWeaponRack) {
+      if (isOctopus(e) && this.engine?.spawnOctopus) {
+        const squid = await this.engine.spawnOctopus(e.lane, e.col, true);
+        if (!squid) return; // Wait for the plants to finish spawning on this tile.
+        r = { ok: true, entities: [squid] };
+      } else if (isRack(e) && this.engine?.spawnWeaponRack) {
         const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type, true);
         if (!rack) return; // A plant may still be moving out. Retry on the next snapshot.
         r = { ok: true, entities: [rack] };
@@ -205,7 +213,7 @@ export class Replica {
         return;
       }
       const local = { handle, type: e.type, kind: e.kind, lastSeen: this.now(), motion: null };
-      if (isRack(e)) { local.lane = e.lane; local.col = e.col; }
+      if (isFixedTomb(e)) { local.lane = e.lane; local.col = e.col; }
       this.byRemote.set(e.id, local);
       this.byLocal.set(handle.id, e.id);
       this.orphans.delete(handle.id);
@@ -311,7 +319,8 @@ export class Replica {
       // Damage takes the natural order (armour first) and never kills: the zombie is alive on the authority,
       // which alone decides deaths (REMOVED). 0.4.2 used armorProtection:false, which hit the body of armoured
       // zombies directly, killed them and made the next snapshot respawn them, over and over.
-      if (local - e.hp > (flash ? 0 : HP_TOLERANCE)) {
+      const tolerance = isOctopus(e) ? 0 : HP_TOLERANCE;
+      if (local - e.hp > (flash ? 0 : tolerance)) {
         const amount = Math.min(local - e.hp, local - 1);
         const armorProtection = !(knightSynced && knightHp > 0);
         if (amount > 0) {
@@ -322,7 +331,7 @@ export class Replica {
           try { handle.damage(amount, options); } catch {}
         }
       }
-      else if (e.hp - local > HP_TOLERANCE) { try { handle.heal(e.hp - local); } catch {} }
+      else if (e.hp - local > tolerance) { try { handle.heal(e.hp - local); } catch {} }
     };
     if (entry.motion) entry.motion.applyHealth(applyHealth);
     else applyHealth();
@@ -443,6 +452,7 @@ export class Replica {
     this.modern = readModernScene(msg.sceneItems?.modern);
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
+    if (this.hasOctopusParty) this.octopusShots = readOctopusParty(msg.sceneItems?.octopusParty, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasCrisis) this.crisisStart = readCrisisStart(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasThunder) {
@@ -494,10 +504,10 @@ export class Replica {
     for (const [remoteId, entry] of [...this.byRemote]) {
       if (entry.kind === 'plant' && msg.scannedPlants === false) continue;
       if (msg.scannedZombies === false && isZombieLife(remoteId)) continue;
-      if (!present.has(remoteId) && (entry.kind === 'plant' || isRack(entry) || msg.baseline || now - entry.lastSeen > MISSING_GRACE_MS)) this.remove(remoteId);
+      if (!present.has(remoteId) && (entry.kind === 'plant' || isFixedTomb(entry) || msg.baseline || now - entry.lastSeen > MISSING_GRACE_MS)) this.remove(remoteId);
     }
     for (const [id, pending] of this.pending) {
-      if (pending.kind === 'plant' ? msg.scannedPlants === false : !isRack(pending) && !msg.baseline) continue;
+      if (pending.kind === 'plant' ? msg.scannedPlants === false : !isFixedTomb(pending) && !msg.baseline) continue;
       if (msg.scannedZombies === false && isZombieLife(id)) continue;
       if (!present.has(id) && !this.pendingRemovals.has(id)) this.pendingRemovals.set(id, MISSING_FROM_SCAN);
     }

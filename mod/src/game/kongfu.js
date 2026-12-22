@@ -165,15 +165,6 @@ export function absorbChiPlant(square, plant, position) {
   return !plant.isAlive();
 }
 
-// Load the selected equipment before any plant is irreversibly thrown.
-export async function prepareWeaponRacks(types) {
-  const tombs = globalThis.System?.get?.('chunks:///_virtual/Tombs.ts')?.tombs;
-  if (typeof tombs?.loadTombByID !== 'function' || typeof tombs.getTombEnumByCodename !== 'function') return;
-  for (const type of new Set(types)) {
-    if (!await tombs.loadTombByID(tombs.getTombEnumByCodename(type))) throw new Error('Cannot load ' + type);
-  }
-}
-
 // Scope the defeat notification to rack placement and rack collisions.
 const rackThrows = new WeakSet();
 export const isRackThrow = plant => rackThrows.has(plant);
