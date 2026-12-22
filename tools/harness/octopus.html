@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>巨浪沙滩 · 章鱼派对</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; color:#f8faf4;
+    background:radial-gradient(ellipse at 70% 0,#13536b,#0a2a42 49%,#091e30); font:600 15px "Microsoft YaHei",sans-serif }
+  main { width:min(96vw,1040px); padding:12px 0 }
+  header, footer, nav { display:flex; gap:12px; align-items:center; padding:12px 1%; flex-wrap:wrap }
+  header img { width:clamp(50px,8vw,85px); transform:rotate(-8deg) }
+  h1 { font-size:clamp(24px,3vw,36px); letter-spacing:.06em; margin:0; color:#fff1c4 }
+  small { letter-spacing:.18em; color:#9ce4e0 }
+  aside { margin-left:auto; display:flex; gap:20px }
+  b { color:#ffd564; font-size:1.35em }
+  section { position:relative; overflow:hidden; border-radius:24px; background:#57c6cd;
+    box-shadow:0 0 0 3px #92ebec42,0 9px 20px #05162c52 }
+  canvas { width:100%; display:block }
+  #fx { position:absolute; inset:0; pointer-events:none }
+  button { cursor:pointer; border:0; border-radius:10px; color:#e8ffff; background:#235570;
+    padding:.58em 1.1em; font:inherit }
+  button:hover { filter:brightness(1.2) }
+  #toggle { background:#ffd567; color:#163349 }
+  input { accent-color:#ffd567 }
+  #time { flex:1; min-width:100px; cursor:pointer }
+  output { font-variant-numeric:tabular-nums; color:#b6e4e4 }
+  nav { padding-top:0; gap:8px; color:#afdade; font-size:13px }
+  nav button { padding:.4em .8em; background:#11354a; border:1px solid #31637a }
+  p { color:#a6cdd9; font-size:13px; padding:0 1%; line-height:1.65; margin:0 }
+  @media(max-width:680px){ body{font-size:12px} aside{gap:8px} footer{gap:8px} #time{order:5;flex-basis:100%} }
+</style>
+<main>
+  <header>
+    <img src="/mod/assets/beach/octopus_party.png" alt="">
+    <div><small>巨浪沙滩　 /　 僵尸技能</small><h1>章鱼派对</h1></div>
+    <aside><span><b>2</b> 能量</span><span><b>400</b> 生命</span><span><b>20</b> 秒捆绑</span></aside>
+  </header>
+  <section>
+    <canvas id="sea" width="1560" height="930" aria-label="点击章鱼模拟攻击"></canvas>
+    <canvas id="fx" width="1560" height="930"></canvas>
+  </section>
+  <footer>
+    <button id="toggle">暂停</button><button id="reset">重播</button><button id="random">换一组落点</button>
+    <input id="time" type="range" min="0" step=".01" value="0" aria-label="调整时间">
+    <output></output><label><input id="slow" type="checkbox"> 慢放</label>
+  </footer>
+  <nav><button data-at=".69">空中</button><button data-at="1.31">落地</button><button data-at="20.72">到期解缚</button>
+    <span>点击被捆绑的格子，每次扣 100 点生命。击中 4 次即可提前解缚。</span></nav>
+  <p>特效预览使用示意植物和章鱼站姿。对战中由游戏原生章鱼负责捆绑、受击和解除。</p>
+</main>
+<script type="module">
+import { drawOctopusParty } from '/mod/src/ui/octopusOverlay.js';
+import { BIND_SECONDS, LOB_SECONDS, THROW_GAP, POP_SECONDS, OCTOPUS_HP } from '/mod/src/game/octopus.js';
+const $ = s => document.querySelector(s);
+const sea = $('#sea'), ctx = sea.getContext('2d'), fx = $('#fx').getContext('2d'), icon = $('img');
+const slider = $('#time'), toggle = $('#toggle'), tau = Math.PI * 2;
+const duration = LOB_SECONDS + 3 * THROW_GAP + BIND_SECONDS + POP_SECONDS + .25;
+slider.max = duration;
+const plants = [[0,2],[2,1],[4,3],[3,6],[1,0],[4,0],[1,4],[3,2],[2,5],[0,6],[2,7]];
+let shots, playing = !location.hash, age = Number(location.hash.slice(1)) || 0, prev;
+function pick(random) {
+  const pool = plants.slice();
+  shots = Array.from({length:4}, (_,slot) => {
+    const [lane,col] = pool.splice(random ? Math.floor(Math.random() * pool.length) : 0, 1)[0];
+    const bound = LOB_SECONDS + slot * THROW_GAP;
+    return { lane, col, start:0, slot, bound, end:bound + BIND_SECONDS, hits:[] };
+  });
+}
+function oval(x,y,w,h,fill,stroke,angle = 0) {
+  ctx.beginPath();
+  ctx.ellipse(x,y,w,h,angle,0,tau);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2.7; ctx.stroke(); }
+}
+// Render the static sand and shallows once. The game uses its native lawn.
+const terrain = document.createElement('canvas');
+terrain.width = sea.width; terrain.height = sea.height;
+function coast() {
+  ctx.scale(1.5,1.5);
+  const seaColor = ctx.createLinearGradient(370,0,980,250);
+  seaColor.addColorStop(0,'#99ebca'); seaColor.addColorStop(.4,'#2fc6c3'); seaColor.addColorStop(1,'#127db2');
+  ctx.fillStyle = seaColor; ctx.fillRect(0,0,1040,620);
+  for (let i=0;i<170;i++) oval(435 + i*157%631, i*97%620, 4+i%19, 1+i%3*.4, '#deffff34');
+  for (const [offset,color] of [[35,'#bffde98a'],[10,'#ecffef'],[0,'#efd18a'],[-14,'#ffdf9a']]) {
+    ctx.beginPath(); ctx.moveTo(0,0);
+    for (let y=0;y<630;y+=3) ctx.lineTo(443+offset+Math.sin(y*.038)*13+Math.cos(y*.015)*18+Math.sin(y*.095)*5,y);
+    ctx.lineTo(0,630); ctx.fillStyle=color; ctx.fill();
+  }
+  for (let i=0;i<340;i++) oval(i*87%415, i*57%620, 1+i%3,1+i%2, i%3 ? '#bf7c373b':'#fff9c490');
+  for(let i=0;i<45;i++) {
+    const x = 70 + i%9*100, y = 90 + Math.floor(i/9)*100;
+    ctx.fillStyle = i%2 ? '#fffde729':'#1732460e'; ctx.fillRect(x,y,100,100);
+    ctx.lineWidth = 1.4; ctx.strokeStyle = '#17335224'; ctx.strokeRect(x,y,100,100);
+  }
+  terrain.getContext('2d').drawImage(sea,0,0);
+}
+function plant(x,y,i) {
+  ctx.save(); ctx.translate(x,y);
+  oval(0,29,35,10,'#25433744');
+  if (x>440) oval(0,21,40,14,'#8fc73b','#24785a');
+  for (const side of [-1,1]) {
+    oval(side*13,17,24,10,'#67ad39','#356432',-side*.55);
+    oval(side*13,14,17,4,'#b6e453',null,-side*.55);
+  }
+  ctx.rotate(.065*Math.sin(age*3+i));
+  const palette = ['#ffad31','#da75ad','#86b8ea'];
+  for (let k=0;k<6;k++) {
+    const a=k*tau/6+.2;
+    oval(16*Math.cos(a),16*Math.sin(a)-8,14,12,palette[i%3],'#704438',a);
+  }
+  oval(0,-8,16,16,'#fff2a2','#985029');
+  oval(-4,-13,6,4,'#fffddd');
+  ctx.restore();
+}
+function draw(time) {
+  age = Math.min(duration,Math.max(0,time));
+  if(age >= duration) playing=false;
+  slider.value=age;
+  toggle.textContent=playing ? '暂停':'播放';
+  $('output').textContent=age.toFixed(2)+' / '+duration.toFixed(2)+' 秒';
+  ctx.drawImage(terrain,0,0,1040,620);
+  plants.forEach(([lane,col],i)=>{
+    const x=120+col*100,y=140+lane*100;
+    const s=shots.find(v=>v.lane===lane && v.col===col);
+    if (!s || age<s.bound || age>=s.end) return plant(x,y,i);
+    const hits=s.hits.filter(v=>v<=age);
+    oval(x,y+26,42,12,'#143c4a62');
+    ctx.drawImage(icon,x-42,y-45,84,84);
+    if(age-hits.at(-1)<.16) oval(x,y,36,35,'#fff8cb95');
+    ctx.fillStyle='#3a1e31'; ctx.fillRect(x-28,y+35,56,7);
+    ctx.fillStyle='#ffb852'; ctx.fillRect(x-26,y+37,52*(1-hits.length*100/OCTOPUS_HP),3);
+  });
+  drawOctopusParty(fx,shots,age,icon);
+}
+function at(e) {
+  const box=sea.getBoundingClientRect();
+  const col=Math.floor(((e.clientX-box.left)*1040/box.width-70)/100);
+  const lane=Math.floor(((e.clientY-box.top)*620/box.height-90)/100);
+  return shots.find(s=>s.lane===lane && s.col===col && age>=s.bound && age<s.end);
+}
+sea.onpointermove=e=>{ sea.style.cursor=at(e)?'crosshair':'default'; };
+sea.onclick=e=>{
+  const s=at(e);
+  if (!s) return;
+  s.hits=s.hits.filter(t=>t<=age);
+  s.hits.push(age);
+  s.end=s.hits.length*100>=OCTOPUS_HP ? age : s.bound+BIND_SECONDS;
+  if (!playing && s.end===age) playing=true;
+  draw(age);
+};
+function replay(random=false) {
+  if(random) pick(true);
+  else for (const s of shots) { s.hits=[]; s.end=s.bound+BIND_SECONDS; }
+  playing=true; draw(0);
+}
+slider.oninput=()=>{ playing=false; draw(+slider.value); };
+toggle.onclick=()=>{ if(age>=duration) return replay(); playing=!playing; draw(age); };
+$('#reset').onclick=()=>replay();
+$('#random').onclick=()=>replay(true);
+for (const button of document.querySelectorAll('[data-at]')) button.onclick=()=>{
+  playing=+button.dataset.at>20; draw(+button.dataset.at);
+};
+function frame(now) {
+  if(playing && prev) draw(age+(now-prev)/($('#slow').checked?3000:1000));
+  prev=now;
+  requestAnimationFrame(frame);
+}
+function start() { coast(); pick(false); draw(age); requestAnimationFrame(frame); }
+if(icon.complete) start(); else icon.onload=start;
+</script>
+</html>

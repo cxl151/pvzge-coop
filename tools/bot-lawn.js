@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
@@ -25,8 +26,13 @@ const DEFAULT_SUN_VALUE = 50;
 // The CLI peer has no game process: it runs a small authoritative lawn and sends regular game snapshots.
 export function createBotLawn(world) {
   const entities = new Map(), plants = new Map(), drops = [];
-  const racks = new Map(), holes = [];
-  const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col));
+  const racks = new Map(), squids = new Map(), holes = [];
+  const bound = p => squids.has(key(p.lane, p.col));
+  const canBindOctopus = (lane, col) => {
+    const p = plants.get(key(lane, col));
+    return onLawn(lane, col) && !!p && !bound(p) && !isPotion(p.type);
+  };
+  const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col)) && !squids.has(key(lane, col));
   const canPlaceWeaponRack = (lane, col) => onLawn(lane, col) && !racks.has(key(lane, col)) &&
     !(plants.get(key(lane, col))?.landing > t);
   const peas = [], hits = [];
@@ -82,12 +88,13 @@ export function createBotLawn(world) {
   function add(kind, type, lane, col) {
     const hp = kind === 'zombie'
       ? (/gargantuar|mech|zomboss/i.test(type) ? 1100 : /armor[2-4]|bucket|brick/i.test(type) ? 530 : /armor1|cone/i.test(type) ? 360 : 190)
-      : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
+      : type === OCTOPUS_TYPE ? OCTOPUS_HP : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
     const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, hp, maxHp: hp, next: t + 4, pose: 'idle' };
     if (windy && type === 'skyshooter') e.dizzy = true;
     entities.set(e.id, e);
     if (kind === 'plant') plants.set(key(lane, col), e);
     if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
+    if (kind === 'tomb' && type === OCTOPUS_TYPE) squids.set(key(lane, col), e);
     for (const w of watches) {
       if (w.kind === kind) w.fn({ type: 'added', handle: handle(e), current: snapshot(e) });
     }
@@ -99,7 +106,7 @@ export function createBotLawn(world) {
     const before = snapshot(e);
     entities.delete(e.id);
     if (e.kind === 'plant') plants.delete(key(e.lane, e.col));
-    if (e.kind === 'tomb') racks.delete(key(e.lane, e.col));
+    if (e.kind === 'tomb') (e.type === OCTOPUS_TYPE ? squids : racks).delete(key(e.lane, e.col));
     for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
       for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x], undefined, direction);
@@ -161,7 +168,7 @@ export function createBotLawn(world) {
       z.smash.age += dt * rate;
       if (z.smash.age >= 1.25 && !z.smash.hit) {
         z.smash.hit = true;
-        remove(z.smash.target, z, 'smash');
+        if (!bound(z.smash.target)) remove(z.smash.target, z, 'smash');
       }
       if (z.smash.age < 3) return true;
       z.smash = null;
@@ -170,11 +177,11 @@ export function createBotLawn(world) {
       const reach = z.type === 'explorer' ? EGYPT_TORCH_REACH : .85;
       for (const target of plants.values()) {
         const distance = z.x - target.x;
-        if (target.lane === z.lane && PLANTS[target.type] && distance >= 0 && distance <= reach) remove(target, z, 'burn');
+        if (target.lane === z.lane && PLANTS[target.type] && !bound(target) && distance >= 0 && distance <= reach) remove(target, z, 'burn');
       }
       return false;
     }
-    if (!plant || plant.dizzy || !entities.has(plant.id) || !PLANTS[plant.type] || z.x - plant.x >= .43) return false;
+    if (!plant || plant.dizzy || bound(plant) || !entities.has(plant.id) || !PLANTS[plant.type] || z.x - plant.x >= .43) return false;
     if (gargantuar(z.type)) {
       z.pose = 'idle';
       z.smash = { target: plant, start: t, age: 0, hit: false };
@@ -306,21 +313,26 @@ export function createBotLawn(world) {
     const rows = Array.from({ length: LANES }, () => []);
     for (const e of entities.values()) if (e.kind === 'zombie') rows[e.lane].push(e);
     for (const row of rows) row.sort((a, b) => a.x - b.x);
-    advancePeas(rows, dt);
+    const targets = squids.size ? rows.map(row => row.slice()) : rows;
+    if (squids.size) {
+      for (const squid of squids.values()) targets[squid.lane].push(squid);
+      for (const row of targets) row.sort((a, b) => a.x - b.x);
+    }
+    advancePeas(targets, dt);
     if (t >= nextAction) {
       choosePlant(rows);
       nextAction = t + .7;
     }
     for (const p of plants.values()) {
       if (p.chargeUntil <= t) delete p.charge;
-      if (p.dizzy || p.charge === -2) { p.next += dt; continue; }
+      if (p.dizzy || bound(p) || p.charge === -2) { p.next += dt; continue; }
       if (p.charge === 0) p.next += dt / 2;
       if (p.next > t) continue;
       if (p.type === 'sunflower') {
         dropSun(p.col, p.lane, false);
         p.next = t + PLANTS.sunflower.interval;
       } else if (p.type === shooter) {
-        const target = rows[p.lane].find(z => z.x > p.x && entities.has(z.id)
+        const target = targets[p.lane].find(z => z.x > p.x && entities.has(z.id)
           && !fog.some(([lane, col]) => z.lane === lane && z.col === col));
         if (target) {
           p.shot = { id: ++seq, at: t };
@@ -430,6 +442,13 @@ export function createBotLawn(world) {
       const p = entities.get(id);
       if (p?.landing > t) return { boardX: p.col - (p.landing - t) / CHI_STEP };
     },
+    canBindOctopus,
+    spawnOctopus(lane, col) {
+      if (!canBindOctopus(lane, col)) return;
+      const squid = handle(add('tomb', OCTOPUS_TYPE, lane, col));
+      squid.hasPlants = () => plants.has(key(lane, col));
+      return squid;
+    },
     canPlaceWeaponRack,
     spawnWeaponRack(lane, col, type, replica = false) {
       if (!RACK_TYPES.includes(type) || !canPlaceWeaponRack(lane, col)) return;
@@ -461,7 +480,7 @@ export function createBotLawn(world) {
     plantAnimation(id) {
       const plant = entities.get(id);
       if (plant?.type !== shooter) return;
-      if (plant.dizzy) return ['Idle', 0, 0, 0, 0];
+      if (plant.dizzy || bound(plant)) return ['Idle', 0, 0, 0, 0];
       const shot = plant.shot;
       return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
     },

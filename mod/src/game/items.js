@@ -8,6 +8,7 @@
 import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
 import { Tsunami, TSUNAMI_SECONDS } from './beach.js';
+import { OctopusParty } from './octopus.js';
 import { DesertTravel } from './desert.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
@@ -75,6 +76,7 @@ export function fogColumnCount(tiles) {
 
 const EFFECTS = new Map([
   ['tsunami', { use: items => items.tsunami() }],
+  ['octopusParty', { use: items => items.octopusParty.cast() }],
   ['thunder', {
     use: (items, card) => items.engine.castThunder?.(card.param, items.lifetime.signal) ?? { ok: false, reason: 'unsupported' },
     snapshot: engine => engine.skyCharges?.(),
@@ -172,6 +174,7 @@ export class SceneItems {
     this.recentVisuals = new Map();
     this.cannonImpact = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
+    if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
     if (this.handlers.has('mechCrisis')) {
       try { this.crisis = engine?.createMechCrisis?.(); }
       catch (e) { this.log('mech crisis init: ' + e.message); }
@@ -186,6 +189,7 @@ export class SceneItems {
   snapshot() {
     const scene = {};
     if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
+    if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.crisisStart != null) scene.mechCrisis = { age: this.now() - this.crisisStart };
@@ -215,6 +219,7 @@ export class SceneItems {
     this.modern?.close();
     this.desert?.close();
     this.tsunamis.length = 0;
+    this.octopusParty?.close();
     this.goldRushWaves.length = 0;
     this.storms.clear();
     this.recentVisuals.clear();
@@ -227,6 +232,7 @@ export class SceneItems {
       catch (e) { this.log('tsunami scan: ' + e.message); }
     }
     while (this.tsunamis.length && this.now() - this.tsunamis[0].start + 1e-8 >= TSUNAMI_SECONDS) this.tsunamis.shift();
+    this.octopusParty?.tick();
     if (this.wind) this.updateWind();
     if (this.crisisStart != null) this.updateCrisis();
     this.modern?.tick();

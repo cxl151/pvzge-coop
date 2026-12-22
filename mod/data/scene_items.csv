@@ -14,6 +14,7 @@
 #          decaySun = 左侧四列随机降下四颗绿阳光，僵尸方点击后该格每株植物受到 700 点伤害，未点击的每颗落地时获得 50 脑子
 #          thunder = 原生雷电波次，param 为连锁格数上限；turbulence = 全场气流 3 秒，飞行植物再眩晕 1 秒
 #          tsunami = 五行巨浪从右向左横扫全场，按浪头触及的单位结算，莲叶上的普通植物逐株判定 10% 死亡率
+#          octopusParty = 随机向不同植物格抛出 4 只章鱼，落地捆绑，击破或满 20 秒解除
 # texture: 道具槽贴图（模组内 png，留空则用 icon 列的 emoji）
 # fog 的 param 是每次增加的列数，从右向左扩展，最多覆盖五列；选项在 scene_item_options.csv，placements 是一次付费可放置的数量。
 # option_cooldowns=1 为每个选项保留独立冷却；留空表示整张道具共享冷却。
@@ -31,6 +32,7 @@ future,decay_sun,腐朽阳光,🟢,2,0,0,none,0,decaySun,,,2,assets/future/decay
 dark,fog,迷雾,🌫️,1,0,0,none,0,fog,,,1,assets/dark/fog.png
 dark,potions,僵尸药水,🧪,1,15,0,cell,0,potion,,,2,assets/dark/potions.png,3
 beach,tsunami,海啸来袭,🌊,2,0,0,none,0,tsunami,,,1,assets/beach/tsunami.png
+beach,octopus_party,章鱼派对,🐙,2,0,0,none,0,octopusParty,,,2,assets/beach/octopus_party.png
 sky,thunder,电闪雷鸣,⛈️,1,0,0,none,0,thunder,,3,1,assets/sky/thunder.png
 sky,turbulence,气流紊乱,🌪️,2,0,0,none,0,turbulence,,,2,assets/sky/turbulence.png
 dino,dinosaur,召唤恐龙,🦖,1,20,30,lane,0,dino,,,1,assets/dino/dinosaur.png,1,1

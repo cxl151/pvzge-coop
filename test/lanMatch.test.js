@@ -8,6 +8,7 @@ import { HelperClient } from '../mod/src/net/helperClient.js';
 import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
 import { Hud } from '../mod/src/ui/hud.js';
+import { OCTOPUS_TYPE } from '../mod/src/game/octopus.js';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { fakeGame, fakeEngine } from './fakeGame.js';
 
@@ -387,6 +388,65 @@ test('Beach peers resume the same wave after reconnect without rerolling a pad o
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Beach verdict');
   assert.equal(guest.match.state.result.stats.itemsUsed, 1);
   assert.equal(guest.match.state.result.stats.plantsKilled, 2);
+});
+
+test('Beach peers restore the four octopus timers, damage and early release across a disconnect', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('beach');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('beach');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Beach levels');
+  for (const { game, match } of [host, guest]) {
+    match.engine.canBindOctopus = (lane, col) => !!game.ctx.entities.listInCell(lane, col, { kind: 'plant' }).length;
+    match.engine.spawnOctopus = (lane, col) => {
+      if (!match.engine.canBindOctopus(lane, col)) return;
+      const h = game.add('tomb', OCTOPUS_TYPE, lane, col, 400);
+      h.hasPlants = () => match.engine.canBindOctopus(lane, col);
+      return h;
+    };
+  }
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Beach begin');
+  for (let i = 0; i < 5; i++) host.game.add('plant', 'wallnut', i, i + 1);
+  host.game.interval();
+  const card = tables.world('beach').items.find(item => item.id === 'octopus_party');
+  assert.ok((await guest.match.place(card, null, null)).ok);
+  const waitFor = (fn, label) => until(() => { guest.game.tick(.1); return fn(); }, label);
+  await waitFor(() => mirror.octopusShots?.length === 4, 'same four flights');
+  const lanes = mirror.octopusShots.map(s => s.lane);
+  assert.equal(new Set(lanes).size, 4);
+  host.game.tick(1.3);
+  await until(() => host.match.lawn.items.octopusParty.shots.every(s => s.squid), 'four bindings');
+  host.game.interval();
+  await waitFor(() => guest.game.find('tomb').length === 4, 'four mirrored bindings');
+  const [first, second] = host.match.lawn.items.octopusParty.shots;
+  first.squid.damage(400);
+  second.squid.damage(117);
+  host.game.tick(6);
+  host.game.interval();
+  await waitFor(() => guest.game.find('tomb').length === 3 && guest.game.find('tomb').some(t => t.hp === 283), 'damage');
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'octopus baseline');
+  assert.deepEqual(mirror.octopusShots.filter(s => s.end == null).map(s => s.lane), lanes.slice(1));
+  assert.ok(mirror.octopusShots.every(s => Math.abs(mirror.playTime - s.bound - 6) < 1e-8));
+  assert.ok(guest.game.find('tomb').some(t => t.hp === 283));
+  host.game.tick(14);
+  host.game.interval();
+  await waitFor(() => !guest.game.find('tomb').length && mirror.octopusShots.every(s => s.end != null), 'timed release');
+  assert.equal(guest.game.find('plant').length, 5);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Beach verdict');
+  assert.equal(guest.match.state.result.stats.plantsKilled, 0);
 });
 
 test('Sky City relays the native lightning path and resumes in the one-second wind recovery', async t => {

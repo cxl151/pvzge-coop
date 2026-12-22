@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.7**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.8**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -104,6 +104,7 @@ type EntityTuple = [
 - 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为采样时的归一化进度（`0–1`），供副本起播和校正同一动作的进度。副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
 - `knightHp` 是黑暗时代骑士头盔或功夫世界武器架头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方根据拾取能力选择原生护甲预制体，再校正身体生命值。
 - 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。可顶飞植物的格子也参与抽取，不足四个可用格时返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
+- 巨浪沙滩的章鱼以 `tomb` 传输，类型为 `planttarget_squid`。植物端从原生格子补齐实体，镜像端以格子和实体 ID 匹配。仅技能生成的章鱼在捆绑 20 秒后自动解除。
 - 武器架落地或植物撞架时，`removed.effect` 为 `throwAway`，`direction` 为 `-1` 表示向左，`1` 表示向右。旧消息省略方向时按原生默认向左播放。第 9 列的武器架同样会阻挡向右移动的植物。
 - `elevation` 以一行高度为单位，正值表示离地，负值表示低于地面。`facing` 是原生水平缩放的符号。缺少这两项时保留既有的原生表现。`animation.speed` 包含骨骼显示和动作实例各自的速度倍率。
 
@@ -126,6 +127,7 @@ type EntityTuple = [
 | `sceneItems.mechCrisis` | `{age}` | 智械危机已生效的草坪秒数，范围为 `[0, 5)`。副本按本帧 `at - age` 还原起点，字段省略时清除倒计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
+| `sceneItems.octopusParty` | `[lane, col, slot, age, boundAge, endAge][]` | 四只章鱼的 `slot` 从 0 到 3，每隔 0.14 秒抛出一只，飞行 0.84 秒。`col=9` 表示落回海里。三个时间分别从施放、成功捆绑和消失算起，单位为草坪秒。尚未发生的事件填 `null`。消失特效持续 0.55 秒，字段省略时清除。 |
 | `sceneItems.thunder` | `[lane, col, charge][]` | 场上有效电荷，取值为 -2、-1、0、1、2。零代表正负电荷组合，空数组清除全部电荷。 |
 | `sceneItems.turbulence` | `{age, cells: [lane, col][]}` | `age` 为施放后经过的草坪秒数。前 3 秒显示全场风带，前 4 秒在受影响格显示星环。字段省略时撤去特效。 |
 | `sceneItems.modern.rifts` | `{lane, col, left}[]` | 最多 4 条。每条记录独立的行、列（从 0 开始）和剩余秒数。空数组表示全部关闭。 |
@@ -188,6 +190,8 @@ type EntityTuple = [
 | `moveChiPlant(id, frame)` | 副本按目标格和剩余距离调用 `Plant.leapTo`。跳跃中、已到位或目标无效时跳过。 |
 | `absorbChiPlant(id)` | 副本收到吞噬事件后，调用 `Plant.absorbedByChiHole` 将植物吸向右侧黑洞。返回是否已移除植物，失败时沿用通用移除流程。 |
 | `canPlaceWeaponRack(lane, col)` | 通过 `LnC.tombable(true, false)` 检查地形和已有物件，另行检查生成状态和各层植物能否顶飞。道具层通过 `min_col` 限定候选列。 |
+| `prepareOctopus()`、`canBindOctopus(lane, col)` | 施放前预加载原生章鱼模型，逐格判断所有植物能否被捆绑。没有合格目标时技能返回 `no-target` 并退还消耗。 |
+| `spawnOctopus(lane, col, replica)` | 植物端检查保护伞并调用原生 `octopusSpawn()`。镜像端等待目标植物加载，不重复触发拦截。返回支持受击、生命值校正和解缚的章鱼句柄。 |
 | `prepareWeaponRacks(types)` | 若 GE 提供资源加载接口，在顶飞植物前加载本次抽到的装备。加载失败时中止施放并退费。 |
 | `spawnWeaponRack(lane, col, type, replica = false)` | 植物方用 `LnC.SpawnGridItem` 允许植物暂留。四个句柄的 `ready()` 都确认武器架和植物仍有效后，统一调用 `commit()` 顶飞植物并播放特效。任一落点失效则撤回全部武器架。副本等待对应植物的移除事件。成功后返回带有 `id`、`kind`、`isAlive`、`snapshot`、`damage`、`heal` 和 `eliminate` 的句柄。格子不可用或缺少原生组件时返回 `undefined`。 |
 | `watchMowers(fn)`、`replicaMowers()` | 植物方回调 `fn(zombieId, position, mowerFrame, direction)`，监听对象含 `snapshot()` 与 `close()`。副本用 `sync(available, frames)`、`impact(lane, frame)`、`tick(dt)`、`close()`。 |

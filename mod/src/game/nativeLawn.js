@@ -4,12 +4,13 @@ import { MatchPause } from './matchPause.js';
 import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
 import { RACK_TYPES } from './kongfu.js';
+import { OCTOPUS_TYPE } from './octopus.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
 export const NATIVE_MAX_COL = 8;
 
-export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // tombs include graves and weapon racks
+export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // graves, weapon racks and octopuses share the tomb channel
 
 export class NativeLawn {
   constructor({ ctx, engine, send, world, botLawn = false, log = () => {}, trace = () => {}, onVisual = () => {} }) {
@@ -35,6 +36,7 @@ export class NativeLawn {
       .filter(item => item.handler === 'necromancy')
       .map(item => item.type || 'gravestone_egypt'))];
     if (this.items.handlers.has('weaponRack')) this.tombTypes.push(...RACK_TYPES);
+    if (this.items.handlers.has('octopusParty')) this.tombTypes.push(OCTOPUS_TYPE);
     this.offs = [];
     this.running = false;
     this.ended = false;
@@ -518,9 +520,15 @@ export class NativeLawn {
     for (const type of this.tombTypes) {
       try {
         for (const tomb of this.engine.listTombs?.(type) || []) {
-          if (!ents.some(([, kind, , lane, col]) => kind === 'tomb' && lane === tomb.laneIndex && col === tomb.columnIndex)) {
-            ents.push(packEntity({ id: tomb.id, kind: 'tomb', type, lane: tomb.laneIndex, col: tomb.columnIndex, hp: tomb.hp }));
-          }
+          const index = ents.findIndex(([, kind, , lane, col]) =>
+            kind === 'tomb' && lane === tomb.laneIndex && col === tomb.columnIndex);
+          // GP-Next may report a generic grid item with no health. Keep its
+          // event ID while taking the actual binding and HP from the square.
+          if (index >= 0 && type !== OCTOPUS_TYPE) continue;
+          const entry = packEntity({ id: ents[index]?.[0] ?? tomb.id, kind: 'tomb', type,
+            lane: tomb.laneIndex, col: tomb.columnIndex, hp: tomb.hp });
+          if (index >= 0) ents[index] = entry;
+          else ents.push(entry);
         }
       } catch (e) { this.log('list native tombs failed: ' + e.message); }
     }
