@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
@@ -10,6 +11,7 @@ const PLANTS = {
   peashooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
   skyshooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
   wallnut: { cost: 50, hp: 1200, cooldown: 15 },
+  lilypad: { cost: 25, hp: 300, cooldown: 5 },
 };
 const key = (lane, col) => lane * 9 + col;
 const gargantuar = type => type.includes('gargantuar');
@@ -26,10 +28,13 @@ const DEFAULT_SUN_VALUE = 50;
 // The CLI peer has no game process: it runs a small authoritative lawn and sends regular game snapshots.
 export function createBotLawn(world) {
   const entities = new Map(), plants = new Map(), drops = [];
+  const pads = new Map();
+  const water = col => world.id === 'beach' && col >= FIRST_WATER_COL && col <= LAST_LAWN_COL;
+  const topPlant = tile => plants.get(tile) ?? pads.get(tile);
   const racks = new Map(), squids = new Map(), holes = [];
   const bound = p => squids.has(key(p.lane, p.col));
   const canBindOctopus = (lane, col) => {
-    const p = plants.get(key(lane, col));
+    const p = topPlant(key(lane, col));
     return onLawn(lane, col) && !!p && !bound(p) && !isPotion(p.type);
   };
   const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col)) && !squids.has(key(lane, col));
@@ -92,7 +97,7 @@ export function createBotLawn(world) {
     const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, hp, maxHp: hp, next: t + 4, pose: 'idle' };
     if (windy && type === 'skyshooter') e.dizzy = true;
     entities.set(e.id, e);
-    if (kind === 'plant') plants.set(key(lane, col), e);
+    if (kind === 'plant') (type === 'lilypad' ? pads : plants).set(key(lane, col), e);
     if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
     if (kind === 'tomb' && type === OCTOPUS_TYPE) squids.set(key(lane, col), e);
     for (const w of watches) {
@@ -105,7 +110,7 @@ export function createBotLawn(world) {
     if (!entities.has(e.id)) return;
     const before = snapshot(e);
     entities.delete(e.id);
-    if (e.kind === 'plant') plants.delete(key(e.lane, e.col));
+    if (e.kind === 'plant') (e.type === 'lilypad' ? pads : plants).delete(key(e.lane, e.col));
     if (e.kind === 'tomb') (e.type === OCTOPUS_TYPE ? squids : racks).delete(key(e.lane, e.col));
     for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
@@ -130,6 +135,14 @@ export function createBotLawn(world) {
     if (sky && col >= 3 && type !== shooter) return false;
     if (sun < p.cost || t < (availableAt.get(type) ?? 0) || !freeCell(lane, col)) return false;
     if (col < 0 || col > Math.min(8, world.rules.plant_max_col)) return false;
+    // Buy the support first so both spawn events and reconnect snapshots
+    // describe a valid stack. A surviving pad can support another plant.
+    if (water(col) && !pads.has(key(lane, col))) {
+      if (sun < p.cost + PLANTS.lilypad.cost || t < (availableAt.get('lilypad') ?? 0)) return false;
+      sun -= PLANTS.lilypad.cost;
+      availableAt.set('lilypad', t + PLANTS.lilypad.cooldown);
+      add('plant', 'lilypad', lane, col);
+    }
     sun -= p.cost;
     availableAt.set(type, t + p.cooldown);
     add('plant', type, lane, col);
@@ -345,7 +358,7 @@ export function createBotLawn(world) {
       for (const z of row) {
         if (!entities.has(z.id)) continue;
         if (racks.size && pickUpRack(z)) continue;
-        const p = plants.get(key(z.lane, Math.floor(z.x)));
+        const p = topPlant(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
         z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1) * mechFactor(z);
@@ -384,6 +397,13 @@ export function createBotLawn(world) {
         return { ok: false, reason: 'native-zombie-required', entities: [] };
       }
       if (kind === 'plant' && !freeCell(laneIndex, columnIndex)) return { ok: false, reason: 'occupied' };
+      if (kind === 'plant' && world.id === 'beach') {
+        const supported = pads.has(key(laneIndex, columnIndex));
+        if (type === 'lilypad' && (!water(columnIndex) || supported)) return { ok: false, reason: 'cell-unavailable' };
+        if (water(columnIndex) && !supported && ['sunflower', 'peashooter', 'wallnut'].includes(type)) {
+          return { ok: false, reason: 'cell-unavailable' };
+        }
+      }
       return { ok: true, entities: [handle(add(kind, type, laneIndex, columnIndex))] };
     } },
   };
@@ -446,7 +466,7 @@ export function createBotLawn(world) {
     spawnOctopus(lane, col) {
       if (!canBindOctopus(lane, col)) return;
       const squid = handle(add('tomb', OCTOPUS_TYPE, lane, col));
-      squid.hasPlants = () => plants.has(key(lane, col));
+      squid.hasPlants = () => !!topPlant(key(lane, col));
       return squid;
     },
     canPlaceWeaponRack,

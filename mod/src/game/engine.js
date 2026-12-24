@@ -15,6 +15,8 @@ import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow,
   rackCell, spawnWeaponRack } from './kongfu.js';
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
+import { watchBossFriendlyFire } from './nativeBoss.js';
+import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
 const LANES = 5;
@@ -263,6 +265,20 @@ export function createEngine(ctx, log = () => {}) {
     return !!(cell?.plantSpawning || cell?.getAllPlants?.().some(plant => plant.isAlive()));
   }
 
+  // Only the terrain part of LnC.lilypadable matters. Asking whether a
+  // pad can be planted *now* would count cooldowns, pots and tombs as shore.
+  function lilyPadColumn(lane, col) {
+    try {
+      const cell = findClass('Square')?.getLnC?.(lane, col);
+      if (cell?.isDeepWater?.() || cell?.shallowwater) return true;
+      const level = globalThis.System?.get?.('chunks:///_virtual/levelController.ts')?.LevelPlay;
+      if (!level?.component) return;
+      if (level.component.freeLilyPad || level.sandBoxModeOn || level.component.waveEventsStatisticed === false) return true;
+      const distance = level.maxTideDistance;
+      if (Number.isInteger(distance) && distance >= 0 && distance <= COLS) return col >= COLS - distance;
+    } catch { /* Use the configured starting tide if the native lawn is unavailable. */ }
+  }
+
   let litFogs = new WeakSet();
 
   function fogSnapshot() {
@@ -457,14 +473,19 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   // The native custom-level SpawnZombies action calls this same cell method.
-  async function spawnZombieAt(type, lane, col, rift = false) {
+  async function spawnZombieAt(type, lane, col, entrance = ZOMBIE_ENTRANCE.APPEAR) {
     const square = findClass('Square');
-    const style = globalThis.System?.get?.('chunks:///_virtual/LnC.ts')?.LnCSpawnZombieStyleEnum?.appear;
+    const styles = globalThis.System?.get?.('chunks:///_virtual/LnC.ts')?.LnCSpawnZombieStyleEnum;
+    // Direct placement overrides the swashbuckler's native LandingColumns with the cell index.
+    const fromLane = entrance === ZOMBIE_ENTRANCE.FROM_LANE && Number.isInteger(styles?.fromlane);
+    const style = fromLane ? styles.fromlane : styles?.appear;
     if (typeof square?.getLnC !== 'function' || !Number.isInteger(style)) return null;
     const cell = square.getLnC(lane, col);
     if (!cell?.isInLawn?.() || typeof cell.SpawnZombieByZombieType !== 'function') return [];
     const zombies = (await cell.SpawnZombieByZombieType(type, style)).filter(z => z?.node?.isValid);
-    if (rift) for (const z of zombies) {
+    // Refresh the cell after the native swing picks its anchor, before publishing the spawn.
+    if (fromLane) for (const z of zombies) z.judgeInLnC?.();
+    if (entrance === ZOMBIE_ENTRANCE.RIFT) for (const z of zombies) {
       try { z.playTeleportSpawn?.(cell.node.worldPosition.x); }
       catch (e) { log('rift entrance: ' + e.message); }
     }
@@ -923,12 +944,13 @@ export function createEngine(ctx, log = () => {}) {
     forceWin, forceLose, exitLevel, startCustomLevel, findLevelHolder, spawnDinosaur, hasPlantInCell,
     setFogColumns, fogSnapshot, syncFog, mowerCount, mowerLanes, isPaused, LANES, COLS,
     gamingSpeed: () => globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed,
+    watchBossFriendlyFire: () => watchBossFriendlyFire(findClass),
     watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
       globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
     lightenReplicaFog: () => lightenReplicaFog(findClass('Fog'), fog => litFogs.has(fog)),
     watchMowers: callback => watchMowers(findClass('Square'), findClass('LawnMower'), zombieClass(), callback),
     replicaMowers: () => mirrorMowers(findClass('Square')),
-    diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame,
+    diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame, lilyPadColumn,
     zombieType: (id, lane) => findLaneZombie(findClass('Square'), lane, id)?.Zombie_Type,
     tsunamiTarget(kind, id, lane) {
       if (kind === 'plant') return { unit: findPlant(id) };

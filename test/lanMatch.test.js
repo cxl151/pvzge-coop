@@ -155,12 +155,18 @@ test('pirate landing charges once and mirrors all 25 zombies across a reconnect'
     guest.game.tick(.2);
     return guest.game.find('zombie').length === 25 && guest.match.state.econ.energy === 0;
   }, 'pirate wave');
+  const checkPositions = game => {
+    const zombies = game.find('zombie');
+    assert.equal(zombies.length, 25);
+    for (const z of zombies) assert.equal(z.col, z.codename === 'swashbuckler' ? 4 : 8, z.codename);
+  };
+  checkPositions(guest.game);
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'pirate baseline');
   for (const { game } of [host, guest]) {
     const zombies = game.find('zombie');
-    assert.equal(zombies.length, 25);
+    checkPositions(game);
     for (let lane = 0; lane < 5; lane++) {
       assert.deepEqual(zombies.filter(z => z.lane === lane).map(z => z.codename).sort(),
         ['cannon', 'pirate_captain', 'seagull', 'swashbuckler', 'swashbuckler']);
@@ -336,7 +342,7 @@ test('Wild West peers keep tumbleweed health and contact history through a recon
   assert.equal(shoot, null);
 });
 
-test('Beach peers resume the same wave after reconnect without rerolling a pad or refunding its cost', async t => {
+test('Beach peers resume a wave after reconnect and roll once for each pad occupant and shore plant', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('beach');
@@ -357,11 +363,12 @@ test('Beach peers resume the same wave after reconnect without rerolling a pad o
   host.game.add('plant', 'lilypad', 3, 7);
   host.game.add('plant', 'sunflower', 3, 7);
   host.game.add('plant', 'wallnut', 2, 0);
+  host.game.add('plant', 'peashooter', 4, 0);
   host.game.add('zombie', 'beach_armor2', 1, 8);
   host.game.add('zombie', 'beach_snorkel', 1, 6);
   host.game.interval();
   let rolls = 0;
-  host.match.lawn.items.random = () => { rolls++; return .5; };
+  host.match.lawn.items.random = () => ++rolls === 2 ? .09 : .5;
   await until(() => guest.match.state.econ.energy === 2, 'energy from ordinary kill');
   assert.ok((await guest.match.place(tables.world('beach').items[0], null, null)).ok);
   host.game.tick(.6);
@@ -375,12 +382,13 @@ test('Beach peers resume the same wave after reconnect without rerolling a pad o
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'Beach baseline');
   assert.ok(Math.abs(mirror.playTime - mirror.tsunamis[0].start - .6) < 1e-8);
   assert.deepEqual(mirror.tsunamis[0].hits, [[.6, 1, 8, 'zombie']]);
+  assert.equal(rolls, 1);
   host.game.tick(2);
   host.game.interval();
   await until(() => { guest.game.tick(.1); return mirror.tsunamis?.[0]?.hits[0]?.[3] === 'plant'; }, 'last tile');
-  assert.equal(rolls, 1);
+  assert.equal(rolls, 3);
   for (const { game } of [host, guest]) {
-    assert.deepEqual(game.find('plant').map(p => p.codename).sort(), ['lilypad', 'sunflower']);
+    assert.deepEqual(game.find('plant').map(p => p.codename).sort(), ['lilypad', 'peashooter', 'sunflower']);
     assert.deepEqual(game.find('zombie').map(z => z.codename), ['beach_snorkel']);
   }
   assert.equal(guest.match.state.econ.energy, 0);

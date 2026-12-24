@@ -3,6 +3,7 @@
 // and its native seed chooser offers placeholder plants that nativeCards.js
 // shows as zombie cards (its sun counter shows brains).
 import { zombieCardMap, MAX_ZOMBIE_SLOTS } from './placeholders.js';
+import { BEACH_TIDE_COLUMNS } from './beach.js';
 
 export const ROLE_LAWN = 'lawn';
 export const ROLE_REPLICA = 'replica';
@@ -10,12 +11,17 @@ export const ROLE_REPLICA = 'replica';
 export function buildLevelObjects(world, role) {
   const r = world.rules;
   const lawn = role === ROLE_LAWN;
-  const modules = ['RTID(StandardIntro@LevelModules)', 'RTID(SeedBank@CurrentLevel)'];
+  const beach = world.id === 'beach';
+  const modules = ['RTID(StandardIntro@LevelModules)'];
+  // BeachStage supplies the scenery. TideProperties sets the native water
+  // cells and enables aquatic plants (including lily pads) in the chooser.
+  if (beach) modules.push('RTID(Tide@CurrentLevel)');
+  modules.push('RTID(SeedBank@CurrentLevel)');
   if (lawn && !r.night) modules.push('RTID(DefaultSunDropper@LevelModules)');
   if (r.lawnmower && r.mowers) modules.push(`RTID(${r.mowers}@LevelModules)`);
   // The native loss condition supplies the house observation to the referee.
   if (lawn) modules.push('RTID(DefaultZombieWinCondition@LevelModules)');
-  return [
+  const objects = [
     {
       objclass: 'LevelDefinition',
       objdata: {
@@ -37,6 +43,12 @@ export function buildLevelObjects(world, role) {
           PlantIncludeList: zombieCardMap(world).map(m => m.placeholder) },
     },
   ];
+  if (beach) objects.push({
+    objclass: 'TideProperties',
+    aliases: ['Tide'],
+    objdata: { StartingWaveLocation: BEACH_TIDE_COLUMNS },
+  });
+  return objects;
 }
 
 // Starts the PvP level the way the game's own "play local level" does (engine.startCustomLevel) and

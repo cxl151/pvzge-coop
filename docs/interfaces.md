@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.8**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.11**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -172,7 +172,7 @@ type EntityTuple = [
 | --- | --- |
 | `startCustomLevel(objects)` | 借用 `KeyListener.GoToGame` 和原生关卡数据入口。返回 `{ok, reason?, warning?}`。底层调用抛错时可能已启动，`LevelLauncher` 继续等待关卡就绪。 |
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
-| `spawnZombieAt(type, lane, col, rift = false)` | 调用 `LnC.SpawnZombieByZombieType(type, appear)`。裂缝召唤时额外调用 `playTeleportSpawn`。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
+| `spawnZombieAt(type, lane, col, entrance = 'appear')` | 默认使用 `appear` 在指定格生成。`rift` 额外调用 `playTeleportSpawn`。`fromlane` 使用原生行入口，调用 `judgeInLnC()` 刷新实际所在格。缺少行入口时按传入的备用列生成。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
@@ -190,6 +190,7 @@ type EntityTuple = [
 | `moveChiPlant(id, frame)` | 副本按目标格和剩余距离调用 `Plant.leapTo`。跳跃中、已到位或目标无效时跳过。 |
 | `absorbChiPlant(id)` | 副本收到吞噬事件后，调用 `Plant.absorbedByChiHole` 将植物吸向右侧黑洞。返回是否已移除植物，失败时沿用通用移除流程。 |
 | `canPlaceWeaponRack(lane, col)` | 通过 `LnC.tombable(true, false)` 检查地形和已有物件，另行检查生成状态和各层植物能否顶飞。道具层通过 `min_col` 限定候选列。 |
+| `lilyPadColumn(lane, col)` | 根据水域、自由放置开关和原生 `LevelPlay.maxTideDistance` 判断该列的地形是否允许莲叶，忽略冷却和临时占位。无法读取原生状态时返回 `undefined`，海啸按关卡的 `StartingWaveLocation` 回退。 |
 | `prepareOctopus()`、`canBindOctopus(lane, col)` | 施放前预加载原生章鱼模型，逐格判断所有植物能否被捆绑。没有合格目标时技能返回 `no-target` 并退还消耗。 |
 | `spawnOctopus(lane, col, replica)` | 植物端检查保护伞并调用原生 `octopusSpawn()`。镜像端等待目标植物加载，不重复触发拦截。返回支持受击、生命值校正和解缚的章鱼句柄。 |
 | `prepareWeaponRacks(types)` | 若 GE 提供资源加载接口，在顶飞植物前加载本次抽到的装备。加载失败时中止施放并退费。 |
@@ -198,6 +199,7 @@ type EntityTuple = [
 | `watchSunDrops()`、`mirrorSunDrops()` | 原生草坪返回 `snapshot()` 与 `close()`。副本返回 `sync(frames)`、`tick(dt)` 与 `close()`。从原生 `Droppings` 读层级，通过 `NodePools` 生成和回收阳光。 |
 | `setFogColumns(columns)`、`fogSnapshot()`、`syncFog(tiles)` | 通过 `Square` 读写具有 `PvPSceneFog` 标记的原生迷雾格。 |
 | `watchFogTargets()`、`lightenReplicaFog()` | 前者从普通索敌结果中过滤掉目标所在行第一格有效迷雾及其右侧的僵尸，后者降低僵尸方雾层浓度。成功时返回清理函数。雾层接口不可用时后者返回 `undefined`，副本在下次有雾的快照重试。 |
+| `watchBossFriendlyFire()` | 仅植物端的 `NativeLawn.begin()` 调用。首领落地、冲锋和施放技能时排除同阵营僵尸。声波与风暴按投射物的 `enemyType` 区分敌我，鲨鱼、地火和沙袋触发的陷阱沿用释放时的阵营。安装成功时返回清理函数，对局结束时先于迷雾索敌恢复原生方法。无可用方法时返回 `undefined`。 |
 | `trackReplicaPlant(id)`、`syncPlantAnimation(id, animation, playbackScale)` | 植物副本生成时立即抑制本地攻击。跟踪句柄提供 `speed(rate)` 和 `close()`。动作回放独立于本地攻击抑制。 |
 | `watchProjectiles()`、`mirrorProjectiles()` | 前者采集原生子弹和命中位置，后者用原生骨骼显示并插值，结束时调用 `close()`。 |
 | `watchBattleSounds()`、`mirrorBattleSounds()` | 前者通过 `watchPlant(id)` 监听植物的原生回调，`snapshot(baseline)` 返回混音器实际播放的战斗音效。植物移除时撤销监听，对局结束时调用 `close()`。后者通过 `sync(sounds, at, baseline)` 跟随快照回放，使用本机音量。 |
@@ -244,7 +246,7 @@ type EntityTuple = [
 
 沙漠旅行使用 `desert_travel`、`handler = desertTravel`、`target = none`，消耗 2 点能量。植物端按同一行的相对位移检查接触，以半格为单位推动僵尸。风滚草拦截普通平射时按弹道顺序与僵尸比较，无法安装拦截器时退费。快照 `sceneItems.desertTravel` 每项为 `[lane, age, hp, hitAge, pushAge, brokenAge]`，所有时间均为距离快照的秒数，未发生的事件为 `null`。生命归零后保留 0.5 秒碎裂动画，期间不再参与碰撞。见[沙漠旅行测试](../test/desert.test.js)。
 
-海盗大登陆使用 `pirate_landing`、`handler = pirateLanding`、`target = none`。消耗 2 格火药，无解锁等待和冷却。每行在列索引 8 同时召唤 2 只 `swashbuckler`、1 只 `seagull`、1 只 `cannon` 和 1 只 `pirate_captain`。全部失败时返回 `spawn-failed` 并退费。见[海盗技能测试](../test/pirate.test.js)。
+海盗大登陆使用 `pirate_landing`、`handler = pirateLanding`、`target = none`。消耗 2 格火药，无解锁等待和冷却。每行 2 只 `swashbuckler` 通过 `fromlane` 入场，由原生 `LandingColumns` 决定落点。简化草坪或缺少原生行入口时使用列索引 4。每行的 `seagull`、`cannon` 和 `pirate_captain` 各 1 只，仍在列索引 8 生成。全部失败时返回 `spawn-failed` 并退费。见[海盗技能测试](../test/pirate.test.js)。
 
 海盗炮开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。`param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
 

@@ -7,6 +7,7 @@
 // The native lawn reports visual events to the referee for ordered playback.
 import { LANES, LAST_LAWN_COL as BACK_LINE, onLawn } from '../match/economy.js';
 import { ModernSkills } from './modern.js';
+import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { Tsunami, TSUNAMI_SECONDS } from './beach.js';
 import { OctopusParty } from './octopus.js';
 import { DesertTravel } from './desert.js';
@@ -20,6 +21,10 @@ export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
 export const PIRATE_LANDING_WAVE = ['swashbuckler', 'swashbuckler', 'seagull', 'cannon', 'pirate_captain'];
+const PIRATE_LANDING_PLACEMENTS = {
+  // Native lane spawns choose their own anchor. Column 5 is the fallback.
+  swashbuckler: { col: 4, entrance: ZOMBIE_ENTRANCE.FROM_LANE },
+};
 export const GOLD_RUSH_DELAY = 8;
 const GOLD_RUSH_FIRST = ['chicken_farmer', 'west_bull'];
 const GOLD_RUSH_SECOND = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
@@ -84,7 +89,7 @@ const EFFECTS = new Map([
   }],
   ['turbulence', { use: items => items.turbulence() }],
   ['mechCrisis', { use: items => items.mechCrisis() }],
-  ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE) }],
+  ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE, PIRATE_LANDING_PLACEMENTS) }],
   ['goldRush', { use: items => items.goldRush() }],
   ['desertTravel', { use: items => (items.desert ??= new DesertTravel(items)).cast() }],
   ['chiHole', {
@@ -327,8 +332,9 @@ export class SceneItems {
     this.wind = null;
   }
 
-  async summonWave(types) {
-    const results = await Promise.all(ALL_LANES.flatMap(lane => types.map(type => this.summonInLane(type, lane))));
+  async summonWave(types, placements) {
+    const results = await Promise.all(ALL_LANES.flatMap(lane =>
+      types.map(type => this.summonInLane(type, lane, placements?.[type]))));
     if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
     // Only refund a completely failed wave. A retry must not duplicate live summons for free.
     return results.some(Boolean) ? { ok: true } : { ok: false, reason: 'spawn-failed' };
@@ -342,10 +348,10 @@ export class SceneItems {
     return result;
   }
 
-  async summonInLane(type, lane) {
+  async summonInLane(type, lane, { col = BACK_LINE, entrance = ZOMBIE_ENTRANCE.APPEAR } = {}) {
     if (this.lifetime.signal.aborted) return false;
     try {
-      const result = await this.spawnZombie(type, lane, BACK_LINE);
+      const result = await this.spawnZombie(type, lane, col, entrance);
       if (result.ok) return true;
       this.log(`summon ${type} in lane ${lane}: ${result.reason}`);
     } catch (e) { this.log(`summon ${type} in lane ${lane}: ${e.message}`); }

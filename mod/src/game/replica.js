@@ -21,6 +21,7 @@ const MAX_PLAYBACK_LAG = 2;
 const COMMAND_TIMEOUT_MS = 4000;
 const MISSING_FROM_SCAN = {};
 const isRack = entry => entry.kind === 'tomb' && RACK_TYPES.includes(entry.type);
+const isPad = entry => entry.kind === 'plant' && entry.type === 'lilypad';
 const isOctopus = entry => entry.kind === 'tomb' && entry.type === OCTOPUS_TYPE;
 const isFixedTomb = entry => isRack(entry) || isOctopus(entry);
 // Grid nodes can be recycled between snapshots. A changed cell requires a fresh spawn.
@@ -35,6 +36,7 @@ export class Replica {
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
     this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
     this.hasTsunami = world?.items?.some(item => item.handler === 'tsunami');
+    if (world?.id === 'beach') this.loadingPads = new Map();
     this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
@@ -104,6 +106,7 @@ export class Replica {
     this.modern = null;
     this.wind = null;
     this.tsunamis = [];
+    this.loadingPads?.clear();
     this.octopusShots = [];
     this.tumbleweeds = [];
     this.crisisStart = null;
@@ -191,7 +194,21 @@ export class Replica {
         if (!rack) return; // A plant may still be moving out. Retry on the next snapshot.
         r = { ok: true, entities: [rack] };
       } else {
-        r = await this.ctx.spawns.spawn({ kind: e.kind, type: e.type, at: { laneIndex: e.lane ?? 0, columnIndex: col } });
+        const request = { kind: e.kind, type: e.type, at: { laneIndex: e.lane ?? 0, columnIndex: col } };
+        const tile = e.lane * 9 + col;
+        const pad = e.kind === 'plant' && this.loadingPads?.get(tile);
+        if (pad && !isPad(e)) {
+          // Planting before the supporting model loads can drown a mirrored
+          // plant locally. A newer snapshot may also have removed it meanwhile.
+          const support = await pad;
+          if (!support.ok || !this.running || this.pendingRemovals.has(e.id) || this.retired.has(e.id)) return;
+        }
+        const spawn = this.ctx.spawns.spawn(request);
+        if (this.loadingPads && isPad(e)) {
+          this.loadingPads.set(tile, spawn);
+          try { r = await spawn; }
+          finally { if (this.loadingPads.get(tile) === spawn) this.loadingPads.delete(tile); }
+        } else r = await spawn;
       }
       if (!r.ok && col > 8) r = await this.ctx.spawns.spawn({ kind: e.kind, type: e.type, at: { laneIndex: e.lane ?? 0, columnIndex: 8 } });
       if (!r.ok) { this.log(`mirror ${e.kind} ${e.type} failed: ${r.reason}`); return; }
@@ -511,7 +528,11 @@ export class Replica {
       if (msg.scannedZombies === false && isZombieLife(id)) continue;
       if (!present.has(id) && !this.pendingRemovals.has(id)) this.pendingRemovals.set(id, MISSING_FROM_SCAN);
     }
-    for (const e of present.values()) this.applyEntity(e, now);
+    // Native pools need not list a lily pad before the plant sitting on it.
+    if (this.loadingPads) {
+      for (const e of present.values()) if (isPad(e)) this.applyEntity(e, now);
+    }
+    for (const e of present.values()) if (!this.loadingPads || !isPad(e)) this.applyEntity(e, now);
     this.sweepOrphans(now);
   }
 
