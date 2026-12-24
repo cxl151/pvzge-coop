@@ -16,6 +16,7 @@ import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow,
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { watchBossFriendlyFire } from './nativeBoss.js';
+import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
 const LANES = 5;
@@ -472,11 +473,11 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   // The native custom-level SpawnZombies action calls this same cell method.
-  async function spawnZombieAt(type, lane, col, entrance = 'appear') {
+  async function spawnZombieAt(type, lane, col, entrance = ZOMBIE_ENTRANCE.APPEAR) {
     const square = findClass('Square');
     const styles = globalThis.System?.get?.('chunks:///_virtual/LnC.ts')?.LnCSpawnZombieStyleEnum;
     // Direct placement overrides the swashbuckler's native LandingColumns with the cell index.
-    const fromLane = entrance === 'fromlane' && Number.isInteger(styles?.fromlane);
+    const fromLane = entrance === ZOMBIE_ENTRANCE.FROM_LANE && Number.isInteger(styles?.fromlane);
     const style = fromLane ? styles.fromlane : styles?.appear;
     if (typeof square?.getLnC !== 'function' || !Number.isInteger(style)) return null;
     const cell = square.getLnC(lane, col);
@@ -484,7 +485,7 @@ export function createEngine(ctx, log = () => {}) {
     const zombies = (await cell.SpawnZombieByZombieType(type, style)).filter(z => z?.node?.isValid);
     // Refresh the cell after the native swing picks its anchor, before publishing the spawn.
     if (fromLane) for (const z of zombies) z.judgeInLnC?.();
-    if (entrance === 'rift') for (const z of zombies) {
+    if (entrance === ZOMBIE_ENTRANCE.RIFT) for (const z of zombies) {
       try { z.playTeleportSpawn?.(cell.node.worldPosition.x); }
       catch (e) { log('rift entrance: ' + e.message); }
     }

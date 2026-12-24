@@ -3,6 +3,7 @@ import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId, plantLif
 import { MatchPause } from './matchPause.js';
 import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
+import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { RACK_TYPES } from './kongfu.js';
 import { OCTOPUS_TYPE } from './octopus.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
@@ -388,7 +389,7 @@ export class NativeLawn {
   }
 
   // Off-board columns (9, 10) are accepted from the UI but spawn on the back line.
-  async spawnZombie(type, lane, col, entrance = 'appear') {
+  async spawnZombie(type, lane, col, entrance = ZOMBIE_ENTRANCE.APPEAR) {
     const c = Math.min(col, NATIVE_MAX_COL, MAX_SPAWN_COL);
     const native = await this.engine.spawnZombieAt?.(type, lane, c, entrance);
     if (!this.running) return { ok: false, reason: 'match-over' };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
+import { SceneItems } from '../mod/src/game/items.js';
 import { M, unpackEntity } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, fakeEngine } from './fakeGame.js';
@@ -25,6 +26,14 @@ function landing(t, game, engine = game.engine || fakeEngine()) {
   };
   return { cast, packets, econ: lawn.econ };
 }
+
+test('generic summon waves keep the default entrance even for swashbucklers', async t => {
+  const calls = [];
+  const items = new SceneItems({ spawnZombie: async (...args) => { calls.push(args); return { ok: true }; } });
+  t.after(() => items.close());
+  assert.deepEqual(await items.summonWave(['swashbuckler']), { ok: true });
+  assert.deepEqual(calls, Array.from({ length: 5 }, (_, lane) => ['swashbuckler', lane, 8, 'appear']));
+});
 
 test('pirate landing charges two at time zero, spawns five per lane and can be repeated immediately', async t => {
   const knownTypes = new Set(JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.meta.url), 'utf8')).zombies);
