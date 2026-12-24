@@ -128,7 +128,7 @@ export class ModernSkills {
     for (let attempt = 0; attempt < 3 && pool.length && !lifetime.signal.aborted; attempt++) {
       const type = draw(pool, random);
       try {
-        if ((await spawnZombie(type, lane, col, true)).ok) return;
+        if ((await spawnZombie(type, lane, col, 'rift')).ok) return;
       } catch (e) { log('rift spawn ' + type + ': ' + e.message); }
       pool = pool.filter(z => z.type !== type);
     }

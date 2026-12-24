@@ -26,7 +26,7 @@ export class NativeLawn {
     this.ready = false;
     this.time = 0;
     this.items = new SceneItems({ ctx, engine, world, log, visual: (v, local) => this.emitVisual(v, local),
-      spawnZombie: (type, lane, col, rift) => this.spawnZombie(type, lane, col, rift),
+      spawnZombie: (type, lane, col, entrance) => this.spawnZombie(type, lane, col, entrance),
       spawnType: id => this.zombies.get(id)?.type,
       onDrowned: (snap, x) => this.onDrowned(snap, x),
       moved: handles => this.announceMove(handles), now: () => this.time });
@@ -59,6 +59,11 @@ export class NativeLawn {
         if (off) this.offs.push(off);
       } catch (e) { this.log('fog targeting: ' + e.message); }
     }
+    try {
+      // The boss guard wraps the same pools as fog. Remove it first on exit.
+      const off = this.engine.watchBossFriendlyFire?.();
+      if (off) this.offs.unshift(off);
+    } catch (e) { this.log('boss friendly fire: ' + e.message); }
     try { ctx.player.setSun(this.world.rules.sun_start); } catch (e) { this.log('setSun failed: ' + e.message); }
     this.releasePlantStart = this.engine.holdPlantStart?.();
     this.send({ k: M.NATIVE, event: 'ready', botLawn: this.botLawn });
@@ -383,9 +388,9 @@ export class NativeLawn {
   }
 
   // Off-board columns (9, 10) are accepted from the UI but spawn on the back line.
-  async spawnZombie(type, lane, col, rift = false) {
+  async spawnZombie(type, lane, col, entrance = 'appear') {
     const c = Math.min(col, NATIVE_MAX_COL, MAX_SPAWN_COL);
-    const native = await this.engine.spawnZombieAt?.(type, lane, c, rift);
+    const native = await this.engine.spawnZombieAt?.(type, lane, c, entrance);
     if (!this.running) return { ok: false, reason: 'match-over' };
     if (native != null) {
       const main = native[0];

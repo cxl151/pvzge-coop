@@ -1,5 +1,9 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../match/economy.js';
 
+// GE counts StartingWaveLocation from the zombie side of the board.
+export const BEACH_TIDE_COLUMNS = 5;
+export const FIRST_WATER_COL = LAST_LAWN_COL + 1 - BEACH_TIDE_COLUMNS;
+
 // Board coordinates are tile centres, from 0 to 8. Start and end beyond
 // the outermost tiles so the curling lip enters and leaves the lawn.
 export const SWEEP_SECONDS = 2.5;
@@ -105,7 +109,12 @@ export class Tsunami {
     for (const { h, snap, unit, cell } of plants) {
       if (this.checked.has(h.id) && this.checked.get(h.id) === h.signal) continue;
       this.checked.set(h.id, h.signal);
-      if ((pads.has(cell) || unit?.plantInLnC?.hasLilyPad) && items.random() >= .1) continue;
+      // A shore column outside the lily pad zone gets the same single roll
+      // as a supported plant. The CLI lawn uses the level's fixed tide line.
+      const { laneIndex: lane, columnIndex: col } = snap;
+      const protectedPlant = pads.has(cell) || unit?.plantInLnC?.hasLilyPad ||
+        !(engine.lilyPadColumn?.(lane, col) ?? col >= FIRST_WATER_COL);
+      if (protectedPlant && items.random() >= .1) continue;
       this.drown(items, h, snap, unit, snap.columnIndex, age);
     }
     this.previous = positions;

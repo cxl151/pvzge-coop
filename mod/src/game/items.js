@@ -20,6 +20,7 @@ export const SANDSTORM_STEP_MS = 150;
 export const SANDSTORM_TAIL_SECONDS = 0.85;
 export const MAX_FOG_COLUMNS = 5;
 export const PIRATE_LANDING_WAVE = ['swashbuckler', 'swashbuckler', 'seagull', 'cannon', 'pirate_captain'];
+const SWASHBUCKLER_FALLBACK_COL = 4; // Native lane spawns choose their own landing column.
 export const GOLD_RUSH_DELAY = 8;
 const GOLD_RUSH_FIRST = ['chicken_farmer', 'west_bull'];
 const GOLD_RUSH_SECOND = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
@@ -345,7 +346,9 @@ export class SceneItems {
   async summonInLane(type, lane) {
     if (this.lifetime.signal.aborted) return false;
     try {
-      const result = await this.spawnZombie(type, lane, BACK_LINE);
+      const result = type === 'swashbuckler'
+        ? await this.spawnZombie(type, lane, SWASHBUCKLER_FALLBACK_COL, 'fromlane')
+        : await this.spawnZombie(type, lane, BACK_LINE);
       if (result.ok) return true;
       this.log(`summon ${type} in lane ${lane}: ${result.reason}`);
     } catch (e) { this.log(`summon ${type} in lane ${lane}: ${e.message}`); }

@@ -153,15 +153,15 @@ test('a rift uses native spawn with the original type and retries an unsupported
   const { game, lawn, packets, use } = modern(t);
   lawn.items.random = () => 0;
   const attempts = [];
-  lawn.engine.spawnZombieAt = async (type, lane, col, rift) => {
-    attempts.push([type, lane, col, rift]);
+  lawn.engine.spawnZombieAt = async (type, lane, col, entrance) => {
+    attempts.push([type, lane, col, entrance]);
     if (type === 'mummy') return [];
     return [{ uuid: game.add('zombie', 'mummy', lane, col).id }];
   };
   assert.equal(await use('time_rift'), null);
   game.tick(6);
   await flush();
-  assert.deepEqual(attempts, [['mummy', 0, 4, true], ['mummy_armor1', 0, 4, true]]);
+  assert.deepEqual(attempts, [['mummy', 0, 4, 'rift'], ['mummy_armor1', 0, 4, 'rift']]);
   assert.equal(unpackEntity(packets.find(p => p.k === M.SPAWNED).e).type, 'mummy_armor1');
 });
 

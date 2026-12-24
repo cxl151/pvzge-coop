@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { readTsunamis, SWEEP_SECONDS, TSUNAMI_SECONDS } from '../mod/src/game/beach.js';
+import { createEngine } from '../mod/src/game/engine.js';
+import { buildLevelObjects } from '../mod/src/game/level.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { M, isPlantLife, isZombieLife } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
@@ -35,8 +37,53 @@ test('beach skill ships a square RGBA icon', () => {
   assert.equal(png.readUInt32BE(20), 256);
 });
 
+test('Beach loads native water for both players and keeps lily pads in the plant chooser', () => {
+  for (const role of ['lawn', 'replica']) {
+    const objects = buildLevelObjects(world, role);
+    const { StageModule, Modules } = objects[0].objdata;
+    assert.equal(StageModule, 'RTID(BeachStage@LevelModules)');
+    assert.equal(Modules.filter(ref => ref === 'RTID(Tide@CurrentLevel)').length, 1);
+    assert.ok(Modules.indexOf('RTID(Tide@CurrentLevel)') < Modules.indexOf('RTID(SeedBank@CurrentLevel)'));
+    const tide = objects.find(o => o.aliases?.includes('Tide'));
+    assert.equal(tide.objclass, 'TideProperties');
+    assert.equal(tide.objdata.StartingWaveLocation, 5);
+    const bank = objects.find(o => o.objclass === 'SeedBankProperties').objdata;
+    if (role === 'lawn') {
+      assert.equal(bank.UnlockAll, true);
+      assert.equal(bank.PlantIncludeList, undefined);
+      assert.ok(!bank.PlantExcludeList.includes('lilypad'));
+    } else assert.equal(bank.PlantIncludeList.length, world.zombies.filter(z => z.enabled).length);
+    const other = buildLevelObjects({ ...world, id: 'pirate' }, role);
+    assert.ok(!other[0].objdata.Modules.some(ref => ref.includes('Tide')));
+    assert.ok(!other.some(o => o.objclass === 'TideProperties'));
+  }
+});
+
+test('native lily pad terrain tracks the tide limit, ignoring occupied cells and temporary blocks', async t => {
+  const original = globalThis.System;
+  t.after(() => { globalThis.System = original; });
+  const level = { component: { waveEventsStatisticed: true }, maxTideDistance: 5 };
+  globalThis.System = { get: id => id.endsWith('/levelController.ts') ? { LevelPlay: level } : null };
+  const square = { getLnC: (lane, col) => ({
+    lilyCooling: true, haveTomb: true, isDeepWater: () => col >= 6, shallowwater: lane === 1 && col === 0,
+  }) };
+  const cc = { director: {}, js: { getClassByName: name => name === 'Square' ? square : null } };
+  const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
+  await engine.init();
+  assert.equal(engine.lilyPadColumn(0, 3), false);
+  assert.equal(engine.lilyPadColumn(0, 4), true);
+  assert.equal(engine.lilyPadColumn(1, 0), true);
+  level.maxTideDistance = 1;
+  assert.equal(engine.lilyPadColumn(0, 4), false);
+  assert.equal(engine.lilyPadColumn(0, 6), true);
+  level.component.freeLilyPad = true;
+  assert.equal(engine.lilyPadColumn(0, 0), true);
+});
+
 test('two energy buys one right-to-left sweep of all 45 tiles, including across a paused or long frame', async t => {
   const { game, lawn, packets, cast } = beach(t);
+  let rolls = 0;
+  lawn.items.random = () => { rolls++; return .5; };
   for (let lane = 0; lane < 5; lane++) {
     for (let col = 0; col < 9; col++) game.add('plant', 'wallnut', lane, col, 8000);
     game.add('zombie', 'beach_armor2', lane, 8, 8000);
@@ -62,20 +109,42 @@ test('two energy buys one right-to-left sweep of all 45 tiles, including across 
   const late = game.add('plant', 'peashooter', 3, 0);
   game.tick(1);
   assert.equal(game.find('plant', 'wallnut').length, 20);
+  assert.equal(rolls, 0);
   game.tick(1);
   assert.equal(behind.isAlive(), true);
-  assert.equal(late.isAlive(), false);
-  assert.equal(game.find('plant', 'wallnut').length, 0);
-  assert.equal(lawn.econ.stats.plantsKilled, 46);
+  assert.equal(late.isAlive(), true);
+  assert.equal(rolls, 21);
+  assert.equal(game.find('plant', 'wallnut').length, 20);
+  assert.ok(game.find('plant', 'wallnut').every(p => p.col < 4));
+  assert.equal(lawn.econ.stats.plantsKilled, 25);
   assert.equal(lawn.econ.energy, 0);
   await flush();
   game.interval();
   const deaths = packets.filter(m => m.k === M.REMOVED);
-  assert.equal(deaths.length, 51);
-  assert.equal(new Set(deaths.map(m => m.id)).size, 51);
+  assert.equal(deaths.length, 30);
+  assert.equal(new Set(deaths.map(m => m.id)).size, 30);
   assert.ok(deaths.every(m => m.effect === 'tsunami'));
   game.tick(TSUNAMI_SECONDS - 2.25);
   assert.equal(lawn.items.snapshot().tsunami, undefined);
+});
+
+test('shore and pad protection never stack, eligible bare columns remain lethal, and only actual kills splash', async t => {
+  const game = fakeGame();
+  const { lawn, cast } = beach(t, game, { lilyPadColumn: (_lane, col) => col >= 5 });
+  const a = game.add('plant', 'wallnut', 0, 4);
+  const b = game.add('plant', 'peashooter', 0, 3);
+  const c = game.add('plant', 'sunflower', 1, 5);
+  const d = game.add('plant', 'pumpkin', 2, 3);
+  const pad = game.add('plant', 'lilypad', 2, 3);
+  const rolls = [.09999, .1, .5];
+  lawn.items.random = () => rolls.shift();
+  await cast(1);
+  game.tick(1.5);
+  assert.deepEqual([a, b, c, d, pad].map(p => p.isAlive()), [false, true, false, true, true]);
+  assert.deepEqual(rolls, []);
+  assert.deepEqual(lawn.items.snapshot().tsunami[0].hits, [[1.5, 0, 4, 'plant'], [1.5, 1, 5, 'plant']]);
+  assert.equal(lawn.econ.stats.plantsKilled, 2);
+  assert.equal(lawn.econ.energy, 0);
 });
 
 for (const mode of ['multi-kind query', 'snapshot', 'handle and snapshot']) {
@@ -163,7 +232,7 @@ test('each pad occupant rolls once per wave at contact, including supported laye
 
 test('native water placement and flight tags, neutral tiles and potions survive, failed removals never splash', async t => {
   const game = fakeGame(), natives = new Map();
-  const { lawn, cast } = beach(t, game, { tsunamiTarget: (_, id) => ({ unit: natives.get(id) }) });
+  const { lawn, cast } = beach(t, game, { tsunamiTarget: (_, id) => ({ unit: natives.get(id) }), lilyPadColumn: () => true });
   lawn.items.random = () => assert.fail('independently water-safe plants do not roll');
   game.ctx.plants.getFeature = type => ({ objdata: { TAGS: [type] } });
   for (const tag of ['fly', 'aquatic', 'deepAquatic', 'amphibious', 'aquavine', 'lilypad', 'tanglekelp', 'zombiepotion_speed']) {
@@ -249,6 +318,68 @@ test('a baseline restores the current crest and confirmed splashes on the replic
   assert.deepEqual(readTsunamis([null, { age: -1 }, { age: Infinity }, { age: 0, hits: [
     null, [0, 6, 4, 'plant'], [0, 0, NaN, 'zombie'], [1, 2, 4, 'plant'], [0, 0, 0, 'tomb'],
   ] }], 25), [{ start: 25, hits: [] }]);
+});
+
+test('a reconnect restores the pad before its occupant even in reverse snapshot order, and cancels stale occupants', async t => {
+  const peer = fakeGame();
+  const spawn = peer.ctx.spawns.spawn;
+  let finish;
+  const loading = new Promise(resolve => { finish = resolve; });
+  peer.ctx.spawns.spawn = async request => {
+    if (request.type === 'lilypad') await loading;
+    return spawn(request);
+  };
+  const mirror = new Replica({ ctx: peer.ctx, world, send() {} });
+  mirror.begin();
+  t.after(() => mirror.stop());
+  const snapshot = ents => mirror.onMessage({ k: M.SNAP, baseline: true, ents });
+  const ents = [
+    ['p:1', 'plant', 'wallnut', 2, 4, null, 100],
+    ['p:2', 'plant', 'sunflower', 2, 5, null, 100],
+    ['p:3', 'plant', 'lilypad', 2, 4, null, 100],
+    ['p:4', 'plant', 'lilypad', 2, 5, null, 100],
+    ['p:5', 'plant', 'peashooter', 0, 1, null, 100],
+  ];
+  snapshot(ents);
+  await flush();
+  assert.deepEqual(peer.spawned, ['peashooter']);
+  snapshot(ents.filter(([id]) => id !== 'p:2'));
+  finish();
+  await flush();
+  assert.deepEqual(peer.spawned, ['peashooter', 'lilypad', 'lilypad', 'wallnut']);
+  assert.equal(mirror.pending.size, 0);
+  assert.equal(mirror.loadingPads.size, 0);
+});
+
+test('the CLI lawn can plant on pads in water and a lethal roll leaves a reusable pad', async t => {
+  const game = createBotLawn(world);
+  const { lawn, cast } = beach(t, game);
+  const plant = (type, col) => game.ctx.spawns.spawn({ kind: 'plant', type, at: { laneIndex: 2, columnIndex: col } });
+  assert.equal((await plant('lilypad', 3)).ok, false);
+  assert.equal((await plant('wallnut', 4)).ok, false);
+  const [pad] = (await plant('lilypad', 4)).entities;
+  assert.equal((await plant('lilypad', 4)).ok, false);
+  const [top] = (await plant('wallnut', 4)).entities;
+  lawn.items.random = () => .09;
+  await cast(1);
+  game.step(1.25);
+  assert.equal(top.isAlive(), false);
+  assert.equal(pad.isAlive(), true);
+  assert.equal((await plant('peashooter', 4)).ok, true);
+  assert.equal(lawn.econ.stats.plantsKilled, 1);
+});
+
+test('Beach bot buys a pad before placing a wall-nut in the first water column', async () => {
+  const game = createBotLawn(world);
+  game.ctx.player.setSun(200);
+  const spawn = (kind, type, col) => game.ctx.spawns.spawn({ kind, type, at: { laneIndex: 2, columnIndex: col } });
+  await spawn('plant', 'peashooter', 1);
+  await spawn('zombie', 'beach', 5);
+  game.step(.1); // Plant a sunflower. The walker enters column 4.
+  game.step(.75);
+  const stack = game.ctx.entities.listInCell(2, 4, { kind: 'plant' });
+  assert.deepEqual(stack.map(p => p.codename), ['lilypad', 'wallnut']);
+  assert.equal(game.sun, 75);
 });
 
 test('the CLI lawn can field the full beach roster and simulate the wave', async t => {
