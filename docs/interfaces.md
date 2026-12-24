@@ -199,6 +199,7 @@ type EntityTuple = [
 | `watchSunDrops()`、`mirrorSunDrops()` | 原生草坪返回 `snapshot()` 与 `close()`。副本返回 `sync(frames)`、`tick(dt)` 与 `close()`。从原生 `Droppings` 读层级，通过 `NodePools` 生成和回收阳光。 |
 | `setFogColumns(columns)`、`fogSnapshot()`、`syncFog(tiles)` | 通过 `Square` 读写具有 `PvPSceneFog` 标记的原生迷雾格。 |
 | `watchFogTargets()`、`lightenReplicaFog()` | 前者从普通索敌结果中过滤掉目标所在行第一格有效迷雾及其右侧的僵尸，后者降低僵尸方雾层浓度。成功时返回清理函数。雾层接口不可用时后者返回 `undefined`，副本在下次有雾的快照重试。 |
+| `watchBossFriendlyFire()` | 仅植物端的 `NativeLawn.begin()` 调用。首领落地、冲锋和施放技能时排除同阵营僵尸。声波与风暴按投射物的 `enemyType` 区分敌我，鲨鱼、地火和沙袋触发的陷阱沿用释放时的阵营。安装成功时返回清理函数，对局结束时先于迷雾索敌恢复原生方法。无可用方法时返回 `undefined`。 |
 | `trackReplicaPlant(id)`、`syncPlantAnimation(id, animation, playbackScale)` | 植物副本生成时立即抑制本地攻击。跟踪句柄提供 `speed(rate)` 和 `close()`。动作回放独立于本地攻击抑制。 |
 | `watchProjectiles()`、`mirrorProjectiles()` | 前者采集原生子弹和命中位置，后者用原生骨骼显示并插值，结束时调用 `close()`。 |
 | `watchBattleSounds()`、`mirrorBattleSounds()` | 前者通过 `watchPlant(id)` 监听植物的原生回调，`snapshot(baseline)` 返回混音器实际播放的战斗音效。植物移除时撤销监听，对局结束时调用 `close()`。后者通过 `sync(sounds, at, baseline)` 跟随快照回放，使用本机音量。 |

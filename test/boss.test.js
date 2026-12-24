@@ -153,34 +153,101 @@ test('delayed Dark and Dino fires retain the caster team, ordinary fire is uncha
   assert.equal(ignite(missile.zombieWhiteList).hypnoIncluded, 2);
 });
 
-test('only Lost City sandbag traps spare allies, including delayed lightning and pooled boulders', async t => {
+test('Eighties speaker waves and inherited Sky storms only toss zombies on the targeted side', t => {
   const { classes, find, targets, ally, enemy } = scene();
-  class lostcityZombossSandbag { specialOnGroundHit(trigger) { return trigger(); } }
-  class trapThunderTile { scheduleOnce(callback) { return callback; } }
-  class boulderPrj {
-    specialOnEnable() {}
-    detectEnemy() { return targets(); }
+  // Use distinct enum values to catch hard-coded tests and truthiness checks.
+  const CharacterType = { zombie: 7, plant: 8 };
+  class speakerWave {
+    detectEnemy(force) {
+      for (const z of targets()) z.toss = force;
+    }
   }
-  const rock = new boulderPrj();
-  const PrjFunctions = { async lobOneCabbageOnPos() { return rock; } };
-  Object.assign(classes, { lostcityZombossSandbag, trapThunderTile, boulderPrj, PrjFunctions });
-  t.after(watchBossFriendlyFire(find));
-  const tile = new trapThunderTile(), manager = new classes.GroundFiresManager();
-  const trigger = () => ({
-    strike: tile.scheduleOnce(targets),
-    projectile: PrjFunctions.lobOneCabbageOnPos(),
+  class skyZombossStorm extends speakerWave {}
+  Object.assign(classes, { CharacterType, speakerWave, skyZombossStorm });
+  const original = speakerWave.prototype.detectEnemy;
+  const off = watchBossFriendlyFire(find);
+  t.after(off);
+  for (const Shot of [speakerWave, skyZombossStorm]) {
+    const shot = new Shot();
+    shot.enemyType = CharacterType.plant;
+    shot.detectEnemy(10);
+    assert.equal(ally.toss, undefined);
+    assert.equal(enemy.toss, 10);
+    shot.enemyType = CharacterType.zombie;
+    shot.detectEnemy(20);
+    assert.equal(ally.toss, 20);
+    assert.equal(enemy.toss, 10);
+    delete ally.toss;
+    delete enemy.toss;
+  }
+  assert.deepEqual(targets(), [ally, enemy]);
+  off();
+  assert.equal(speakerWave.prototype.detectEnemy, original);
+});
+
+function lostCity(t) {
+  const { classes, find, targets, ally, enemy } = scene();
+  class Shot { specialOnEnable() {} }
+  class lostcityZombossSandbag extends Shot {
+    specialOnGroundHit(trigger) { return trigger(); }
+  }
+  class trapThunderTile { scheduleOnce(callback) { return callback; } }
+  class boulderPrj extends Shot { detectEnemy() { return targets(); } }
+  const PrjFunctions = { async lobOneCabbageOnPos(shot) { shot.specialOnEnable(); return shot; } };
+  class LostcityZombossMechZombie extends classes.ZombossMechZombie {
+    async _dropSandBag(shot) {
+      // GE awaits the launcher and doesn't return a projectile to its caller.
+      await PrjFunctions.lobOneCabbageOnPos(shot);
+    }
+  }
+  Object.assign(classes, { LostcityZombossMechZombie, lostcityZombossSandbag, trapThunderTile, boulderPrj, PrjFunctions });
+  const off = watchBossFriendlyFire(find);
+  t.after(off);
+  const boss = new LostcityZombossMechZombie(), tile = new trapThunderTile();
+  const manager = new classes.GroundFiresManager();
+  const trigger = (rock = new boulderPrj()) => ({
     fire: manager.registerJalapenoFire({ hypnoIncluded: 2, zombieWhiteList: [] }),
+    strike: tile.scheduleOnce(targets),
+    rock: PrjFunctions.lobOneCabbageOnPos(rock),
   });
-  const hit = new lostcityZombossSandbag().specialOnGroundHit(trigger);
+  return { ally, enemy, targets, boss, Sandbag: lostcityZombossSandbag, trigger, off };
+}
+
+test('only Lost City sandbag traps spare allies, including delayed lightning and pooled boulders', async t => {
+  const { ally, enemy, targets, Sandbag, trigger } = lostCity(t);
+  const hit = new Sandbag().specialOnGroundHit(trigger);
   assert.deepEqual(targets(), [ally, enemy]);
   assert.deepEqual(hit.strike(), [enemy]);
   assert.equal(hit.fire.hypnoIncluded, 1);
-  assert.deepEqual((await hit.projectile).detectEnemy(), [enemy]);
-  rock.specialOnEnable();
-  const neutral = trigger();
+  const rock = await hit.rock;
+  assert.deepEqual(rock.detectEnemy(), [enemy]);
+  const neutral = trigger(rock);
   assert.deepEqual(neutral.strike(), [ally, enemy]);
   assert.equal(neutral.fire.hypnoIncluded, 2);
-  assert.deepEqual((await neutral.projectile).detectEnemy(), [ally, enemy]);
+  assert.deepEqual((await neutral.rock).detectEnemy(), [ally, enemy]);
+});
+
+test('Lost City sandbags keep the caster team across overlapping drops and clear it on reuse', async t => {
+  const { ally, enemy, boss, Sandbag, trigger, off } = lostCity(t);
+  const first = new Sandbag(), second = new Sandbag();
+  boss.hypnotized = true;
+  const pending = boss._dropSandBag(first);
+  boss.hypnotized = false;
+  await Promise.all([pending, boss._dropSandBag(second)]);
+  const regular = second.specialOnGroundHit(trigger);
+  const charmed = first.specialOnGroundHit(trigger);
+  first.specialOnEnable();
+  const reused = first.specialOnGroundHit(trigger);
+  assert.equal(charmed.fire.hypnoIncluded, 0);
+  assert.deepEqual(charmed.strike(), [ally]);
+  assert.deepEqual((await charmed.rock).detectEnemy(), [ally]);
+  for (const hit of [regular, reused]) {
+    assert.equal(hit.fire.hypnoIncluded, 1);
+    assert.deepEqual(hit.strike(), [enemy]);
+    assert.deepEqual((await hit.rock).detectEnemy(), [enemy]);
+  }
+  off();
+  assert.equal(Object.hasOwn(Sandbag.prototype, 'specialOnEnable'), false);
 });
 
 test('authoritative lawn installs boss rules with fog and restores both on exit', async t => {
