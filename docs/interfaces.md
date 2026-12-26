@@ -180,11 +180,12 @@ type EntityTuple = [
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
-| `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启强化，重复施放由场景道具延长计时。`update()` 跟踪机械单位、血量和移动，`end()` 按比例还原血量并撤销加成，`close()` 同时解除眩晕来源监听。 |
+| `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启强化，重复施放由场景道具延长计时。`update()` 跟踪机械单位、血量和移动。`boosted(z)` 返回原生僵尸实例 `z` 当前是否已获得血量加成。`end()` 按比例还原血量并撤销加成，`close()` 同时解除眩晕来源监听。 |
 | `startTurbulence()` | 返回 `update(windy)` 和 `close()`。前者返回眩晕格坐标，`windy` 为假时释放移速加成并停止纳入新植物。后者撤销本次所有临时效果。 |
 | `zombieType(id, lane)` | 读取当前行中僵尸组件的 `Zombie_Type`，供传送门识别首领。 |
 | `teleportZombie(id, fromLane, lane, col)` | 传送门排除首领后，更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
-| `zombieFrame(id, lane, x)`、`trackReplicaZombie(id, lane)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)`、`close(message?)`。 |
+| `zombieFrame(id, lane, x, crisis)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。可选参数 `crisis` 是 `createMechCrisis()` 返回的句柄，用 `crisis.boosted(z)` 采样 `crisisHp`。未传句柄时该字段为 `undefined`。 |
+| `trackReplicaZombie(id, lane)` | 副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)` 和 `close(message?)`。校正血量前调用 `syncCrisisHealth(active)`，根据 `crisisHp` 同步或撤销本体、护甲和僵王阶段阈值的加成。返回 `true` 时须重新读取实体快照。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
 | `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?, direction?)` | 监听烧灼、砸击、黑洞吞噬和武器架弹飞。通过 `normalThrowAway` 捕获白萝卜等覆写 `throwAway` 的植物，只上报武器架触发的弹飞。该接口返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before, direction?)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本按 `direction` 回放 `Plant.throwAway`。吞噬使用 `effect: 'chiHole'`，副本调用 `absorbChiPlant` 回放 `Plant.absorbedByChiHole`。 |
 | `watchRackCollisions()` | 仅在功夫世界植物方安装对 `footballmech.pushPlantLeft` 和 `pushPlantRight` 的拦截。气功和其他左右推拉遇到生效中的武器架时，沿移动方向弹飞该格植物。返回的清理函数在对局结束时恢复两个原生方法。 |

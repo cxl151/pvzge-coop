@@ -229,6 +229,7 @@ test('health and armor retain the damaged fraction on extension, death, pooling 
   lawn.econ.energy = 5;
   await cast();
   assert.match(hud.hudHtml(), /智械危机 · 5 秒/);
+  assert.equal(lawn.items.crisis.boosted(mech), true);
   assert.deepEqual([mech.health, mech.toughness, armor.health, armor.toughness], [600, 1500, 45, 150]);
   game.tick(1.25);
   armor.health -= 15;
@@ -242,12 +243,14 @@ test('health and armor retain the damaged fraction on extension, death, pooling 
   assert.equal(lawn.items.snapshot().mechCrisis.left, 8.75);
   lawn.onMessage({ k: M.PAUSE, paused: false });
   mech.characterOnDisable();
+  assert.equal(lawn.items.crisis.boosted(mech), false);
   assert.deepEqual([mech.health, mech.toughness, armor.health, armor.toughness], [500, 1000, 20, 100]);
   mech.health = mech.toughness;
   imp.health = 0;
   imp.dead = true;
   game.tick(.1);
   assert.deepEqual([mech.health, imp.health], [1500, 0]);
+  assert.equal(lawn.items.crisis.boosted(mech), true);
   mech.health -= 300;
   lawn.stop();
   assert.deepEqual([mech.health, mech.toughness, armor.health, armor.toughness, imp.health], [800, 1000, 20, 100, 0]);

@@ -24,6 +24,10 @@ export function readCrisisEnd(frame, at) {
 export class CrisisHealth {
   active = new Map();
 
+  boosted(unit) {
+    return this.active.has(unit);
+  }
+
   add(part) {
     if (this.active.has(part) || !Number.isFinite(part?.health) || part.health <= 0 ||
         !Number.isFinite(part.toughness) || part.toughness <= 0) return;
@@ -45,6 +49,12 @@ export class CrisisHealth {
     if (state.scaled && part.hitPointHealths === state.scaled) part.hitPointHealths = state.stages;
     // Preserve damage and healing during the buff. Never restore a saved HP value.
     if (part.health > 0) part.health = Math.min(part.toughness, part.health / CRISIS_FACTOR);
+  }
+
+  removeUnit(unit) {
+    if (!this.boosted(unit)) return;
+    this.remove(unit);
+    for (const armor of unit.armors ?? []) this.remove(armor);
   }
 
   sync(units) {
@@ -124,10 +134,7 @@ export function createMechCrisis(Zombie) {
       }
       // Components can leave and re-enter the pool between two clock ticks.
       patch(Zombie.prototype, 'characterOnDisable', disable => function (...args) {
-        if (health.active.has(this)) {
-          health.remove(this);
-          for (const armor of this.armors ?? []) health.remove(armor);
-        }
+        health.removeUnit(this);
         return disable.apply(this, args);
       });
       // GE uses this clock for walking, bite intervals, attack animations and
@@ -197,7 +204,7 @@ export function createMechCrisis(Zombie) {
     }
   }
   return {
-    boosted: z => health.active.has(z),
+    boosted: z => health.boosted(z),
     start() {
       restore ??= boost();
       update();
