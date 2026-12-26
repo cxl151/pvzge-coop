@@ -14,6 +14,7 @@ import { DesertTravel } from './desert.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
+import { NightStorm } from './lostCity.js';
 import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
 
 export const SANDSTORM_MAX = 3;
@@ -80,6 +81,7 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['nightStorm', { use: items => items.startNightStorm() }],
   ['tsunami', { use: items => items.tsunami() }],
   ['octopusParty', { use: items => items.octopusParty.cast() }],
   ['thunder', {
@@ -216,6 +218,8 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
+    this.nightStorm?.restore();
+    this.nightStorm = null;
     this.endWind();
     this.crisisUntil = null;
     try { this.crisis?.close(); }
@@ -232,6 +236,10 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.nightStorm) {
+      this.nightStorm.update(this);
+      if (!this.nightStorm.frame) this.nightStorm = null;
+    }
     for (const wave of this.tsunamis) {
       try { wave.tick(this); }
       catch (e) { this.log('tsunami scan: ' + e.message); }
@@ -247,6 +255,12 @@ export class SceneItems {
       this.goldRushWaves.shift();
       this.summonWave(GOLD_RUSH_SECOND);
     }
+  }
+
+  startNightStorm() {
+    this.nightStorm?.restore();
+    this.nightStorm = new NightStorm(this);
+    return { ok: true };
   }
 
   // The referee owns the falling suns. Resolve only the approved cell,

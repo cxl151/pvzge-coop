@@ -6,6 +6,7 @@ import { cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, 
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
+import { showNightStorm } from './nightStormOverlay.js';
 import { showTsunamis } from './tsunamiOverlay.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
@@ -14,6 +15,7 @@ import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  nightStorm: '电闪雷鸣 · 消耗 2 点能量，植物方的草坪陷入黑夜 6 秒。施放后第 2 秒和第 4 秒各照亮全场 1 秒，僵尸方视野不变。再次施放会重新计时。',
   desertTravel: '沙漠旅行 · 消耗 2 点能量。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
   tsunami: '海啸来袭 · 消耗 2 点能量，五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。普通植物在不能种莲叶的岸上或莲叶上有 10% 概率被冲走，在可种莲叶的列失去莲叶保护则必死。海啸击杀不回能量。',
   octopusParty: '章鱼派对 · 消耗 2 点能量，从海里抛出 4 只章鱼，随机捆住不同格的植物。每只章鱼有 400 点生命，被击破或捆绑满 20 秒后解除。保护伞可以拦截。',
@@ -292,6 +294,16 @@ export class Hud {
     const s = this.state;
     let rects;
     const source = this.match.lawn ?? this.match.replica;
+    const storm = s?.phase === 'running' && s.side === SIDES.PLANT && this.match.lawn?.items?.nightStorm;
+    if (storm || this.nightStormCanvas) {
+      // The native pause dialog sits inside the game canvas. Keep the local
+      // menu clear while the lawn clock (and any native blackout) stays frozen.
+      // The camera already renders solid black when native tint is available.
+      const frame = storm && !storm.restoreLawn && !this.match.lawn.pause?.local && storm.frame;
+      const rect = frame && this.engine.canvas()?.getBoundingClientRect();
+      this.nightStormCanvas = showNightStorm(this.overlay.layers.effects, this.nightStormCanvas,
+        rect, rect && this.rects()?.[0]?.[0], frame);
+    }
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {
       if (balls?.length) rects = this.rects();
@@ -478,6 +490,7 @@ export class Hud {
   }
 
   dispose() {
+    this.nightStormCanvas?.remove();
     this.tsunamiCanvas?.remove();
     this.octopusCanvas?.remove();
     this.desertCanvas?.remove();

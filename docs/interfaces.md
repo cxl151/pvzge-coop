@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.13**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.15**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -61,7 +61,7 @@
 | `moved` | 房主助手 → 两端 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
 | `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway' \| 'tsunami'`、攻击者生命 ID `source`、`position: [lane, boardX]`。海啸传被冲走单位的位置。海啸、黑洞和武器架不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
-| `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
+| `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，天空之城电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
 | `item`（腐朽阳光） | 房主助手 → 对应阵营 | `{handler: "decaySun", id, lane, col}` 让双方播放单格闪光。触地奖励另带 `phase: "land"`，仅发给僵尸方显示「+50 脑子」。 |
 | `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
 | `end` | 房主助手 → 两端 | `winner: 'plant' \| 'zombie', reason, t, stats`。当前原因包括 `timer`、`house`、`surrender`、`left`、`disconnect`。房主助手保留终局，在同一局重连时补发。 |
@@ -176,6 +176,7 @@ type EntityTuple = [
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
 | `spawnZombieAt(type, lane, col, entrance = 'appear')` | 默认使用 `appear` 在指定格生成。`rift` 额外调用 `playTeleportSpawn`。`fromlane` 使用原生行入口，调用 `judgeInLnC()` 刷新实际所在格。缺少行入口时按传入的备用列生成。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
+| `blackoutLawn()`、`playThunderSound()` | 失落之城仅在植物端临时调黑草坪相机的输出精灵，返回恢复原色的函数。无输出精灵时由 HUD 遮挡。雷声调用本机音效接口。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
@@ -243,6 +244,8 @@ type EntityTuple = [
 | `visual(engine, payload, textures, elapsed)` | 播放一次视觉效果。`elapsed` 可选，返回自事件开始经过的对局秒数。返回布尔值或其 Promise，`true` 表示已处理，`false` 交给 HUD。原生效果已经发生时只在副本回放。 |
 | `snapshot(engine)` | 每份快照采样可持续状态，写到 `sceneItems[handler]`。返回 `undefined` 时省略此字段。 |
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
+
+失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，消耗 2 点能量。仅植物方保留施放时间。照明时段为 [2, 3) 秒和 [4, 5) 秒，满 6 秒恢复白昼。再次施放会重新计时，重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
 
 金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。开局 40 秒解锁，消耗 3 点能量。每行生成 `chicken_farmer` 和 `west_bull` 各 1 只，全部失败时退费。施放后第 8 秒每行生成 2 只 `prospector`、1 只 `west_bull_veteran`、1 只 `poncho`。见[西部技能测试](../test/cowboy.test.js)。
 

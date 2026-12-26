@@ -513,6 +513,55 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
+test('Lost City zombie host pays for one storm on the guest lawn and can keep placing zombies', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('lostcity');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.swapSides();
+  await until(() => guest.session.mySide === 'plant', 'side swap');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('lostcity');
+  host.session.confirmWorld();
+  await until(() => guest.match.lawn && host.match.replica, 'Lost City levels');
+  const effects = [];
+  for (const { match } of [host, guest]) {
+    match.engine.blackoutLawn = () => {
+      effects.push(match.state.side + ':dark');
+      return () => effects.push(match.state.side + ':light');
+    };
+    match.engine.playThunderSound = () => effects.push(match.state.side + ':sound');
+  }
+  guest.game.setState({ running: true });
+  await until(() => host.match.replica.running && guest.match.lawn.ready, 'Lost City begin');
+  const { items: [card], zombies: [zombie] } = tables.world('lostcity');
+  assert.equal((await host.match.place(card)).reason, 'energy');
+  guest.game.kill(guest.game.add('plant', 'wallnut', 2, 1).id);
+  guest.game.interval();
+  await until(() => host.match.state.econ.energy === 2, 'energy from a kill');
+  host.match.useItem(card);
+  await until(() => host.match.state.econ.energy === 0, 'storm paid');
+  assert.deepEqual(effects, ['plant:dark']);
+  assert.equal((await host.match.place(zombie, 2, 8)).ok, true);
+  await until(() => { host.game.tick(.2); return host.game.find('zombie').length === 1; }, 'spawn in darkness');
+  for (let i = 0; i < 6; i++) {
+    guest.game.tick(1);
+    guest.game.interval();
+  }
+  assert.deepEqual(effects, [
+    'plant:dark', 'plant:light', 'plant:sound',
+    'plant:dark', 'plant:light', 'plant:sound',
+    'plant:dark', 'plant:light', // Normal daylight returns without another flash.
+  ]);
+  host.match.surrender();
+  await until(() => host.match.state.resultConfirmed, 'Lost City verdict');
+  assert.equal(host.match.state.result.stats.itemsUsed, 1);
+});
+
 test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);

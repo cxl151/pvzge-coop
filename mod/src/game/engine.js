@@ -3,7 +3,7 @@
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
 import { interceptFlatShots, mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
-import { mirrorBattleSounds, watchBattleSounds } from './nativeSounds.js';
+import { mirrorBattleSounds, playThunderSound, watchBattleSounds } from './nativeSounds.js';
 import { createPlantReplica } from './nativePlants.js';
 import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
@@ -80,6 +80,29 @@ export function createEngine(ctx, log = () => {}) {
     return document.getElementById('GameCanvas') || document.querySelector('canvas');
   }
 
+  function lawnSprite(camera) {
+    if (!camera?.targetTexture) return;
+    const matches = sprite => valid(sprite) && sprite.spriteFrame?.texture === camera.targetTexture;
+    const controller = cc.find('LevelController')?.getComponent(findClass('levelController'));
+    if (matches(controller?.LawnRTSprite)) return controller.LawnRTSprite;
+    return cc.director.getScene()?.getComponentsInChildren(cc.Sprite)
+      .find(sprite => matches(sprite) && sprite.node.activeInHierarchy);
+  }
+
+  // Tint only the camera's lawn output, underneath the native cards and menus.
+  // Direct rendering has no such sprite, so the HUD supplies the blackout there.
+  function blackoutLawn() {
+    const sprite = lawnSprite(findClass('UIInGame')?.component?.CameraLawn);
+    if (!sprite?.enabled || !sprite.node?.activeInHierarchy || !cc?.Color) return;
+    const { r, g, b, a } = sprite.color;
+    sprite.color = new cc.Color(0, 0, 0, a);
+    return () => {
+      if (!valid(sprite)) return;
+      const color = sprite.color;
+      if (!color.r && !color.g && !color.b) sprite.color = new cc.Color(r, g, b, color.a);
+    };
+  }
+
   // World <-> client-pixel projection for the lawn camera (same approach as natural-light).
   function projection() {
     if (!cc?.Vec3) return null;
@@ -91,12 +114,7 @@ export function createEngine(ctx, log = () => {}) {
     if (!valid(camera) || !renderCamera || !(renderCamera.width > 0)) return null;
     let spriteTransform = null, outputCamera = renderCamera;
     if (camera.targetTexture) {
-      const controller = cc.find('LevelController')?.getComponent(findClass('levelController'));
-      let sprite = controller?.LawnRTSprite;
-      if (!valid(sprite) || sprite.spriteFrame?.texture !== camera.targetTexture) {
-        sprite = cc.director.getScene()?.getComponentsInChildren(cc.Sprite)
-          .find(item => valid(item) && item.node.activeInHierarchy && item.spriteFrame?.texture === camera.targetTexture);
-      }
+      const sprite = lawnSprite(camera);
       if (!valid(sprite)) return null;
       spriteTransform = sprite.getComponent(cc.UITransform);
       outputCamera = cc.director.root?.batcher2D?.getFirstRenderCamera(sprite.node);
@@ -983,6 +1001,7 @@ export function createEngine(ctx, log = () => {}) {
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
+    blackoutLawn, playThunderSound,
     skyCharges() {
       try { return skyCharges(findClass('Square')); }
       catch (e) { log('sky charge snapshot: ' + e.message); }
