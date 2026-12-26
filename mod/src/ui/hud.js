@@ -20,7 +20,7 @@ const itemHints = {
   decaySun: '腐朽阳光 · 消耗 2 点能量，左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害。未点击的每颗落地时获得 50 脑子。',
   bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
   pirateLanding: '海盗大登陆 · 消耗 2 格火药，无冷却。每行 2 只荡索僵尸荡到半场，最右列出现 1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
-  mechCrisis: `智械危机 · 消耗 2 点能量，己方机械单位（含僵王）的攻速、移速、攻击力和防御力均提高 50%，免疫脉冲黄桃，持续 ${CRISIS_SECONDS} 秒`,
+  mechCrisis: `智械危机 · 消耗 2 点能量，己方机械单位（含僵王）的血量、攻速、移速、攻击力和防御力均提高 50%，免疫脉冲黄桃。每次持续 ${CRISIS_SECONDS} 秒，连用可延长时间`,
   thunder: '电闪雷鸣 · 消耗 1 点能量，随机落雷，向相邻植物传导同极电荷',
   turbulence: '气流紊乱 · 消耗 2 点能量，僵尸移速提高 30% 持续 3 秒。飞行植物和飞天花盆上的植物无法攻击或阻挡，风停 1 秒后恢复',
   goldRush: `金矿热潮 · 每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
@@ -68,6 +68,13 @@ export class Hud {
   get world() { return this.state ? this.tables.world(this.state.world) : null; }
   get isZombie() { return this.state?.side === SIDES.ZOMBIE; }
   get active() { const p = this.state?.phase; return !!p && p !== 'ended'; }
+  get crisisSeconds() {
+    if (this.state?.phase !== 'running') return 0;
+    const { lawn, replica } = this.match;
+    const end = lawn?.items?.crisisUntil ?? replica?.crisisUntil;
+    const now = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
+    return end > now ? Math.ceil(end - now - 1e-8) : 0;
+  }
 
   cards() {
     const w = this.world, lo = this.state?.loadout;
@@ -113,6 +120,7 @@ export class Hud {
   }
 
   update() {
+    this.lastCrisisSeconds = this.crisisSeconds;
     const { hud, hudCards, itemMenu, board } = this.overlay.layers;
     const html = this.active ? this.hudHtml() : '';
     if (html !== this.lastHud) {
@@ -207,10 +215,7 @@ export class Hud {
     }
     const total = w?.rules.match_s || 480;
     const left = econ ? econ.timeLeft : total;
-    const { lawn, replica } = this.match ?? {};
-    const start = lawn?.items?.crisisStart ?? replica?.crisisStart;
-    const now = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
-    const seconds = start == null ? 0 : Math.ceil(CRISIS_SECONDS - Math.max(0, now - start) - 1e-8);
+    const seconds = this.crisisSeconds;
     const crisis = seconds > 0 ? `<div class="crisis">⚙ 智械危机 · ${seconds} 秒</div>` : '';
     const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
     const waiting = !this.isZombie && s.zombieReady === false ? '<div class="hint">等待僵尸方选卡…计时尚未开始</div>' : '';
@@ -245,9 +250,11 @@ export class Hud {
         : `<span class="ic" aria-hidden="true">${esc(c.kind === 'item' ? c.icon : '🧟')}</span>`;
       const cur = c.currency === 'brain' ? '🧠' : (w.resource?.icon || '✨');
       const key = native ? '' : (i < 9 ? i + 1 : '');
+      const duration = c.handler === 'mechCrisis' ? this.crisisSeconds : 0;
       const caption = limit > 0 ? `${Math.ceil(limit)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
       return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(itemHints[c.handler] || c.name)}"${limit > 0 ? ' disabled' : ''}>
         ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${caption}</span>
+        ${duration ? `<span class="crisis-time">${duration} 秒</span>` : ''}
         ${ratio ? `<span class="shade" style="height:${(ratio * 100).toFixed(0)}%"></span>` : ''}
         ${st.locked ? `<span class="lock">🔒 ${esc(st.label)}</span>` : ''}</button>`;
     }).join('');
@@ -279,6 +286,8 @@ export class Hud {
   }
 
   tickBoard() {
+    // Playback can cross a second boundary after the last network change event.
+    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0)) this.update();
     const layer = this.overlay.layers.board;
     const s = this.state;
     let rects;

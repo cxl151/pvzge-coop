@@ -259,7 +259,7 @@ test('Future peers share the mech boost and remaining green suns across a reconn
   await until(() => mirror.running && host.match.lawn.ready, 'Future begin');
   const [card, sun] = tables.world('future').items;
   assert.equal((await guest.match.place(card, null, null)).ok, true);
-  await until(() => { guest.game.tick(.1); return mirror.crisisStart != null; }, 'crisis countdown');
+  await until(() => { guest.game.tick(.1); return mirror.crisisUntil != null; }, 'crisis countdown');
   assert.equal(active, true);
   assert.ok((await guest.match.place(sun, null, null)).ok);
   await until(() => {
@@ -274,21 +274,24 @@ test('Future peers share the mech boost and remaining green suns across a reconn
   assert.ok((await guest.match.detonateSun(id)).ok);
   assert.equal(target.getHealth().current, 800);
   host.game.tick(3.25);
+  assert.ok((await guest.match.place(card, null, null)).ok);
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'Future baseline');
-  assert.ok(Math.abs(mirror.playTime - mirror.crisisStart - 3.25) < 1e-8);
+  assert.ok(Math.abs(mirror.crisisUntil - mirror.playTime - 6.75) < 1e-8);
   assert.equal(casts, 1);
   assert.equal(mirror.decaySuns.size, 3);
   assert.ok(!mirror.decaySuns.has(id));
   assert.equal(target.getHealth().current, 800);
   host.game.tick(1.75);
+  assert.equal(active, true);
+  host.game.tick(5);
   host.game.interval();
-  await until(() => { guest.game.tick(.1); return mirror.crisisStart == null; }, 'boost expiry');
+  await until(() => { guest.game.tick(.1); return mirror.crisisUntil == null; }, 'boost expiry');
   assert.equal(active, false);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Future verdict');
-  assert.equal(host.match.state.result.stats.itemsUsed, 2);
+  assert.equal(host.match.state.result.stats.itemsUsed, 3);
 });
 
 test('Wild West peers keep tumbleweed health and contact history through a reconnect', async t => {

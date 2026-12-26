@@ -9,7 +9,7 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
-import { createMechCrisis } from './future.js';
+import { createMechCrisis, CrisisHealth } from './future.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
@@ -578,7 +578,7 @@ export function createEngine(ctx, log = () => {}) {
     };
   }
 
-  function zombieFrame(id, lane, x) {
+  function zombieFrame(id, lane, x, crisis) {
     const Square = findClass('Square');
     if (!Number.isFinite(x) || !Square?.SquareWidth || !Number.isInteger(lane)) return null;
     const origin = Square.getSquareWorldPosition(lane, 0).x;
@@ -593,6 +593,7 @@ export function createEngine(ctx, log = () => {}) {
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
       potions: z && [z.potionSpeedLevel || 0, z.potionToughnessLevel || 0, !!z.potionInvisible],
       knightHp: knightHelmetHealth(z),
+      crisisHp: crisis?.boosted?.(z),
       elevation: Square.SquareHeight > 0 && Number.isFinite(z?.height) && Number.isFinite(z?.depth)
         ? (z.height - z.depth) / Square.SquareHeight : undefined,
       facing: Number.isFinite(z?.scale) && z.scale !== 0 ? Math.sign(z.scale) : undefined,
@@ -670,6 +671,7 @@ export function createEngine(ctx, log = () => {}) {
     const z = findLaneZombie(Square, lane, id) || characterPool('zombie').find(z => z.uuid === id);
     if (!z?.node?.isValid || !Square.SquareWidth) return null;
     let applyingHealth = false;
+    let crisisHealth;
     const knightHelmet = mirrorKnightHelmet(z, log);
     const spawnDisplay = z.body?.db;
     const frameEvent = cc?.dragonBones?.EventObject?.FRAME_EVENT
@@ -707,6 +709,13 @@ export function createEngine(ctx, log = () => {}) {
     let originalSpeed;
     return {
       syncKnightHelmet: knightHelmet?.sync,
+      syncCrisisHealth(active) {
+        if (active) return (crisisHealth ??= new CrisisHealth()).sync([z]);
+        if (!crisisHealth) return false;
+        crisisHealth.clear();
+        crisisHealth = null;
+        return true;
+      },
       position(boardX, row, motionPose, visual, playbackScale = 1, elevation = visual?.elevation) {
         if (!z.node?.isValid || !z.isAlive()) return;
         const start = Square.getSquareWorldPosition(row, 0);
@@ -780,6 +789,7 @@ export function createEngine(ctx, log = () => {}) {
       },
       close(message) {
         if (animatedDisplay) animatedDisplay.timeScale = Number.isFinite(originalSpeed) ? originalSpeed : 1;
+        crisisHealth?.clear();
         knightHelmet?.close();
         if (detachFrameEvents && z.node?.isValid) spawnDisplay.addEventListener(frameEvent, listener, z);
         for (const [key, owned, value] of originals) {
