@@ -18,8 +18,13 @@ export function drawNightStorm(ctx, frame) {
   ctx.restore();
 }
 
-export function showNightStorm(layer, canvas, rect, first, frame) {
-  if (!frame || !(rect?.width > 0 && rect.height > 0)) {
+export function showNightStorm(layer, canvas, rects, frame) {
+  // gridRects includes two off-board spawn columns. Keep both darkness and
+  // glare inside the playable cells, clear of the seed bank and native tools.
+  const firstCellRect = rects?.[0]?.[0], lastCellRect = rects?.[4]?.[8];
+  const width = lastCellRect?.right - firstCellRect?.left;
+  const height = lastCellRect?.bottom - firstCellRect?.top;
+  if (!frame || !(width > 0 && height > 0)) {
     canvas?.remove();
     return null;
   }
@@ -30,11 +35,7 @@ export function showNightStorm(layer, canvas, rect, first, frame) {
     canvas.setAttribute('aria-hidden', 'true');
     layer.appendChild(canvas);
   }
-  // Feather the edge beside the seed bank, reaching full opacity before
-  // the first column. Leave the pause control in the top right visible.
-  const edge = first ? Math.max(0, first.left - rect.left - (first.right - first.left) * .25) : 0;
-  const mask = `linear-gradient(to right,#0003 ${edge * .53}px,#000 ${edge}px),radial-gradient(ellipse 11% 16% at top right,transparent 25%,#000)`;
-  canvas.style.cssText = `position:fixed;pointer-events:none;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;mask-image:${mask};mask-composite:intersect`;
+  canvas.style.cssText = `position:fixed;pointer-events:none;left:${firstCellRect.left}px;top:${firstCellRect.top}px;width:${width}px;height:${height}px`;
   drawNightStorm(canvas.getContext('2d'), frame);
   return canvas;
 }

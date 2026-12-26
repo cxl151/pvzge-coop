@@ -124,34 +124,155 @@ test('the plant lawn alone goes dark, freezes on pause and reconnect, and plays 
   }
 });
 
-test('recasting restarts one storm and leaving in the dark restores the original lawn tint', async t => {
-  class Color {
-    constructor(r, g, b, a) { Object.assign(this, { r, g, b, a }); }
-  }
-  const original = new Color(219, 247, 255, 230);
-  const camera = { targetTexture: {} };
-  const sprite = { node: { activeInHierarchy: true }, enabled: true, color: original,
-    spriteFrame: { texture: camera.targetTexture } };
-  const cc = { director: {}, Color, js: { getClassByName: () => ({ component: { CameraLawn: camera } }) },
-    find: () => ({ getComponent: () => ({ LawnRTSprite: sprite }) }) };
+test('local pause keeps the DOM blackout on the 45 cells and leaves native controls outside it', async t => {
+  const previous = globalThis.document;
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
+  const fills = [], effects = new Set();
+  const ctx = { save() {}, restore() {}, clearRect() {}, fillRect() { fills.push(this.fillStyle); } };
+  globalThis.document = { createElement: () => ({
+    style: {}, setAttribute() {}, remove() { effects.delete(this); },
+    getContext() { ctx.canvas = this; return ctx; },
+  }) };
+  let left = 210;
+  const gridRects = () => Array.from({ length: 5 }, (_, lane) => Array.from({ length: 11 }, (_, col) => ({
+    left: left + col * 80, right: left + (col + 1) * 80, top: 90 + lane * 96, bottom: 90 + (lane + 1) * 96,
+  })));
+  const engine = { gridRects };
+  const { lawn, cast } = match(t, engine);
+  const hud = Object.assign(Object.create(Hud.prototype), {
+    overlay: { layers: { board: {}, effects: { appendChild: canvas => effects.add(canvas) } } }, engine,
+    match: { state: { phase: 'running', world: world.id, side: 'plant' }, lawn },
+  });
+  lawn.econ.energy = 2;
+  await cast(1);
+  hud.tickBoard();
+  const canvas = hud.nightStormCanvas;
+  assert.ok(effects.has(canvas));
+  assert.match(canvas.style.cssText, /pointer-events:none;left:210px;top:90px;width:720px;height:480px/);
+  assert.equal(fills.at(-1), '#000');
+  lawn.tick({ paused: true, deltaSeconds: 3 });
+  left = 240; // The menu can stay open through a resize.
+  hud.tickBoard();
+  assert.equal(lawn.pause.local, true);
+  assert.equal(lawn.items.nightStorm.frame.age, 0);
+  assert.ok(effects.has(canvas));
+  assert.match(canvas.style.cssText, /left:240px/);
+  assert.deepEqual(fills, ['#000', '#000']);
+  lawn.tick({ paused: false, deltaSeconds: 2 });
+  hud.tickBoard();
+  assert.equal(fills.at(-1), '#d6efff');
+  assert.equal(hud.nightStormCanvas, canvas);
+  lawn.tick({ paused: false, deltaSeconds: 4 });
+  hud.tickBoard();
+  assert.equal(effects.size, 0);
+  assert.equal(hud.nightStormCanvas, null);
+});
+
+class Color {
+  constructor(r, g, b, a) { Object.assign(this, { r, g, b, a }); }
+}
+
+async function renderTargets() {
+  const ui = { CameraLawn: { targetTexture: {} }, CameraCharacter: { targetTexture: {} } };
+  const sprite = (camera, color) => ({ node: { activeInHierarchy: true }, enabled: true, color,
+    spriteFrame: { texture: camera.targetTexture } });
+  const ground = sprite(ui.CameraLawn, new Color(219, 247, 255, 230));
+  const characters = sprite(ui.CameraCharacter, new Color(252, 210, 140, 255));
+  const outputs = { LawnRTSprite: ground, CharacterRTSprite: characters };
+  const cc = { director: {}, Color, js: { getClassByName: () => ({ component: ui }) },
+    find: () => ({ getComponent: () => outputs }) };
   const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
   await engine.init();
+  return { engine, cc, ui, ground, characters, outputs };
+}
+
+test('direct rendering puts darkness below the native HUD and pause menu and cleans up failed mounts', async () => {
+  const { engine, cc, ui } = await renderTargets();
+  ui.CameraLawn.targetTexture = ui.CameraCharacter.targetTexture = null;
+  assert.equal(engine.blackoutLawn(), undefined);
+  const controls = { activeInHierarchy: true, layer: 32, getSiblingIndex: () => 0 };
+  const menu = {}, children = [controls, menu];
+  controls.parent = {
+    getComponent: () => ({ width: 1200, height: 700, anchorX: .5, anchorY: .5 }),
+    insertChild(node, index) { children.splice(index, 0, node); },
+  };
+  cc.find = path => path === 'Canvas/UIInGame' ? controls : null;
+  const mask = { enabledInHierarchy: true, rect(...args) { this.bounds = args; }, fill() {} };
+  cc.Graphics = cc.UITransform = class {};
+  cc.Node = class {
+    addComponent(name) { if (name === 'cc.Graphics') return mask; }
+    destroy() { children.splice(children.indexOf(this), 1); }
+  };
+  const restore = engine.blackoutLawn();
+  assert.equal(children[0].layer, controls.layer);
+  assert.deepEqual(children.slice(1), [controls, menu]);
+  assert.deepEqual(mask.bounds, [-600, -350, 1200, 700]);
+  assert.deepEqual(mask.fillColor, new Color(0, 0, 0, 255));
+  restore();
+  assert.deepEqual(children, [controls, menu]);
+  mask.enabledInHierarchy = false;
+  assert.equal(engine.blackoutLawn(), undefined);
+  assert.deepEqual(children, [controls, menu]);
+});
+
+test('recasting and leaving a dark lawn restore both camera tints and preserve each alpha', async t => {
+  const { engine, ground, characters } = await renderTargets();
+  const originals = [ground.color, characters.color];
   const { game, lawn, cast } = match(t, { blackoutLawn: engine.blackoutLawn });
   lawn.econ.energy = 4;
   await cast(1);
-  assert.deepEqual(sprite.color, new Color(0, 0, 0, 230));
+  assert.deepEqual(ground.color, new Color(0, 0, 0, 230));
+  assert.deepEqual(characters.color, new Color(0, 0, 0, 255));
+  assert.equal(lawn.items.nightStorm.overlayFrame(), null);
   game.tick(2.4);
-  assert.deepEqual(sprite.color, original);
+  assert.deepEqual([ground.color, characters.color], originals);
+  assert.equal(lawn.items.nightStorm.overlayFrame().flash, 1);
   await cast(2);
   assert.equal(lawn.econ.energy, 0);
   assert.equal(lawn.items.nightStorm.frame.age, 0);
   game.tick(5.7);
-  assert.equal(sprite.color.b, 0);
+  assert.deepEqual([ground.color.b, characters.color.b], [0, 0]);
   lawn.stop();
   assert.equal(lawn.items.nightStorm, null);
-  assert.deepEqual(sprite.color, original);
-  camera.targetTexture = null;
+  assert.deepEqual([ground.color, characters.color], originals);
+});
+
+test('incomplete or unwritable render targets fall back without leaving a partial tint', async () => {
+  const { engine, ui, cc, ground, characters, outputs } = await renderTargets();
+  const original = ground.color, tint = characters.color;
+  ui.CameraCharacter.targetTexture = null;
   assert.equal(engine.blackoutLawn(), undefined);
+  ui.CameraCharacter.targetTexture = characters.spriteFrame.texture;
+  delete outputs.CharacterRTSprite;
+  assert.equal(engine.blackoutLawn(), undefined);
+  outputs.CharacterRTSprite = characters;
+  characters.color = null;
+  assert.equal(engine.blackoutLawn(), undefined);
+  characters.color = tint;
+  characters.enabled = false;
+  assert.equal(engine.blackoutLawn(), undefined);
+  characters.enabled = true;
+  assert.equal(ground.color, original);
+  Object.freeze(characters);
+  assert.equal(engine.blackoutLawn(), undefined);
+  assert.deepEqual(ground.color, original);
+  assert.equal(characters.color, tint);
+  delete cc.find;
+  delete cc.director;
+  assert.equal(engine.blackoutLawn(), undefined);
+});
+
+test('camera texture lookup and cleanup tolerate a missing controller or a destroyed sprite', async () => {
+  const { engine, cc, ground, characters } = await renderTargets();
+  delete cc.find;
+  cc.director.getScene = () => ({ getComponentsInChildren: () => [characters, ground] });
+  const restore = engine.blackoutLawn();
+  assert.deepEqual([ground.color.r, characters.color.r], [0, 0]);
+  ground.color = null;
+  characters.color.a = 176;
+  restore();
+  assert.equal(ground.color, null);
+  assert.deepEqual(characters.color, new Color(252, 210, 140, 176));
 });
 
 test('the zombie HUD cannot render a storm, even with a stale plant lawn', () => {

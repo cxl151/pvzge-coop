@@ -296,13 +296,10 @@ export class Hud {
     const source = this.match.lawn ?? this.match.replica;
     const storm = s?.phase === 'running' && s.side === SIDES.PLANT && this.match.lawn?.items?.nightStorm;
     if (storm || this.nightStormCanvas) {
-      // The native pause dialog sits inside the game canvas. Keep the local
-      // menu clear while the lawn clock (and any native blackout) stays frozen.
-      // The camera already renders solid black when native tint is available.
-      const frame = storm && !storm.restoreLawn && !this.match.lawn.pause?.local && storm.frame;
-      const rect = frame && this.engine.canvas()?.getBoundingClientRect();
+      const frame = storm && storm.overlayFrame();
+      if (frame) rects = this.rects();
       this.nightStormCanvas = showNightStorm(this.overlay.layers.effects, this.nightStormCanvas,
-        rect, rect && this.rects()?.[0]?.[0], frame);
+        rects, frame);
     }
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {

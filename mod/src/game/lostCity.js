@@ -33,6 +33,12 @@ export class NightStorm {
     } catch (e) { this.log('night storm: ' + e.message); }
   }
 
+  // Pausing stops the lawn clock. Keep drawing its last frame, including
+  // when the DOM is the only thing hiding the lawn.
+  overlayFrame() {
+    return this.restoreLawn ? null : this.frame;
+  }
+
   restore() {
     try { this.restoreLawn?.(); }
     catch (e) { this.log('night storm cleanup: ' + e.message); }

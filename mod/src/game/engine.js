@@ -80,27 +80,74 @@ export function createEngine(ctx, log = () => {}) {
     return document.getElementById('GameCanvas') || document.querySelector('canvas');
   }
 
-  function lawnSprite(camera) {
+  function cameraSprite(camera, key) {
     if (!camera?.targetTexture) return;
-    const matches = sprite => valid(sprite) && sprite.spriteFrame?.texture === camera.targetTexture;
-    const controller = cc.find('LevelController')?.getComponent(findClass('levelController'));
-    if (matches(controller?.LawnRTSprite)) return controller.LawnRTSprite;
-    return cc.director.getScene()?.getComponentsInChildren(cc.Sprite)
-      .find(sprite => matches(sprite) && sprite.node.activeInHierarchy);
+    const matches = sprite => valid(sprite) && sprite.node?.activeInHierarchy &&
+      sprite.spriteFrame?.texture === camera.targetTexture;
+    const cls = findClass('levelController');
+    const controller = cls && cc?.find?.('LevelController')?.getComponent?.(cls);
+    if (matches(controller?.[key])) return controller[key];
+    return cc?.director?.getScene?.()?.getComponentsInChildren?.(cc.Sprite)?.find(matches);
   }
 
-  // Tint only the camera's lawn output, underneath the native cards and menus.
-  // Direct rendering has no such sprite, so the HUD supplies the blackout there.
-  function blackoutLawn() {
-    const sprite = lawnSprite(findClass('UIInGame')?.component?.CameraLawn);
-    if (!sprite?.enabled || !sprite.node?.activeInHierarchy || !cc?.Color) return;
-    const { r, g, b, a } = sprite.color;
-    sprite.color = new cc.Color(0, 0, 0, a);
-    return () => {
-      if (!valid(sprite)) return;
-      const color = sprite.color;
-      if (!color.r && !color.g && !color.b) sprite.color = new cc.Color(r, g, b, color.a);
+  // LostCityStage normally renders without textures. A mask below the
+  // native HUD keeps even a pause dialog in the middle of the lawn visible.
+  function blackoutBehindHud() {
+    if (!cc?.Graphics || !cc.Node || !cc.UITransform) return;
+    const hud = cc.find?.('Canvas/UIInGame');
+    const parent = hud?.parent;
+    const bounds = parent?.getComponent?.(cc.UITransform);
+    if (!hud?.activeInHierarchy || !(bounds?.width > 0 && bounds.height > 0) ||
+        !Number.isFinite(bounds.anchorX) || !Number.isFinite(bounds.anchorY)) return;
+    const node = new cc.Node('PvpNightStorm');
+    const remove = () => {
+      if (!valid(node)) return;
+      node.active = false;
+      node.destroy();
     };
+    try {
+      node.layer = hud.layer;
+      node.addComponent('cc.UITransform');
+      parent.insertChild(node, hud.getSiblingIndex());
+      const mask = node.addComponent('cc.Graphics');
+      if (!mask?.enabledInHierarchy) { remove(); return; }
+      const { width, height, anchorX, anchorY } = bounds;
+      mask.fillColor = new cc.Color(0, 0, 0, 255);
+      mask.rect(-width * anchorX, -height * anchorY, width, height);
+      mask.fill();
+      return remove;
+    } catch (e) { remove(); throw e; }
+  }
+
+  // Both render textures must be hidden together. Never leave characters
+  // visible over a black board, or keep half a tint if a setter fails.
+  function blackoutLawn() {
+    const ui = findClass('UIInGame')?.component;
+    if (!ui?.CameraLawn || typeof cc?.Color !== 'function') return;
+    const originals = [];
+    const black = c => c?.r === 0 && c.g === 0 && c.b === 0;
+    function restore() {
+      for (const { sprite, r, g, b } of originals) {
+        try {
+          const color = valid(sprite) && sprite.color;
+          if (black(color)) sprite.color = new cc.Color(r, g, b, color.a);
+        } catch (e) { log('restore night storm tint: ' + e.message); }
+      }
+    }
+    try {
+      if (!ui.CameraLawn.targetTexture && !ui.CameraCharacter?.targetTexture) return blackoutBehindHud();
+      const lawn = cameraSprite(ui.CameraLawn, 'LawnRTSprite');
+      const characters = cameraSprite(ui.CameraCharacter, 'CharacterRTSprite');
+      if (!lawn || !characters || lawn === characters) return;
+      for (const sprite of [lawn, characters]) {
+        const color = sprite.color;
+        if (!sprite.enabled || !color || ![color.r, color.g, color.b, color.a].every(Number.isFinite)) return;
+        originals.push({ sprite, r: color.r, g: color.g, b: color.b, a: color.a });
+      }
+      for (const { sprite, a } of originals) sprite.color = new cc.Color(0, 0, 0, a);
+      if (black(lawn.color) && black(characters.color)) return restore;
+    } catch (e) { log('night storm tint: ' + e.message); }
+    restore();
   }
 
   // World <-> client-pixel projection for the lawn camera (same approach as natural-light).
@@ -114,10 +161,10 @@ export function createEngine(ctx, log = () => {}) {
     if (!valid(camera) || !renderCamera || !(renderCamera.width > 0)) return null;
     let spriteTransform = null, outputCamera = renderCamera;
     if (camera.targetTexture) {
-      const sprite = lawnSprite(camera);
+      const sprite = cameraSprite(camera, 'LawnRTSprite');
       if (!valid(sprite)) return null;
-      spriteTransform = sprite.getComponent(cc.UITransform);
-      outputCamera = cc.director.root?.batcher2D?.getFirstRenderCamera(sprite.node);
+      spriteTransform = sprite.getComponent?.(cc.UITransform);
+      outputCamera = cc?.director?.root?.batcher2D?.getFirstRenderCamera?.(sprite.node);
       if (!spriteTransform || !outputCamera || !(outputCamera.width > 0)) return null;
     }
     const project = (x, y) => {

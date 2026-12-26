@@ -176,7 +176,7 @@ type EntityTuple = [
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
 | `spawnZombieAt(type, lane, col, entrance = 'appear')` | 默认使用 `appear` 在指定格生成。`rift` 额外调用 `playTeleportSpawn`。`fromlane` 使用原生行入口，调用 `judgeInLnC()` 刷新实际所在格。缺少行入口时按传入的备用列生成。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
-| `blackoutLawn()`、`playThunderSound()` | 失落之城仅在植物端临时调黑草坪相机的输出精灵，返回恢复原色的函数。无输出精灵时由 HUD 遮挡。雷声调用本机音效接口。 |
+| `blackoutLawn()`、`playThunderSound()` | 失落之城仅在植物端遮黑草坪。直接渲染时将黑幕放在原生界面下方，使用渲染纹理时同时调黑 `LawnRTSprite` 和 `CharacterRTSprite`。成功时返回清理函数。无法挂载黑幕或两层纹理无法同时调黑时返回 `undefined`，由 DOM 遮挡 5 行 9 列的草坪。暂停时保留当前帧。雷声调用本机音效接口。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
