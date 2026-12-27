@@ -17,8 +17,8 @@ const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.ma
 const itemHints = {
   nightStorm: '电闪雷鸣 · 消耗 2 点能量，植物方的草坪陷入黑夜 6 秒。施放后第 2 秒和第 4 秒各照亮全场 1 秒，僵尸方视野不变。再次施放会重新计时。',
   desertTravel: '沙漠旅行 · 消耗 2 点能量。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
-  tsunami: '海啸来袭 · 消耗 2 点能量，五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。普通植物在不能种莲叶的岸上或莲叶上有 10% 概率被冲走，在可种莲叶的列失去莲叶保护则必死。海啸击杀不回能量。',
-  octopusParty: '章鱼派对 · 消耗 2 点能量，从海里抛出 4 只章鱼，随机捆住不同格的植物。每只章鱼有 400 点生命，被击破或捆绑满 20 秒后解除。保护伞可以拦截。',
+  tsunami: '海啸来袭 · 消耗 2 点能量，独立冷却 15 秒。五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。普通植物在不能种莲叶的岸上或莲叶上有 10% 概率被冲走，在可种莲叶的列失去莲叶保护则必死。海啸击杀不回能量。',
+  octopusParty: '章鱼派对 · 消耗 2 点能量，独立冷却 15 秒。从海里抛出 4 只章鱼，随机捆住不同格的植物。每只章鱼有 400 点生命，被击破或捆绑满 20 秒后解除。保护伞可以拦截。',
   decaySun: '腐朽阳光 · 消耗 2 点能量，左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害。未点击的每颗落地时获得 50 脑子。',
   bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
   pirateLanding: '海盗大登陆 · 消耗 2 格火药，无冷却。每行 2 只荡索僵尸荡到半场，最右列出现 1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
@@ -242,6 +242,7 @@ export class Hud {
         ? Math.min(...modern.rifts.map(r => r.left))
         : c.handler === 'portal' && portals?.length === MAX_PORTAL_PAIRS && portals.every(p => p.b)
           ? Math.min(...portals.map(p => p.left)) : 0;
+      const wait = c.handler === 'tsunami' || c.handler === 'octopusParty' ? st.cd : limit;
       const placement = c.handler === 'portal' && slot.remaining ? '放 B 门' : slot?.remaining ? `剩 ${slot.remaining}` : '';
       const ratio = st.cd && c.cooldown > 0 ? Math.min(1, st.cd / c.cooldown) : 0;
       const cls = ['zcard', c.kind === 'item' ? 'item' : '', this.selected?.id === c.id ? 'sel' : '', (slot ? !slot.usable : st.poor) ? 'poor' : ''].join(' ');
@@ -253,8 +254,8 @@ export class Hud {
       const cur = c.currency === 'brain' ? '🧠' : (w.resource?.icon || '✨');
       const key = native ? '' : (i < 9 ? i + 1 : '');
       const duration = c.handler === 'mechCrisis' ? this.crisisSeconds : 0;
-      const caption = limit > 0 ? `${Math.ceil(limit)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
-      return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(itemHints[c.handler] || c.name)}"${limit > 0 ? ' disabled' : ''}>
+      const caption = wait > 0 ? `${Math.ceil(wait)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
+      return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(itemHints[c.handler] || c.name)}"${wait > 0 ? ' disabled' : ''}>
         ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${caption}</span>
         ${duration ? `<span class="crisis-time">${duration} 秒</span>` : ''}
         ${ratio ? `<span class="shade" style="height:${(ratio * 100).toFixed(0)}%"></span>` : ''}

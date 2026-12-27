@@ -14,9 +14,9 @@ import { LocalMatch } from './localMatch.js';
 const world = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([key, file]) =>
   [key, fs.readFileSync(new URL('../mod/' + file, import.meta.url), 'utf8')]))).world('beach');
 
-function beach(t, game = fakeGame(), engine = game.engine || {}) {
+function beach(t, game = fakeGame(), engine = game.engine || {}, { testMode = false } = {}) {
   const packets = [], errors = [];
-  const lawn = new LocalMatch({ world, ctx: game.ctx, engine, loadout: { zombies: ['beach', 'beach_snorkel'] },
+  const lawn = new LocalMatch({ world, ctx: game.ctx, engine, testMode, loadout: { zombies: ['beach', 'beach_snorkel'] },
     send: msg => packets.push(structuredClone(msg)), log: message => errors.push(message) });
   lawn.begin();
   t.after(() => { lawn.stop(); assert.deepEqual(errors, []); });
@@ -90,7 +90,7 @@ test('two energy buys one right-to-left sweep of all 45 tiles, including across 
   }
   assert.equal(await cast(1), null);
   assert.equal(await cast(1), null);
-  assert.equal(await cast(2), 'energy');
+  assert.equal(await cast(2), 'cooldown');
   assert.equal(lawn.econ.energy, 0);
   assert.equal(lawn.econ.stats.itemsUsed, 1);
   assert.deepEqual(lawn.items.snapshot().tsunami, [{ age: 0, hits: [] }]);
@@ -201,7 +201,7 @@ test('deep water traits, native flags and spawn aliases protect divers, giants a
 
 test('each pad occupant rolls once per wave at contact, including supported layers before the pad in the pool', async t => {
   const game = fakeGame(), natives = new Map();
-  const { lawn, cast } = beach(t, game, { tsunamiTarget: (_, id) => ({ unit: natives.get(id) }) });
+  const { lawn, cast } = beach(t, game, { tsunamiTarget: (_, id) => ({ unit: natives.get(id) }) }, { testMode: true });
   const a = game.add('plant', 'peashooter', 0, 4);
   const b = game.add('plant', 'pumpkin', 0, 4);
   const c = game.add('plant', 'sunflower', 1, 4);
@@ -211,10 +211,9 @@ test('each pad occupant rolls once per wave at contact, including supported laye
   lawn.items.random = () => rolls.shift();
   const original = game.ctx.entities.list;
   game.ctx.entities.list = q => original(q).flatMap(h => [h, h]);
-  lawn.econ.addEnergy(2);
-  await cast(1);
+  assert.equal(await cast(1), null);
   game.tick(.5);
-  await cast(2);
+  assert.equal(await cast(2), null);
   game.tick(.75);
   assert.equal(a.isAlive(), false);
   assert.equal(b.isAlive(), true);

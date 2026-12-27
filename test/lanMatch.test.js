@@ -383,6 +383,8 @@ test('Beach peers resume a wave after reconnect and roll once for each pad occup
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'Beach baseline');
+  assert.ok(guest.match.state.econ.cd.tsunami > 0);
+  assert.equal(guest.match.state.econ.cd.octopus_party, undefined);
   assert.ok(Math.abs(mirror.playTime - mirror.tsunamis[0].start - .6) < 1e-8);
   assert.deepEqual(mirror.tsunamis[0].hits, [[.6, 1, 8, 'zombie']]);
   assert.equal(rolls, 1);

@@ -33,8 +33,8 @@ future,mech_crisis,智械危机,⚙️,2,0,0,none,0,mechCrisis,,,1,assets/future
 future,decay_sun,腐朽阳光,🟢,2,0,0,none,0,decaySun,,,2,assets/future/decay_sun.png
 dark,fog,迷雾,🌫️,1,0,0,none,0,fog,,,1,assets/dark/fog.png
 dark,potions,僵尸药水,🧪,1,15,0,cell,0,potion,,,2,assets/dark/potions.png,3
-beach,tsunami,海啸来袭,🌊,2,0,0,none,0,tsunami,,,1,assets/beach/tsunami.png
-beach,octopus_party,章鱼派对,🐙,2,0,0,none,0,octopusParty,,,2,assets/beach/octopus_party.png
+beach,tsunami,海啸来袭,🌊,2,15,0,none,0,tsunami,,,1,assets/beach/tsunami.png
+beach,octopus_party,章鱼派对,🐙,2,15,0,none,0,octopusParty,,,2,assets/beach/octopus_party.png
 sky,thunder,电闪雷鸣,⛈️,1,0,0,none,0,thunder,,3,1,assets/sky/thunder.png
 sky,turbulence,气流紊乱,🌪️,2,0,0,none,0,turbulence,,,2,assets/sky/turbulence.png
 dino,dinosaur,召唤恐龙,🦖,1,20,30,lane,0,dino,,,1,assets/dino/dinosaur.png,1,1

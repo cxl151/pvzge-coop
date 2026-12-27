@@ -1,6 +1,6 @@
 # PvZGE PvP 架构文档
 
-适用于模组 **0.6.15**。模组清单声明的 PvZ Gardendless 版本为 **0.16.27**。字段、示例报文与适配器签名见 [接口文档](interfaces.md)，实机验证记录见 [SUMMARY.md](../SUMMARY.md)。
+适用于模组 **0.6.16**。模组清单声明的 PvZ Gardendless 版本为 **0.16.27**。字段、示例报文与适配器签名见 [接口文档](interfaces.md)，实机验证记录见 [SUMMARY.md](../SUMMARY.md)。
 
 ## 1. 运行结构与权威归属
 

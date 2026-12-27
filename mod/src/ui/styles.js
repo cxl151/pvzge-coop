@@ -130,7 +130,7 @@ input { font: inherit; }
   background: #063245; color: #b4fcff; border: 1px solid #67e9ff; border-radius: 6px;
   font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .zcard:disabled { cursor: default; }
-.zcard:disabled .cs { padding: 0 8px; border-radius: 7px; background: #251b33; color: #ffdc6e; }
+.zcard:disabled .cs { z-index: 1; padding: 0 8px; border-radius: 7px; background: #251b33; color: #ffdc6e; }
 .icon-gates, .icon-rift { position: relative; width: 42px; height: 34px; flex: none; }
 .icon-gates::before, .icon-gates::after, .icon-rift::before { content: ""; position: absolute; inset: 3px 21px 2px 2px;
   border-radius: 50%; transform: skewX(-10deg); border: 2px solid #a5ffff; background: #0d3665;

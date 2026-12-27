@@ -51,8 +51,8 @@ test('tables: shipped CSVs load without warnings', () => {
   ]);
   assert.equal(t.world('beach').resource.name, '能量');
   assert.deepEqual(t.world('beach').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['tsunami', 'tsunami', 'none', 2, 0, 0],
-    ['octopus_party', 'octopusParty', 'none', 2, 0, 0],
+    ['tsunami', 'tsunami', 'none', 2, 0, 15],
+    ['octopus_party', 'octopusParty', 'none', 2, 0, 15],
   ]);
   assert.equal(t.world('future').resource.name, '能量');
   assert.deepEqual(t.world('future').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
