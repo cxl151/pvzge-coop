@@ -515,7 +515,7 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
-test('Lost City zombie host pays for one storm on the guest lawn and can keep placing zombies', async t => {
+test('Lost City zombie host can place zombies in darkness and sees the same four drops as the guest', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('lostcity');
@@ -540,7 +540,7 @@ test('Lost City zombie host pays for one storm on the guest lawn and can keep pl
   }
   guest.game.setState({ running: true });
   await until(() => host.match.replica.running && guest.match.lawn.ready, 'Lost City begin');
-  const { items: [card], zombies: [zombie] } = tables.world('lostcity');
+  const { items: [card, airdrop], zombies: [zombie] } = tables.world('lostcity');
   assert.equal((await host.match.place(card)).reason, 'energy');
   guest.game.kill(guest.game.add('plant', 'wallnut', 2, 1).id);
   guest.game.interval();
@@ -559,9 +559,26 @@ test('Lost City zombie host pays for one storm on the guest lawn and can keep pl
     'plant:dark', 'plant:light', 'plant:sound',
     'plant:dark', 'plant:light', // Normal daylight returns without another flash.
   ]);
+  guest.game.kill(guest.game.add('plant', 'wallnut', 1, 1).id);
+  guest.game.interval();
+  await until(() => host.match.state.econ.energy === 1, 'one energy for the flight');
+  assert.equal((await host.match.place(airdrop)).ok, true);
+  const mirror = host.match.replica;
+  await until(() => { host.game.tick(.1); return mirror.flights?.length === 1; }, 'mirrored plane');
+  const cells = drops => drops.map(({ lane, col }) => [lane, col]).sort();
+  const planned = cells(guest.match.lawn.items.airdrop.flights[0].drops);
+  assert.deepEqual(cells(mirror.flights[0].drops), planned);
+  assert.equal(host.match.state.econ.energy, 0);
+  guest.game.tick(3.5);
+  await until(() => { host.game.tick(.1); return host.game.find('zombie').length === 5; }, 'four landings');
+  guest.game.interval();
+  await until(() => { host.game.tick(.1); return !mirror.flights.length; }, 'plane gone');
+  for (const game of [host.game, guest.game]) {
+    assert.deepEqual(cells(game.find('zombie', 'lostcity').filter(z => z.col < 8)), planned);
+  }
   host.match.surrender();
   await until(() => host.match.state.resultConfirmed, 'Lost City verdict');
-  assert.equal(host.match.state.result.stats.itemsUsed, 1);
+  assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
 test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {

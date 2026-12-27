@@ -10,6 +10,7 @@ import { readTsunamis } from './beach.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
 import { readCrisisEnd } from './future.js';
+import { readFlights } from './rainforestDrop.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 import { RACK_TYPES } from './kongfu.js';
 
@@ -40,6 +41,7 @@ export class Replica {
     this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
+    this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
@@ -108,6 +110,7 @@ export class Replica {
     this.tsunamis = [];
     this.loadingPads?.clear();
     this.octopusShots = [];
+    this.flights = [];
     this.tumbleweeds = [];
     this.crisisUntil = null;
     this.decaySuns?.clear();
@@ -479,6 +482,7 @@ export class Replica {
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
     if (this.hasOctopusParty) this.octopusShots = readOctopusParty(msg.sceneItems?.octopusParty, msg.at);
+    if (this.hasAirdrop) this.flights = readFlights(msg.sceneItems?.rainforestDrop, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasThunder) {

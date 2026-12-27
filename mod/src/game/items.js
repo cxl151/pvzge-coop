@@ -15,6 +15,7 @@ import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
 import { NightStorm } from './lostCity.js';
+import { RainforestDrop } from './rainforestDrop.js';
 import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
 
 export const SANDSTORM_MAX = 3;
@@ -82,6 +83,7 @@ export function fogColumnCount(tiles) {
 
 const EFFECTS = new Map([
   ['nightStorm', { use: items => items.startNightStorm() }],
+  ['rainforestDrop', { use: (items, card) => items.airdrop.cast(card.type) }],
   ['tsunami', { use: items => items.tsunami() }],
   ['octopusParty', { use: items => items.octopusParty.cast() }],
   ['thunder', {
@@ -182,6 +184,7 @@ export class SceneItems {
     this.cannonImpact = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
     if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
+    if (this.handlers.has('rainforestDrop')) this.airdrop = new RainforestDrop(this);
     if (this.handlers.has('mechCrisis')) {
       try { this.crisis = engine?.createMechCrisis?.(); }
       catch (e) { this.log('mech crisis init: ' + e.message); }
@@ -197,6 +200,7 @@ export class SceneItems {
     const scene = {};
     if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
     if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
+    if (this.airdrop?.flights.length) scene.rainforestDrop = this.airdrop.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
@@ -220,6 +224,7 @@ export class SceneItems {
     this.lifetime.abort();
     this.nightStorm?.restore();
     this.nightStorm = null;
+    if (this.airdrop) this.airdrop.flights.length = 0;
     this.endWind();
     this.crisisUntil = null;
     try { this.crisis?.close(); }
@@ -236,6 +241,7 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.airdrop?.flights.length) this.airdrop.tick();
     if (this.nightStorm) {
       this.nightStorm.update(this);
       if (!this.nightStorm.frame) this.nightStorm = null;

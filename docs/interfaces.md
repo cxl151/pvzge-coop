@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.16**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.17**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -126,6 +126,7 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |

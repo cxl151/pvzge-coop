@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { nightStormFrame } from '../mod/src/game/lostCity.js';
+import { FLIGHT_SECONDS, pickDropCells, planFlight, readFlights } from '../mod/src/game/rainforestDrop.js';
 import { Hud } from '../mod/src/ui/hud.js';
 import { drawNightStorm } from '../mod/src/ui/nightStormOverlay.js';
 import { M } from '../shared/protocol.js';
@@ -13,7 +14,7 @@ import { LocalMatch } from './localMatch.js';
 const tables = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([key, file]) =>
   [key, fs.readFileSync(new URL('../mod/' + file, import.meta.url), 'utf8')])));
 const world = tables.world('lostcity');
-const [card] = world.items;
+const [card, airdrop] = world.items;
 
 function match(t, engine) {
   const game = fakeGame(), packets = [];
@@ -21,15 +22,15 @@ function match(t, engine) {
     send: msg => packets.push(msg) });
   lawn.begin();
   t.after(() => lawn.stop());
-  async function cast(seq) {
-    await lawn.onCommand({ id: card.id, seq });
+  async function cast(seq, item = card) {
+    await lawn.onCommand({ id: item.id, seq });
     assert.equal(packets.at(-1).k, M.ACK);
     return packets.at(-1).reason;
   }
   return { game, packets, lawn, cast };
 }
 
-test('Lost City shows the two-energy storm card with its own transparent icon', () => {
+test('Lost City shows both skills with their own transparent icons and energy costs', () => {
   assert.equal(world.rules.night, 0);
   assert.equal(card.name, '电闪雷鸣');
   assert.notEqual(card.id, tables.world('sky').items[0].id);
@@ -39,12 +40,118 @@ test('Lost City shows the two-energy storm card with its own transparent icon', 
   assert.equal(png.readUInt32BE(16), 256);
   assert.equal(png.readUInt32BE(20), 256);
   const hud = Object.assign(Object.create(Hud.prototype), { tables, match: {
-    state: { world: world.id, side: 'zombie', nativeCards: true, loadout: { items: [card.id], zombies: [] } },
+    state: { world: world.id, side: 'zombie', nativeCards: true, loadout: { items: [card.id, airdrop.id], zombies: [] } },
   } });
   const bar = hud.barHtml({ energy: 2, t: 0 });
   assert.match(bar, /电闪雷鸣 · 消耗 2 点能量/);
   assert.match(bar, /第 2 秒和第 4 秒各照亮全场 1 秒/);
   assert.match(bar, /⚡2/);
+  assert.match(bar, /雨林空降 · 消耗 1 点能量/);
+  assert.match(bar, /⚡1/);
+  const plane = fs.readFileSync(new URL('../mod/' + airdrop.texture, import.meta.url));
+  assert.equal(plane[25], 6);
+});
+
+test('one energy sends an expedition to four distinct interior cells, even on a fully planted lawn', async t => {
+  const { game, packets, lawn, cast } = match(t, {});
+  for (let row = 0; row < 5; row++) for (let col = 0; col < 9; col++) game.add('plant', 'wallnut', row, col);
+  const brains = lawn.econ.brains;
+  assert.equal(await cast(1, airdrop), null);
+  const [flight] = lawn.items.airdrop.flights;
+  const cells = flight.drops.map(d => [d.lane, d.col]);
+  assert.equal(new Set(cells.map(String)).size, 4);
+  assert.ok(cells.every(([lane, col]) => lane >= 0 && lane < 5 && col >= 2 && col <= 5));
+  assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.econ.brains, brains);
+  assert.deepEqual(packets.findLast(p => p.k === M.SNAP).sceneItems.rainforestDrop, [{ age: 0, cells }]);
+  assert.equal(await cast(1, airdrop), null);
+  assert.equal(await cast(2, airdrop), 'energy');
+  assert.equal(lawn.items.airdrop.flights.length, 1);
+  game.tick(1.5);
+  assert.equal(game.find('zombie').length, 0);
+  lawn.onMessage({ k: M.PAUSE, paused: true });
+  game.tick(5);
+  lawn.onMessage({ k: M.PAUSE, paused: false });
+  lawn.onMessage({ k: M.RESYNC });
+  const snap = packets.findLast(p => p.k === M.SNAP);
+  const [replay] = readFlights(snap.sceneItems.rainforestDrop, snap.at);
+  assert.equal(snap.at - replay.start, 1.5);
+  assert.deepEqual(replay.drops, flight.drops);
+  game.tick(2);
+  game.tick(.2);
+  await new Promise(resolve => setImmediate(resolve));
+  const landed = game.find('zombie', 'lostcity').map(z => [z.lane, z.col]);
+  assert.deepEqual(landed.sort(), cells.sort());
+  assert.equal(game.find('plant').length, 45);
+  assert.equal(packets.filter(p => p.k === M.SPAWNED && p.e[1] === 'zombie').length, 4);
+  assert.equal(lawn.econ.stats.itemsUsed, 1);
+  assert.deepEqual(lawn.items.snapshot(), {});
+});
+
+test('multiple flights share the storm clock and cancel any remaining drops on exit', async t => {
+  const spawned = [];
+  const { lawn, cast, game } = match(t, {
+    spawnZombieAt(type, lane, col) { spawned.push([type, lane, col]); return null; },
+  });
+  lawn.econ.energy = 5;
+  await cast(1);
+  await cast(2, airdrop);
+  await cast(3, airdrop);
+  assert.equal(lawn.items.airdrop.flights.length, 2);
+  assert.equal(lawn.econ.energy, 1);
+  lawn.pause.setDisconnected(true);
+  game.tick(8);
+  lawn.pause.setDisconnected(false);
+  assert.deepEqual(spawned, []);
+  game.tick(3);
+  assert.equal(lawn.items.nightStorm.frame.flash, 0);
+  assert.equal(spawned.length, 8);
+  await cast(4, airdrop);
+  lawn.stop();
+  game.tick(5);
+  assert.equal(lawn.items.airdrop.flights.length, 0);
+  assert.equal(spawned.length, 8);
+});
+
+test('failed capability check refunds the energy and a fresh command can retry', async t => {
+  const engine = { supportsZombie: () => false };
+  const { cast, lawn } = match(t, engine);
+  assert.equal(await cast(1, airdrop), 'unsupported');
+  assert.equal(lawn.econ.energy, 1);
+  assert.equal(lawn.items.airdrop.flights.length, 0);
+  engine.supportsZombie = type => type === 'lostcity';
+  assert.equal(await cast(2, airdrop), null);
+});
+
+test('native darkness removes an active plane and all its landing markers from the plant HUD', async t => {
+  const engine = { blackoutLawn: () => () => {}, gridRects: () => assert.fail('no visible flight') };
+  const { lawn, game, cast } = match(t, engine);
+  lawn.econ.energy = 3;
+  await cast(1, airdrop);
+  game.tick(1.2);
+  await cast(2);
+  let removed = false;
+  const hud = Object.assign(Object.create(Hud.prototype), {
+    overlay: { layers: { board: {}, effects: {} } }, engine,
+    match: { state: { phase: 'running', world: world.id, side: 'plant' }, lawn },
+    airdropCanvas: { remove() { removed = true; } },
+  });
+  hud.tickBoard();
+  assert.ok(removed);
+  assert.equal(hud.airdropCanvas, null);
+  assert.equal(lawn.items.airdrop.flights.length, 1);
+});
+
+test('airdrop snapshots cannot invent duplicate or off-board targets, or revive old flights', () => {
+  const cells = pickDropCells(() => 0);
+  assert.deepEqual(cells, [[0, 2], [0, 3], [0, 4], [0, 5]]);
+  const valid = { cells, age: .25 };
+  const bad = [null, { cells, age: NaN }, { cells, age: FLIGHT_SECONDS }, { age: 0, cells: cells.slice(1) }];
+  for (const cell of [null, [0, 2], [4, 1], [0, 6], [2, 2.5], [-1, 4], [5, 4]]) {
+    bad.push({ cells: [...cells.slice(0, 3), cell], age: 1 });
+  }
+  assert.deepEqual(readFlights([...bad, valid], 10), [planFlight(9.75, cells)]);
+  assert.deepEqual(readFlights([valid], NaN), []);
 });
 
 test('two one-second windows at 2s and 4s leave the final second dark', () => {
