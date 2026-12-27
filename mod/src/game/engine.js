@@ -87,18 +87,29 @@ export function createEngine(ctx, log = () => {}) {
     const cls = findClass('levelController');
     const controller = cls && cc?.find?.('LevelController')?.getComponent?.(cls);
     if (matches(controller?.[key])) return controller[key];
+    if (!cc?.Sprite) return;
     return cc?.director?.getScene?.()?.getComponentsInChildren?.(cc.Sprite)?.find(matches);
   }
 
-  // LostCityStage normally renders without textures. A mask below the
-  // native HUD keeps even a pause dialog in the middle of the lawn visible.
-  function blackoutBehindHud() {
-    if (!cc?.Graphics || !cc.Node || !cc.UITransform) return;
-    const hud = cc.find?.('Canvas/UIInGame');
-    const parent = hud?.parent;
-    const bounds = parent?.getComponent?.(cc.UITransform);
-    if (!hud?.activeInHierarchy || !(bounds?.width > 0 && bounds.height > 0) ||
-        !Number.isFinite(bounds.anchorX) || !Number.isFinite(bounds.anchorY)) return;
+  // CameraUILower draws before the characters in the default card layout.
+  // Draw first on the upper UI camera, after the characters but before menus.
+  function blackoutBehindHud(ui) {
+    if (!cc?.Graphics || !cc.Node || !cc.UITransform || !cc.Vec3 || ui.uiHidden) return;
+    const upper = cc.find?.('Canvas/UIInGameUpper');
+    const parent = upper?.parent;
+    const transform = parent?.getComponent?.(cc.UITransform);
+    const camera = ui.CameraUIUpper;
+    const square = findClass('Square');
+    if (!upper?.activeInHierarchy || !transform?.convertToNodeSpaceAR || !camera?.screenToWorld ||
+        !ui.CameraLawn.worldToScreen || !square?.getSquareWorldPosition) return;
+
+    // Project only the two extreme tiles. The lawn and Canvas need not
+    // share an origin, scale or camera, even when both draw to the screen.
+    function corner(lane, col, x, y) {
+      const p = square.getSquareWorldPosition(lane, col, x, y);
+      const screen = ui.CameraLawn.worldToScreen(new cc.Vec3(p.x, p.y, 0));
+      return transform.convertToNodeSpaceAR(camera.screenToWorld(screen));
+    }
     const node = new cc.Node('PvpNightStorm');
     const remove = () => {
       if (!valid(node)) return;
@@ -106,15 +117,32 @@ export function createEngine(ctx, log = () => {}) {
       node.destroy();
     };
     try {
-      node.layer = hud.layer;
+      node.layer = upper.layer;
       node.addComponent('cc.UITransform');
-      parent.insertChild(node, hud.getSiblingIndex());
+      parent.insertChild(node, 0);
       const mask = node.addComponent('cc.Graphics');
-      if (!mask?.enabledInHierarchy) { remove(); return; }
-      const { width, height, anchorX, anchorY } = bounds;
-      mask.fillColor = new cc.Color(0, 0, 0, 255);
-      mask.rect(-width * anchorX, -height * anchorY, width, height);
-      mask.fill();
+      let bounds;
+      // HUD frames keep running while the lawn clock is paused. Recheck
+      // hideUI and the projection there, only rebuilding changed geometry.
+      remove.refresh = () => {
+        if (!valid(node) || !mask?.enabledInHierarchy || ui.uiHidden || !upper.activeInHierarchy ||
+            camera.enabledInHierarchy === false || camera.enabled === false ||
+            !(camera.visibility & node.layer)) return false;
+        const a = corner(0, 0, 0, 1), b = corner(0, 0, 1, 0);
+        const c = corner(LANES - 1, COLS - 1, 0, 1), d = corner(LANES - 1, COLS - 1, 1, 0);
+        const left = Math.min(a.x, b.x), bottom = Math.min(c.y, d.y);
+        const width = Math.max(c.x, d.x) - left, height = Math.max(a.y, b.y) - bottom;
+        const next = [left, bottom, width, height];
+        if (!next.every(Number.isFinite) || width <= 0 || height <= 0) return false;
+        if (bounds && next.every((value, i) => value === bounds[i])) return true;
+        if (bounds) mask.clear();
+        mask.fillColor = new cc.Color(0, 0, 0, 255);
+        mask.rect(...next);
+        mask.fill();
+        bounds = next;
+        return true;
+      };
+      if (!remove.refresh()) { remove(); return; }
       return remove;
     } catch (e) { remove(); throw e; }
   }
@@ -135,7 +163,7 @@ export function createEngine(ctx, log = () => {}) {
       }
     }
     try {
-      if (!ui.CameraLawn.targetTexture && !ui.CameraCharacter?.targetTexture) return blackoutBehindHud();
+      if (!ui.CameraLawn.targetTexture && !ui.CameraCharacter?.targetTexture) return blackoutBehindHud(ui);
       const lawn = cameraSprite(ui.CameraLawn, 'LawnRTSprite');
       const characters = cameraSprite(ui.CameraCharacter, 'CharacterRTSprite');
       if (!lawn || !characters || lawn === characters) return;

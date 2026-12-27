@@ -36,7 +36,13 @@ export class NightStorm {
   // Pausing stops the lawn clock. Keep drawing its last frame, including
   // when the DOM is the only thing hiding the lawn.
   overlayFrame() {
-    return this.restoreLawn ? null : this.frame;
+    if (!this.restoreLawn) return this.frame;
+    try {
+      // The upper camera can be hidden and shown again while time is frozen.
+      return this.restoreLawn.refresh?.() === false ? this.frame : null;
+    } catch (e) { this.log('night storm projection: ' + e.message); }
+    this.restore();
+    return this.frame;
   }
 
   restore() {

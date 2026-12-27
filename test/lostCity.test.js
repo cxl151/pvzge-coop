@@ -179,40 +179,92 @@ async function renderTargets() {
   const ground = sprite(ui.CameraLawn, new Color(219, 247, 255, 230));
   const characters = sprite(ui.CameraCharacter, new Color(252, 210, 140, 255));
   const outputs = { LawnRTSprite: ground, CharacterRTSprite: characters };
-  const cc = { director: {}, Color, js: { getClassByName: () => ({ component: ui }) },
+  const cc = { director: {}, Color, Sprite: class {}, js: { getClassByName: () => ({ component: ui }) },
     find: () => ({ getComponent: () => outputs }) };
   const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
   await engine.init();
   return { engine, cc, ui, ground, characters, outputs };
 }
 
-test('direct rendering puts darkness below the native HUD and pause menu and cleans up failed mounts', async () => {
+async function directLawn() {
   const { engine, cc, ui } = await renderTargets();
   ui.CameraLawn.targetTexture = ui.CameraCharacter.targetTexture = null;
-  assert.equal(engine.blackoutLawn(), undefined);
-  const controls = { activeInHierarchy: true, layer: 32, getSiblingIndex: () => 0 };
-  const menu = {}, children = [controls, menu];
-  controls.parent = {
-    getComponent: () => ({ width: 1200, height: 700, anchorX: .5, anchorY: .5 }),
+  const lower = { activeInHierarchy: true, layer: 4 };
+  const upper = { activeInHierarchy: true, layer: 256 };
+  const menu = { name: 'PauseScreen', layer: upper.layer }, children = [lower, menu, upper];
+  const square = {
+    getSquareWorldPosition: (row, col, x, y) => ({ x: 100 + 40 * (col + x), y: 350 - 48 * (row + 1 - y) }),
+  };
+  cc.Vec3 = class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } };
+  cc.js.getClassByName = name => name === 'Square' ? square : { component: ui };
+  ui.CameraLawn.worldToScreen = p => new cc.Vec3(2 * p.x + 10, 2 * p.y + 12, 0);
+  ui.CameraUILower = { visibility: lower.layer };
+  ui.CameraUIUpper = { visibility: upper.layer, screenToWorld: p => new cc.Vec3(p.x + 4, p.y - 2, 0) };
+  lower.parent = upper.parent = {
+    getComponent: () => ({ convertToNodeSpaceAR: p => ({ x: p.x - 614, y: p.y - 360 }) }),
     insertChild(node, index) { children.splice(index, 0, node); },
   };
-  cc.find = path => path === 'Canvas/UIInGame' ? controls : null;
-  const mask = { enabledInHierarchy: true, rect(...args) { this.bounds = args; }, fill() {} };
+  cc.find = path => ({ 'Canvas/UIInGame': lower, 'Canvas/UIInGameUpper': upper })[path];
+  const mask = { enabledInHierarchy: true, fills: 0, rect(...args) { this.bounds = args; },
+    clear() { this.bounds = null; }, fill() { this.fills++; } };
   cc.Graphics = cc.UITransform = class {};
   cc.Node = class {
     addComponent(name) { if (name === 'cc.Graphics') return mask; }
     destroy() { children.splice(children.indexOf(this), 1); }
   };
-  const restore = engine.blackoutLawn();
-  assert.equal(children[0].layer, controls.layer);
-  assert.deepEqual(children.slice(1), [controls, menu]);
-  assert.deepEqual(mask.bounds, [-600, -350, 1200, 700]);
-  assert.deepEqual(mask.fillColor, new Color(0, 0, 0, 255));
-  restore();
-  assert.deepEqual(children, [controls, menu]);
+  return { engine, ui, mask, children, lower, upper, menu };
+}
+
+test('the upper camera draws the 45-cell blackout after characters and before the controls and pause menu', async () => {
+  const { engine, ui, mask, children, lower, upper, menu } = await directLawn();
+  for (const cardsLayer of [0, 1, 2]) {
+    ui.CameraUILower.visibility = cardsLayer === 2 ? 0 : lower.layer;
+    ui.CameraUIUpper.visibility = cardsLayer === 2 ? upper.layer | lower.layer : upper.layer;
+    const restore = engine.blackoutLawn();
+    assert.equal(children[0].layer, upper.layer);
+    assert.equal(children[0].layer & ui.CameraUILower.visibility, 0);
+    assert.deepEqual(children.slice(1), [lower, menu, upper]);
+    assert.deepEqual(mask.bounds, [-400, -130, 720, 480]);
+    assert.deepEqual(mask.fillColor, new Color(0, 0, 0, 255));
+    restore();
+    assert.deepEqual(children, [lower, menu, upper]);
+  }
   mask.enabledInHierarchy = false;
   assert.equal(engine.blackoutLawn(), undefined);
-  assert.deepEqual(children, [controls, menu]);
+  assert.deepEqual(children, [lower, menu, upper]);
+});
+
+test('paused native blackout follows projection changes and falls back immediately when hideUI disables it', async t => {
+  const { engine, ui, mask, children } = await directLawn();
+  const { lawn, cast } = match(t, { blackoutLawn: engine.blackoutLawn });
+  lawn.econ.energy = 2;
+  await cast(1);
+  const storm = lawn.items.nightStorm;
+  lawn.tick({ paused: true, deltaSeconds: 4 });
+  assert.equal(storm.overlayFrame(), null);
+  assert.equal(mask.fills, 1);
+  ui.CameraUIUpper.screenToWorld = p => ({ x: p.x + 44, y: p.y - 2 });
+  assert.equal(storm.overlayFrame(), null);
+  assert.deepEqual(mask.bounds, [-360, -130, 720, 480]);
+  assert.equal(mask.fills, 2);
+  ui.uiHidden = true;
+  assert.equal(storm.overlayFrame().flash, 0);
+  assert.equal(storm.overlayFrame().age, 0);
+  assert.equal(engine.blackoutLawn(), undefined);
+  ui.uiHidden = false;
+  assert.equal(storm.overlayFrame(), null);
+  ui.CameraUIUpper.visibility = 4;
+  assert.equal(storm.overlayFrame().flash, 0);
+  assert.equal(engine.blackoutLawn(), undefined);
+  ui.CameraUIUpper.visibility = 256;
+  ui.CameraUIUpper.enabled = false;
+  assert.equal(storm.overlayFrame().flash, 0);
+  assert.equal(engine.blackoutLawn(), undefined);
+  ui.CameraUIUpper.enabled = true;
+  assert.equal(storm.overlayFrame(), null);
+  lawn.tick({ paused: false, deltaSeconds: 2 });
+  assert.equal(storm.overlayFrame().flash, 1);
+  assert.equal(children.length, 3);
 });
 
 test('recasting and leaving a dark lawn restore both camera tints and preserve each alpha', async t => {
@@ -273,6 +325,22 @@ test('camera texture lookup and cleanup tolerate a missing controller or a destr
   restore();
   assert.equal(ground.color, null);
   assert.deepEqual(characters.color, new Color(252, 210, 140, 176));
+});
+
+test('a missing Sprite class skips the scene lookup for both projection and blackout', async t => {
+  const { engine, cc, ui } = await renderTargets();
+  delete cc.find;
+  delete cc.Sprite;
+  cc.Vec3 = class {};
+  ui.CameraLawn.camera = { width: 1280, height: 720 };
+  let calls = 0;
+  cc.director.getScene = () => ({ getComponentsInChildren() { calls++; throw Error('invalid component'); } });
+  const previous = globalThis.document;
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
+  globalThis.document = { getElementById: () => ({ getBoundingClientRect: () => ({ width: 1280, height: 720 }) }) };
+  assert.equal(engine.projection(), null);
+  assert.equal(engine.blackoutLawn(), undefined);
+  assert.equal(calls, 0);
 });
 
 test('the zombie HUD cannot render a storm, even with a stale plant lawn', () => {
