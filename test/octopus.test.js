@@ -5,6 +5,7 @@ import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { OCTOPUS_TYPE, readOctopusParty } from '../mod/src/game/octopus.js';
 import { Replica } from '../mod/src/game/replica.js';
+import { Hud } from '../mod/src/ui/hud.js';
 import { M } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame, flush } from './fakeGame.js';
@@ -13,7 +14,7 @@ import { LocalMatch } from './localMatch.js';
 const world = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([key, file]) =>
   [key, fs.readFileSync(new URL('../mod/' + file, import.meta.url), 'utf8')]))).world('beach');
 
-function party(t) {
+function party(t, { testMode = false } = {}) {
   const game = fakeGame(), packets = [], errors = [];
   const plants = (lane, col) => game.ctx.entities.listInCell(lane, col, { kind: 'plant' });
   const engine = {
@@ -25,7 +26,7 @@ function party(t) {
       return h;
     },
   };
-  const lawn = new LocalMatch({ world, ctx: game.ctx, engine, loadout: { zombies: [] },
+  const lawn = new LocalMatch({ world, ctx: game.ctx, engine, testMode, loadout: { zombies: [] },
     send: msg => packets.push(structuredClone(msg)), log: message => errors.push(message) });
   lawn.begin();
   lawn.items.random = () => .5;
@@ -49,22 +50,59 @@ test('beach card has an RGBA icon, requires two energy and refunds an empty cast
   lawn.econ.addEnergy(1);
   assert.equal(await cast(2), 'no-target');
   assert.equal(lawn.econ.energy, 2);
+  assert.deepEqual(lawn.econ.state().cd, {});
   assert.equal(lawn.econ.stats.itemsUsed, 0);
   assert.equal(shots.shots.length, 0);
 });
 
+test('Beach skills have independent 15-second cooldowns on the referee clock and the skill bar', async t => {
+  const { game, lawn, cast, advance } = party(t);
+  const { econ, referee } = lawn;
+  for (let lane = 0; lane < 5; lane++) game.add('plant', 'wallnut', lane, 0);
+  econ.addEnergy(3);
+  assert.equal(await cast(1, 'tsunami'), null);
+  await advance(1);
+  assert.equal(await cast(2), null);
+  assert.equal(await cast(2), null); // Retransmission must not spend energy twice.
+  assert.equal(econ.energy, 0);
+  econ.addEnergy(4);
+  referee.setPause('zombie', true);
+  await advance(1);
+  referee.setPause('zombie', false);
+  assert.deepEqual(econ.state().cd, { tsunami: 14, octopus_party: 15 });
+  const bar = () => Hud.prototype.barHtml.call({
+    world, state: { nativeCards: true }, match: {}, cards: () => world.items,
+  }, econ.state());
+  assert.match(bar(), /data-arg="tsunami"[^>]* disabled>[^]*?class="cs">14 秒/);
+  assert.match(bar(), /data-arg="octopus_party"[^>]* disabled>[^]*?class="cs">15 秒/);
+  for (let i = 0; i < 13; i++) await advance(1);
+  await advance(.99);
+  assert.equal(await cast(3, 'tsunami'), 'cooldown');
+  assert.equal(await cast(4), 'cooldown');
+  assert.equal(econ.energy, 4);
+  await advance(.01);
+  assert.deepEqual(econ.state().cd, { octopus_party: 1 });
+  assert.doesNotMatch(bar(), /data-arg="tsunami"[^>]* disabled/);
+  assert.match(bar(), /data-arg="octopus_party"[^>]* disabled>[^]*?class="cs">1 秒/);
+  assert.equal(await cast(5, 'tsunami'), null);
+  await advance(.99);
+  assert.equal(await cast(6), 'cooldown');
+  await advance(.01);
+  assert.equal(await cast(7), null);
+  assert.equal(econ.energy, 0);
+  assert.equal(econ.stats.itemsUsed, 4);
+});
+
 test('four different cells per cast, no duplicated commands, reservations or stacked targets', async t => {
-  const { game, lawn, shots, cast, advance } = party(t);
+  const { game, lawn, shots, cast, advance } = party(t, { testMode: true });
   for (let col = 0; col < 6; col++) game.add('plant', 'wallnut', 1, col);
   game.add('plant', 'lilypad', 1, 2);
-  lawn.econ.addEnergy(3);
   assert.equal(await cast(1), null);
   assert.equal(await cast(1), null);
-  assert.equal(lawn.econ.energy, 2);
   assert.equal(shots.shots.length, 4);
   assert.deepEqual(shots.shots.map(s => s.col), [3, 2, 4, 1]);
   assert.equal(await cast(2), null);
-  assert.equal(lawn.econ.energy, 0);
+  assert.deepEqual(lawn.econ.state().cd, {});
   assert.equal(shots.shots.length, 8);
   assert.equal(shots.shots.filter(s => s.col === 9).length, 2);
   await advance(1.3);
@@ -246,9 +284,10 @@ test('mirror retries after plants load, restores timer and exact health, and cle
 
 test('CLI lawn stops a bound shooter, lets peas break 400 HP, then resumes it', async () => {
   const { ctx, engine, step } = createBotLawn(world);
-  const plant = async col => (await ctx.spawns.spawn({ kind: 'plant', type: 'peashooter',
+  const plant = async (col, type = 'peashooter') => (await ctx.spawns.spawn({ kind: 'plant', type,
     at: { laneIndex: 1, columnIndex: col } })).entities[0];
   await plant(0);
+  await plant(3, 'lilypad');
   const victim = await plant(3);
   const squid = engine.spawnOctopus(1, 3);
   assert.equal(squid.snapshot().health.totalCurrent, 400);

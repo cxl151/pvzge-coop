@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雨林空降 · 失落之城</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 40% 10%,#1b5046,#082932 54%,#041a23);color:#fcfff3;min-height:100svh;display:grid;place-items:center;font:600 15px "Microsoft YaHei",system-ui,sans-serif}
+main{width:min(94vw,1000px,134vh);margin:20px 0}
+header,footer,.actions,aside{display:flex;align-items:center;gap:14px}
+header{margin:0 0 16px}header img{width:106px;transform:rotate(-9deg)}
+small{color:#83dcca;font-size:13px;letter-spacing:.16em}
+h1{font-size:30px;letter-spacing:.08em;color:#fff4c5;line-height:1.1;margin:6px 0 0}
+aside{margin-left:auto;gap:12px}aside b{font-size:15px;color:#ffdc70;background:#273d35;border:1px solid #ac933e;padding:7px 12px;border-radius:18px}
+section{overflow:hidden;position:relative;border-radius:20px;box-shadow:0 12px 36px #00121661,0 0 0 2px #658b73}
+canvas{display:block;width:100%}#fx{position:absolute;inset:0;pointer-events:none}
+#phase{position:absolute;bottom:9px;left:14px;background:#071f25df;padding:6px 12px;font-size:13px;color:#fff5c8;border-radius:9px}
+footer{margin-top:18px;flex-wrap:wrap}button{border:0;cursor:pointer;font:inherit;background:#19454a;color:#dcfcf4;padding:10px 16px;border-radius:12px}
+button:hover{filter:brightness(1.18)}#play{color:#3c2b1d;background:#ffd15a;box-shadow:0 3px #ac6a25;min-width:6.5em}
+#time{flex:1;min-width:100px;cursor:pointer;accent-color:#f8cd60}
+output{font-variant-numeric:tabular-nums;color:#e8f9ea}
+p{font-size:14px;font-weight:400;line-height:1.65;color:#acd4cb;margin:17px 0 0}b{color:#ffda84}
+@media(max-width:680px){main{width:94vw}h1{font-size:23px}button{font-size:13px;padding:9px 12px}header img{width:66px}small{font-size:11px}header,footer,.actions{gap:7px}aside b{font-size:12px;padding:6px 9px}#time{order:4;flex-basis:100%}output{margin-left:auto;font-size:13px}#phase{font-size:10px;padding:3px 6px;bottom:3px;left:6px}p{font-size:12px}}
+</style>
+<main>
+  <header>
+    <img id="plane" src="/mod/assets/lostcity/rainforest_drop.png" alt="">
+    <div><small>失落之城 · 技能 02</small><h1>雨林空降</h1></div>
+    <aside><b>⚡ 1 点能量</b></aside>
+  </header>
+  <section>
+    <canvas id="lawn" width="1560" height="930" aria-label="探险飞机从右向左飞过草坪，四只探宝僵尸跳伞进入防线后方"></canvas>
+    <canvas id="fx" width="1560" height="930"></canvas>
+    <span id="phase"></span>
+  </section>
+  <footer>
+    <div class="actions"><button id="play">施放技能</button><button id="reroll">随机落点</button><button id="replay">重播</button></div>
+    <input id="time" type="range" min="0" max="4" step=".01" aria-label="技能时间轴">
+    <output></output>
+  </footer>
+  <p><b>左起第 3–6 列</b>随机空投 4 只探宝僵尸，落点互不重复。拖动时间轴查看开伞与着陆，点击「随机落点」再飞一趟。草坪和地面单位为示意，空降动画与游戏共用。</p>
+</main>
+<script type="module">
+import { pickDropCells, planFlight } from '/mod/src/game/rainforestDrop.js';
+import { drawAirdrops, drawExplorer } from '/mod/src/ui/rainforestOverlay.js';
+const $ = id => document.getElementById(id);
+const g = $('lawn').getContext('2d'), fx = $('fx').getContext('2d'), plane = $('plane');
+const background = document.createElement('canvas');
+background.width = 1560; background.height = 930;
+const b = background.getContext('2d');
+const tau = 2*Math.PI;
+function oval(c,x,y,rx,ry,fill,a=0,edge) {
+  c.beginPath(); c.ellipse(x,y,rx,ry,a,0,tau); c.fillStyle=fill; c.fill();
+  if(edge){c.lineWidth=2.5; c.strokeStyle=edge; c.stroke()}
+}
+function box(x,y,w,h,r,color) {
+  b.fillStyle=color; b.beginPath(); b.roundRect(x,y,w,h,r); b.fill();
+}
+function plant(x,y) {
+  oval(b,x,y+32,37,10,'#31592366');
+  for(const side of [-1,1]) {
+    oval(b,x+side*14,y+22,22,10,'#349153',-.5*side,'#28482d');
+    oval(b,x+side*12,y+17,16,4,'#b9dd50',-.5*side);
+  }
+  for(let i=0;i<8;i++) {
+    const angle=i*tau/8;
+    oval(b,x+Math.cos(angle)*21,y-5+Math.sin(angle)*21,16,11,'#ec6847',angle,'#823f2e');
+    oval(b,x+Math.cos(angle)*24,y-7+Math.sin(angle)*24,11,7,'#ff9760',angle);
+  }
+  oval(b,x,y-5,21,20,'#ffce55',0,'#863b29');
+  for(const side of [-1,1]) oval(b,x+7*side,y-7,3.2,5,'#492938');
+  b.strokeStyle='#492938'; b.beginPath(); b.arc(x,y-4,9,.6,2.55); b.stroke();
+}
+function shield(x,y) {
+  oval(b,x,y+32,41,10,'#31592377');
+  box(x-32,y-30,64,66,16,'#273933'); box(x-29,y-28,58,61,14,'#57675f');
+  box(x-26,y-29,49,55,12,'#909773');
+  for(const d of [-1,1]) {
+    oval(b,x+10*d,y-6,7,9,'#293e36');
+    oval(b,x+10*d+2,y-8,3.4,5,'#ffeb98');
+  }
+  box(x-14,y+9,28,5,3,'#384b40');
+  box(x-37,y-37,74,18,7,'#235f36'); box(x-35,y-38,70,13,6,'#77ad34');
+  for(const d of [-1,0,1]) oval(b,x+d*12,y-38,6,13,'#c5e75a',d*.84,'#386d30');
+}
+function field() {
+  b.scale(1.5,1.5);
+  b.fillStyle='#144237'; b.fillRect(0,0,1040,620);
+  for(let i=0;i<240;i++) {
+    const x=i*331%1040,y=i*83%620,a=i*5;
+    oval(b,x,y,49,14,'#0f372ccc',a);
+    oval(b,x,y-5,46,13,['#256347','#378a50','#1e694a','#3c7840'][i%4],a);
+    oval(b,x,y-8,33,2,'#9ad14152',a);
+  }
+  box(52,72,936,536,20,'#263e33');box(56,76,928,526,15,'#9c6e33');
+  box(58,77,924,521,14,'#f9d270');box(62,81,916,515,11,'#695632');
+  for(let i=0;i<45;i++) {
+    const x=70+i%9*100, y=90+Math.floor(i/9)*100;
+    b.fillStyle=i%2?'#85bb4c':'#a6cf59';b.fillRect(x,y,100,100);
+    for(let j=0;j<10;j++) oval(b,x+10+(i*199+j*107)%80,y+8+(i*47+j*123)%84,6,2.5,j%2?'#e3ff9260':'#467f312a',-.46);
+  }
+  for(let i=0;i<5;i++) {
+    plant(120,140+i*100); shield(720,140+i*100);
+    if(i!==2) plant(220,140+i*100);
+  }
+  for(const x of [64,976]) for(const y of [84,596]) {
+    b.save(); b.translate(x,y); b.rotate(Math.PI/4);
+    box(-13,-13,26,26,4,'#855029');box(-11,-11,22,22,4,'#ffdc66');box(-6,-6,12,12,3,'#188771');
+    b.restore();
+  }
+}
+field();
+let flight=planFlight(0,[[4,5],[2,4],[3,3],[1,2]]);
+let age=0, last=0, animation=0;
+function show(t) {
+  age=Math.min(4,Math.max(0,t)); $('time').value=age;
+  g.drawImage(background,0,0);
+  g.save();g.scale(1.5,1.5);
+  let count=0;
+  for(const d of flight.drops){
+    const elapsed=age-d.land;
+    if(elapsed<0)continue;
+    count++;
+    const x=120+d.col*100-elapsed*16, y=172+d.lane*100;
+    oval(g,x,y,28,7,'#244b3166');
+    g.save();g.translate(x,y+Math.sin(elapsed*13)*1.8);g.scale(1.1,1.1);
+    drawExplorer(g,Math.sin(elapsed*7),true);g.restore();
+  }
+  g.restore();
+  drawAirdrops(fx,[flight],age,plane);
+  $('phase').textContent=(count===4?'空降完成':flight.drops.some(d=>d.release<=age)?'正在空降':'飞机入场')+'　已落地 '+count+' / 4';
+  $('play').textContent=animation?'暂停':age>0&&age<4?'继续':'施放技能';
+  $('output').textContent=age.toFixed(2)+' / 4.00 秒';
+}
+function stop(){cancelAnimationFrame(animation);animation=0}
+function advance(now){
+  const next=age+(now-last)/1000;last=now;
+  animation=next<4?requestAnimationFrame(advance):0;show(next);
+}
+function play(t){stop();last=performance.now();animation=requestAnimationFrame(advance);show(t)}
+$('time').oninput=()=>{stop();show(+$('time').value)};
+$('play').onclick=()=>{if(animation){stop();show(age)}else play(age>=4?0:age)};
+$('replay').onclick=()=>play(0);
+$('reroll').onclick=()=>{flight=planFlight(0,pickDropCells());play(0)};
+plane.decode().then(()=>show(location.hash?Number(location.hash.slice(1)):1.72));
+</script>
+</html>
