@@ -65,7 +65,10 @@ export function watchProjectiles(square, log) {
   function sample(shot, point = shot.realWorldPosition) {
     const node = shot.node;
     const type = types.get(node?.name);
-    if (shot.enemyType !== target || !type || !Number.isFinite(point?.x) || !Number.isFinite(point.y)) return;
+    // Lost City traps and the boss sandbag are neutral. Their replicas use
+    // the same display-only path as plant shots, without hitting any units.
+    if (shot.enemyType !== target && type !== 'trap_boulder' && type !== 'zomboss_lostcity_sandbag') return;
+    if (!type || !Number.isFinite(point?.x) || !Number.isFinite(point.y)) return;
     let lane = shot.lIndex;
     if (!Number.isInteger(lane) || lane < 0 || lane > 4) {
       // lIndex is -2 until the first native update. The render layer is already set.

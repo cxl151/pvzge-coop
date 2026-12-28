@@ -38,11 +38,12 @@ p{font-size:14px;font-weight:400;line-height:1.65;color:#acd4cb;margin:17px 0 0}
     <input id="time" type="range" min="0" max="4" step=".01" aria-label="技能时间轴">
     <output></output>
   </footer>
-  <p><b>左起第 3–6 列</b>随机空投 4 只探宝僵尸，落点互不重复。拖动时间轴查看开伞与着陆，点击「随机落点」再飞一趟。草坪和地面单位为示意，空降动画与游戏共用。</p>
+  <p><b>左起第 3–6 列</b>空投 4 只探宝僵尸，落点互不重复。拖动时间轴查看开伞与着陆。预览仅标出陷阱位置，实战中落地可能触发滚石。</p>
 </main>
 <script type="module">
 import { pickDropCells, planFlight } from '/mod/src/game/rainforestDrop.js';
 import { drawAirdrops, drawExplorer } from '/mod/src/ui/rainforestOverlay.js';
+import { drawLostCityTraps } from './lostCityTraps.js';
 const $ = id => document.getElementById(id);
 const g = $('lawn').getContext('2d'), fx = $('fx').getContext('2d'), plane = $('plane');
 const background = document.createElement('canvas');
@@ -99,8 +100,10 @@ function field() {
     b.fillStyle=i%2?'#85bb4c':'#a6cf59';b.fillRect(x,y,100,100);
     for(let j=0;j<10;j++) oval(b,x+10+(i*199+j*107)%80,y+8+(i*47+j*123)%84,6,2.5,j%2?'#e3ff9260':'#467f312a',-.46);
   }
+  drawLostCityTraps(b, 70, 90, 100);
   for(let i=0;i<5;i++) {
-    plant(120,140+i*100); shield(720,140+i*100);
+    if(i>0 && i<4) plant(120,140+i*100);
+    shield(720,140+i*100);
     if(i!==2) plant(220,140+i*100);
   }
   for(const x of [64,976]) for(const y of [84,596]) {

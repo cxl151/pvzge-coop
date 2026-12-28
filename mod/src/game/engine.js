@@ -20,6 +20,7 @@ import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow,
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { watchBossFriendlyFire } from './nativeBoss.js';
+import { lostCityTrapCooldowns, mirrorLostCityTraps } from './lostCity.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -1095,6 +1096,8 @@ export function createEngine(ctx, log = () => {}) {
     setFogColumns, fogSnapshot, syncFog, mowerCount, mowerLanes, isPaused, LANES, COLS,
     gamingSpeed: () => globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed,
     watchBossFriendlyFire: () => watchBossFriendlyFire(findClass),
+    lostCityTrapCooldowns: () => lostCityTrapCooldowns(findClass('Square')),
+    mirrorLostCityTraps: () => mirrorLostCityTraps(findClass('Square')),
     watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
       globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
     lightenReplicaFog: () => lightenReplicaFog(findClass('Fog'), fog => litFogs.has(fog)),

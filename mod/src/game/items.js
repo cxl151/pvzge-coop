@@ -207,6 +207,12 @@ export class SceneItems {
 
   snapshot() {
     const scene = {};
+    if (this.world?.id === 'lostcity') {
+      try {
+        const cooldowns = this.engine?.lostCityTrapCooldowns?.();
+        if (cooldowns) scene.lostCityTraps = cooldowns;
+      } catch (e) { this.log('trap snapshot: ' + e.message); }
+    }
     if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
     if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
     if (this.airdrop?.flights.length) scene.rainforestDrop = this.airdrop.snapshot();

@@ -9,6 +9,7 @@ import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
 import { Hud } from '../mod/src/ui/hud.js';
 import { OCTOPUS_TYPE } from '../mod/src/game/octopus.js';
+import { lostCityTrapCooldowns, mirrorLostCityTraps } from '../mod/src/game/lostCity.js';
 import { createFrostArmor } from '../mod/src/game/frostArmor.js';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { fakeGame, fakeEngine } from './fakeGame.js';
@@ -704,6 +705,72 @@ test('Lost City zombie host can place zombies in darkness and sees the same four
   host.match.surrender();
   await until(() => host.match.state.resultConfirmed, 'Lost City verdict');
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
+});
+
+test('Lost City traps keep cooldowns across reconnect and replay only new sandbag hits', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  const previous = globalThis.System;
+  globalThis.System = { get: path => path.endsWith('/GroundFire.ts') && {
+    GroundFireColorEnum: { green: 1 }, GroundFireSpreadStyleEnum: { split: 0 },
+  } };
+  t.after(() => { globalThis.System = previous; });
+  const displays = [];
+  const fire = { recoverCD: 0 }, rock = { recoverCD: 0 };
+  const damage = () => assert.fail('trap damage must stay on the plant lawn');
+  const mirrorFire = { trigger: damage, specialTileUpdate: damage, objdataOwn: { FlameDuration: 3 },
+    inLnC: { addLaneFire: seconds => displays.push(seconds) } };
+  const mirrorRock = { trigger: damage, specialTileUpdate: damage };
+  const board = (flame, boulder) => ({ getLnC(row, col) {
+    if (row === 4 && col === 8) return { TrapTiles: [flame] };
+    if (row === 0 && col === 0) return { TrapTiles: [boulder] };
+  } });
+  host.match.engine.lostCityTrapCooldowns = () => lostCityTrapCooldowns(board(fire, rock));
+  guest.match.engine.mirrorLostCityTraps = () => mirrorLostCityTraps(board(mirrorFire, mirrorRock));
+  host.session.hostRoom('lostcity');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('lostcity');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Lost City levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'match begin');
+  const waitFor = (condition, name) => until(() => { guest.game.tick(.1); return condition(); }, name);
+  function sendCooldowns(flame, boulder) {
+    fire.recoverCD = flame;
+    rock.recoverCD = boulder;
+    host.game.tick(.1);
+    host.game.interval();
+  }
+  mirrorFire.specialTileUpdate(.1);
+  mirrorRock.trigger();
+  sendCooldowns(7.5, 30);
+  await waitFor(() => mirrorRock.recoverCD === 30, 'both trap hits');
+  assert.deepEqual(displays, [3]);
+  sendCooldowns(6, 28.5);
+  await waitFor(() => mirrorFire.recoverCD === 6, 'cooldown before disconnect');
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'trap baseline');
+  assert.equal(mirrorRock.recoverCD, 28.5);
+  assert.equal(mirrorFire.recoverCD, 6);
+  assert.deepEqual(displays, [3]);
+  sendCooldowns(7.375, 28.375);
+  await waitFor(() => mirrorFire.recoverCD === 7.375, 'sandbag during cooldown');
+  assert.deepEqual(displays, [3, 2.875]);
+  sendCooldowns(0, 0);
+  await waitFor(() => mirrorRock.recoverCD === 0, 'trap recovery');
+  assert.deepEqual(mirrorFire.IdleAnmList, ['Idle']);
+  assert.deepEqual(mirrorRock.IdleAnmList, ['Idle']);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'verdict');
+  assert.equal(mirrorFire.specialTileUpdate, damage);
+  assert.equal(mirrorRock.trigger, damage);
 });
 
 test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {

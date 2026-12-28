@@ -44,6 +44,7 @@ export class Replica {
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
+    this.hasLostCityTraps = world?.id === 'lostcity';
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
@@ -74,6 +75,12 @@ export class Replica {
   begin() {
     if (this.running) return;
     this.running = true;
+    if (this.hasLostCityTraps) {
+      try {
+        this.traps = this.engine?.mirrorLostCityTraps?.();
+        this.traps?.sync();
+      } catch (e) { this.log('trap setup: ' + e.message); }
+    }
     this.mowers = this.engine?.replicaMowers?.();
     this.mowers?.sync();
     this.offDeath = this.ctx.entities.watchDeath?.(ev => {
@@ -100,6 +107,8 @@ export class Replica {
     }
     this.mowers?.close();
     this.mowers = null;
+    try { this.traps?.close(); } catch (e) { this.log('trap cleanup: ' + e.message); }
+    this.traps = null;
     try { this.restoreFog?.(); } catch (e) { this.log('fog cleanup: ' + e.message); }
     this.restoreFog = null;
     try { this.sunDrops?.close(); } catch (e) { this.log('sun cleanup: ' + e.message); }
@@ -500,6 +509,8 @@ export class Replica {
 
   onSnapshot(msg) {
     if (!this.running) return;
+    try { this.traps?.sync(msg.sceneItems?.lostCityTraps); }
+    catch (e) { this.log('trap mirror: ' + e.message); }
     this.modern = readModernScene(msg.sceneItems?.modern);
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);

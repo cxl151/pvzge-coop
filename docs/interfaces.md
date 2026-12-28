@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.20**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.21**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -128,6 +128,7 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.lostCityTraps` | `number[8]` | 各机关剩余冷却毫秒数。前 5 项为第 9 列从上到下的火焰，后 3 项依次为左上、左下和第 3 行第 3 列的滚石。0 表示就绪。重复快照不重播，冷却再次增加时重新触发。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
 | `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |

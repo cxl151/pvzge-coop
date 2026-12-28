@@ -437,6 +437,20 @@ test('the desktop cc registry renders pea snapshots without cc.dragonBones and r
   assert.equal(children[0].isValid, false);
 });
 
+test('Lost City boulders and sandbags are mirrored alongside plant shots, excluding other neutral shots', t => {
+  const features = [
+    { RES: 'Boulder', CODENAME: 'trap_boulder' },
+    { RES: 'LostcityZombossSandbag', CODENAME: 'zomboss_lostcity_sandbag' },
+    { RES: 'Other', CODENAME: 'other' },
+  ];
+  const shots = features.map(f => ({ enemyType: 4, lIndex: 0, realWorldPosition: { x: 150, y: 200 },
+    node: { name: f.RES + 'PRJ', activeInHierarchy: true, scale: { x: 1, y: 1 } } }));
+  useModules(t, { 'Projectiles.ts': { projectile: { pool: () => shots }, projectileRes: { res: { PrjFeatures: features } } } });
+  const watch = watchProjectiles({ SquareWidth: 60, SquareHeight: 80, getSquareWorldPosition: () => ({ x: 0, y: 0 }) });
+  t.after(() => watch.close());
+  assert.deepEqual(watch.snapshot().map(frame => frame[1]), ['trap_boulder', 'zomboss_lostcity_sandbag']);
+});
+
 test('a projectile is interpolated as a display only, including its pop between snapshots and pool reuse', async t => {
   const displays = [], pops = [];
   class Display { playAnimation(name) { this.name = name; } }
