@@ -10,6 +10,7 @@ import { readTsunamis } from './beach.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
 import { readCrisisEnd } from './future.js';
+import { readParty } from './eighties.js';
 import { readFlights } from './rainforestDrop.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 import { RACK_TYPES } from './kongfu.js';
@@ -41,6 +42,7 @@ export class Replica {
     this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
+    this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
@@ -113,6 +115,7 @@ export class Replica {
     this.flights = [];
     this.tumbleweeds = [];
     this.crisisUntil = null;
+    this.syncParty(null);
     this.decaySuns?.clear();
     try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
     this.charges = null;
@@ -327,7 +330,7 @@ export class Replica {
       this.setMotionTarget(entry, e, snap);
       // Change the local cap before correcting HP. Otherwise healing is capped
       // at normal health and expiry looks like a new hit against the armor.
-      if (this.hasCrisis) {
+      if (this.hasCrisis || this.hasParty) {
         try {
           if (entry.motion?.syncCrisisHealth?.(e.crisisHp)) snap = handle.snapshot();
         } catch (error) { this.log('mirror crisis health: ' + error.message); return; }
@@ -481,6 +484,20 @@ export class Replica {
     }
   }
 
+  syncParty(party) {
+    this.party = party;
+    try {
+      if (party) {
+        this.jamPlayer ??= this.engine?.mirrorMusicParty?.();
+        this.jamPlayer?.play(party.playing);
+      } else {
+        const player = this.jamPlayer;
+        this.jamPlayer = null;
+        player?.close();
+      }
+    } catch (e) { this.log('mirror music party: ' + e.message); }
+  }
+
   onSnapshot(msg) {
     if (!this.running) return;
     this.modern = readModernScene(msg.sceneItems?.modern);
@@ -490,6 +507,7 @@ export class Replica {
     if (this.hasAirdrop) this.flights = readFlights(msg.sceneItems?.rainforestDrop, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
+    if (this.hasParty) this.syncParty(readParty(msg.sceneItems?.musicParty, msg.at));
     if (this.hasThunder) {
       const charges = msg.sceneItems?.thunder;
       if (Array.isArray(charges) && (charges.length || this.charges)) {

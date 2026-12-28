@@ -65,6 +65,10 @@ test('tables: shipped CSVs load without warnings', () => {
     ['decay_sun', 'decaySun', 'none', 2, 0, 0],
   ]);
   assert.equal(t.world('sky').resource.name, '能量');
+  assert.equal(t.world('eighties').resource.name, '能量');
+  assert.deepEqual(t.world('eighties').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
+    ['music_party', 'musicParty', 'none', 2, 0, 0],
+  ]);
   assert.deepEqual(t.world('sky').items.map(i => [i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['thunder', 'none', 1, 0, 0], ['turbulence', 'none', 2, 0, 0],
   ]);
@@ -83,6 +87,7 @@ test('tables: shipped CSVs load without warnings', () => {
       if (i.handler === 'dino') assert.deepEqual(i.options.map(o => o.type).sort(), [...game.dinosaurs].sort());
       else if (i.handler === 'potion') assert.deepEqual(i.options.map(o => o.type).sort(), game.plants.filter(p => p.startsWith('zombiepotion_')).sort());
       else if (i.handler === 'fog') assert.deepEqual(i.options.map(o => [o.param, o.cost]), [1, 2, 3, 4, 5].map(n => [n, n]));
+      else if (i.handler === 'musicParty') assert.deepEqual(i.options.map(o => o.id), ['jam_punk', 'jam_pop', 'jam_rap', 'jam_8bit', 'jam_metal']);
       else assert.ok(['sandstorm', 'necromancy', 'bombardment', 'pirateLanding', 'rift', 'portal', 'chiHole', 'weaponRack', 'goldRush', 'desertTravel', 'snowstorm', 'frostArmor', 'nightStorm', 'rainforestDrop', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'thunder', 'turbulence'].includes(i.handler), i.handler);
       for (const choice of [i, ...i.options]) assert.ok(choice.cost >= 1 && choice.cost <= w.resource.max, i.id);
     }

@@ -14,6 +14,7 @@ import { DesertTravel } from './desert.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
+import { JAMS, PARTY, partyDuration } from './eighties.js';
 import { SNOWSTORM_DELAY } from './iceage.js';
 import { NightStorm } from './lostCity.js';
 import { RainforestDrop } from './rainforestDrop.js';
@@ -99,6 +100,7 @@ const EFFECTS = new Map([
   }],
   ['turbulence', { use: items => items.turbulence() }],
   ['mechCrisis', { use: items => items.mechCrisis() }],
+  ['musicParty', { use: (items, card) => items.musicParty(card.option) }],
   ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE, PIRATE_LANDING_PLACEMENTS) }],
   ['goldRush', { use: items => items.goldRush() }],
   ['desertTravel', { use: items => (items.desert ??= new DesertTravel(items)).cast() }],
@@ -211,6 +213,10 @@ export class SceneItems {
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
+    if (this.party) {
+      const { jam, effect, until } = this.party;
+      scene.musicParty = { jam, playing: effect.playing?.() ?? jam, left: until - this.now() };
+    }
     if (this.modern) scene.modern = this.modern.snapshot();
     for (const handler of this.handlers) {
       const state = EFFECTS.get(handler)?.snapshot?.(this.engine);
@@ -235,6 +241,7 @@ export class SceneItems {
     this.nightStorm = null;
     if (this.airdrop) this.airdrop.flights.length = 0;
     this.endWind();
+    this.endParty();
     this.crisisUntil = null;
     try { this.crisis?.close(); }
     catch (e) { this.log('mech crisis cleanup: ' + e.message); }
@@ -264,6 +271,7 @@ export class SceneItems {
     this.octopusParty?.tick();
     if (this.wind) this.updateWind();
     if (this.crisisUntil != null) this.updateCrisis();
+    if (this.party) this.updateParty();
     this.modern?.tick();
     this.desert?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
@@ -323,6 +331,49 @@ export class SceneItems {
     try { this.visual({ handler: 'decaySun', id, lane, col }); }
     catch (e) { this.log('decay sun visual: ' + e.message); }
     return { ok: true };
+  }
+
+  musicParty(jam) {
+    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
+    if (this.party) return { ok: false, reason: 'party-active' };
+    if (!JAMS.includes(jam)) return { ok: false, reason: 'bad-option' };
+    try {
+      const effect = this.engine.createMusicParty?.();
+      if (!effect) return { ok: false, reason: 'unsupported' };
+      const start = this.now();
+      this.party = { effect, jam, until: start + partyDuration(this.random), nextHeal: start + 1 };
+      effect.start(jam);
+      return { ok: true, snapshot: true };
+    } catch (e) {
+      this.log('music party: ' + e.message);
+      this.endParty();
+      return { ok: false, reason: 'unsupported' };
+    }
+  }
+
+  updateParty() {
+    const party = this.party;
+    const { effect, jam, until } = party;
+    const now = this.now();
+    try {
+      const active = now + 1e-8 < until;
+      if (active) effect.update(jam);
+      const regen = PARTY[jam].regen;
+      const ticks = Math.floor(Math.min(now, until) + 1e-8 - party.nextHeal) + 1;
+      if (regen && ticks > 0) {
+        party.nextHeal += ticks;
+        effect.heal(ticks * regen);
+      }
+      if (active) return;
+    } catch (e) { this.log('music party update: ' + e.message); }
+    this.endParty();
+  }
+
+  endParty() {
+    const party = this.party;
+    this.party = null;
+    try { party?.effect.close(); }
+    catch (e) { this.log('music party cleanup: ' + e.message); }
   }
 
   mechCrisis() {

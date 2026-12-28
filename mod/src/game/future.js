@@ -1,8 +1,9 @@
+import { BOOST_FACTOR as CRISIS_FACTOR, BoostHealth, poweredAttack } from './nativeBoost.js';
 import { mechMovement } from './nativeMech.js';
 import { patchMethods } from './nativePatch.js';
 
 export const CRISIS_SECONDS = 5;
-export const CRISIS_FACTOR = 1.5;
+export { CRISIS_FACTOR };
 const native = name => globalThis.System?.get?.('chunks:///_virtual/' + name + '.ts')?.[name];
 
 // The bot has no GE classes. These are the Future cards with a mechanical
@@ -18,88 +19,6 @@ export function readCrisisEnd(frame, at) {
   return Number.isFinite(left) && left > 0 && Number.isFinite(at + left) ? at + left : null;
 }
 
-// GE reads the HP cap from a prototype getter backed by shared properties.
-// Shadow it only on the affected body/armor. Zomboss also compares absolute
-// HP thresholds to decide when to switch stages and draw the boss bar.
-export class CrisisHealth {
-  active = new Map();
-
-  boosted(unit) {
-    return this.active.has(unit);
-  }
-
-  add(part) {
-    if (this.active.has(part) || !Number.isFinite(part?.health) || part.health <= 0 ||
-        !Number.isFinite(part.toughness) || part.toughness <= 0) return;
-    const own = Object.getOwnPropertyDescriptor(part, 'toughness');
-    const stages = part.hitPointHealths;
-    const scaled = Array.isArray(stages) ? stages.map(hp => hp * CRISIS_FACTOR) : null;
-    Object.defineProperty(part, 'toughness', { configurable: true, value: part.toughness * CRISIS_FACTOR });
-    this.active.set(part, { own, stages, scaled });
-    part.health *= CRISIS_FACTOR;
-    if (scaled) part.hitPointHealths = scaled;
-  }
-
-  remove(part) {
-    const state = this.active.get(part);
-    if (!state) return;
-    this.active.delete(part);
-    if (state.own) Object.defineProperty(part, 'toughness', state.own);
-    else delete part.toughness;
-    if (state.scaled && part.hitPointHealths === state.scaled) part.hitPointHealths = state.stages;
-    // Preserve damage and healing during the buff. Never restore a saved HP value.
-    if (part.health > 0) part.health = Math.min(part.toughness, part.health / CRISIS_FACTOR);
-  }
-
-  removeUnit(unit) {
-    if (!this.boosted(unit)) return;
-    this.remove(unit);
-    for (const armor of unit.armors ?? []) this.remove(armor);
-  }
-
-  sync(units) {
-    const before = this.active.size;
-    const parts = new Set();
-    for (const z of units) {
-      parts.add(z);
-      for (const armor of z.armors ?? []) parts.add(armor);
-    }
-    for (const part of this.active.keys()) if (!parts.has(part)) this.remove(part);
-    const retained = this.active.size;
-    for (const part of parts) this.add(part);
-    return retained !== before || this.active.size !== retained;
-  }
-
-  clear() {
-    for (const part of this.active.keys()) this.remove(part);
-  }
-}
-
-// Native special attacks read damage directly from their own props. Give the
-// synchronous attack a private view without editing a shared prefab or level.
-function damageView(props, key) {
-  return Object.create(props, { [key]: { value: props[key] * CRISIS_FACTOR } });
-}
-
-function poweredAttack(attack, key) {
-  return function (...args) {
-    if (this.hypnotized || this.dead) return attack.apply(this, args);
-    const own = this._objdataOwn;
-    // Football Mech reads the shared value when pushing a hypnotized zombie.
-    const shared = key === 'PushFailDamage' && this.objdata;
-    // The laser's delay uses raw dt, while its sweep already uses scaled dt.
-    if (key === 'EyeLaserTotalDamage') args[1] *= CRISIS_FACTOR;
-    this._objdataOwn = damageView(own, key);
-    try {
-      if (shared) this.objdata = damageView(shared, key);
-      return attack.apply(this, args);
-    } finally {
-      this._objdataOwn = own;
-      if (shared) this.objdata = shared;
-    }
-  };
-}
-
 // Only the plant-side lawn installs combat hooks. The replica already plays
 // the authoritative animation rates, positions and health changes.
 export function createMechCrisis(Zombie) {
@@ -107,7 +26,7 @@ export function createMechCrisis(Zombie) {
   const pool = globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool;
   const moveBoss = mechMovement(Boss, pool, CRISIS_FACTOR, ['moveTween', 'jumpHeightTween']);
   if (!Zombie || !Mech || !Imp || !moveBoss) return;
-  const health = new CrisisHealth();
+  const health = new BoostHealth();
   const eligible = z => !z.dead && !z.hypnotized && (z instanceof Mech || z instanceof Imp || z instanceof Boss ||
     ((z.master instanceof Mech || z.Zombie_Type === 'future_protector_shield') && !z.master?.hypnotized));
 

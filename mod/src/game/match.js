@@ -164,6 +164,7 @@ export class MatchController extends Emitter {
 
   useItem(item, anchor) {
     if (this.state?.phase !== 'running') return;
+    if (item.handler === 'musicParty' && this.replica?.party) return;
     if (item.options.length) {
       const next = this.itemMenu?.item === item ? null : { item, anchor };
       this.select(null);

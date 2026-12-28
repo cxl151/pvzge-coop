@@ -216,6 +216,7 @@ export const REASON_TEXT = {
   unconfirmed: '操作结果待确认，重连后会核对',
   locked: '尚未解锁',
   cooldown: '冷却中',
+  'party-active': '音乐派对进行中，结束后才能再次使用',
   brains: '脑子不足',
   energy: '场景资源不足',
   'spawn-failed': '游戏拒绝了这次放置',

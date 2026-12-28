@@ -9,7 +9,9 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
-import { createMechCrisis, CrisisHealth } from './future.js';
+import { createMechCrisis } from './future.js';
+import { BoostHealth } from './nativeBoost.js';
+import { createMusicParty, nativeJamPlayer } from './eighties.js';
 import { mirrorSnowstorm, snowstormPrefab, snowstormWave, startSnowstorm } from './iceage.js';
 import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
@@ -706,7 +708,7 @@ export function createEngine(ctx, log = () => {}) {
     };
   }
 
-  function zombieFrame(id, lane, x, crisis) {
+  function zombieFrame(id, lane, x, boost) {
     const Square = findClass('Square');
     if (!Number.isFinite(x) || !Square?.SquareWidth || !Number.isInteger(lane)) return null;
     const origin = Square.getSquareWorldPosition(lane, 0).x;
@@ -722,7 +724,7 @@ export function createEngine(ctx, log = () => {}) {
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
       potions: z && [z.potionSpeedLevel || 0, z.potionToughnessLevel || 0, !!z.potionInvisible],
       knightHp: knightHelmetHealth(z),
-      crisisHp: crisis?.boosted?.(z),
+      crisisHp: boost?.boosted?.(z),
       elevation: Square.SquareHeight > 0 && Number.isFinite(z?.height) && Number.isFinite(z?.depth)
         ? (z.height - z.depth) / Square.SquareHeight : undefined,
       facing: Number.isFinite(z?.scale) && z.scale !== 0 ? Math.sign(z.scale) : undefined,
@@ -840,7 +842,7 @@ export function createEngine(ctx, log = () => {}) {
     return {
       syncKnightHelmet: knightHelmet?.sync,
       syncCrisisHealth(active) {
-        if (active) return (crisisHealth ??= new CrisisHealth()).sync([z]);
+        if (active) return (crisisHealth ??= new BoostHealth()).sync([z]);
         if (!crisisHealth) return false;
         crisisHealth.clear();
         crisisHealth = null;
@@ -1139,6 +1141,8 @@ export function createEngine(ctx, log = () => {}) {
     },
     mirrorSkyCharges: () => mirrorSkyCharges(findClass('Square')),
     createMechCrisis: () => createMechCrisis(zombieClass()),
+    createMusicParty: () => createMusicParty(zombieClass(), findClass),
+    mirrorMusicParty: () => nativeJamPlayer(),
     damagePlantLayer(id, lane, col, amount) {
       // Plant.dealDamage redirects an entire stack to its front layer.
       // Apply this hit directly to each plant and retain native damage rules.

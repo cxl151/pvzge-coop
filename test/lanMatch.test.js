@@ -237,6 +237,56 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   assert.equal(host.match.state.result.stats.itemsUsed, 7);
 });
 
+test('Eighties peers retain the jam and the lock through reconnect, with no second cast or song restart', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  const starts = [], tracks = [];
+  host.match.engine.createMusicParty = () => ({
+    start(jam) { starts.push(jam); }, update() {}, close() { starts.push('end'); },
+  });
+  guest.match.engine.mirrorMusicParty = () => {
+    let last;
+    return {
+      play(jam) { if (jam !== last) tracks.push(jam); last = jam; },
+      close() { tracks.push('end'); },
+    };
+  };
+  host.session.hostRoom('eighties');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('eighties');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Eighties levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Eighties begin');
+  host.match.lawn.items.random = () => .5;
+  const [card] = tables.world('eighties').items;
+  assert.ok((await guest.match.place(card, null, null, 'jam_rap')).ok);
+  await until(() => { guest.game.tick(.2); return mirror.party?.jam === 'jam_rap'; }, 'party');
+  host.game.tick(12);
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'party baseline');
+  assert.ok(Math.abs(mirror.party.until - mirror.playTime - 15.5) < 1e-8);
+  assert.equal((await guest.match.place(card, null, null, 'jam_metal')).reason, 'party-active');
+  assert.deepEqual(starts, ['jam_rap']);
+  assert.deepEqual(tracks, starts);
+  host.game.tick(15.5);
+  host.game.interval();
+  await until(() => { guest.game.tick(.2); return !mirror.party; }, 'party expiry');
+  assert.deepEqual(tracks, ['jam_rap', 'end']);
+  assert.deepEqual(starts, tracks);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Eighties verdict');
+  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+});
+
 test('Future peers share the mech boost and remaining green suns across a reconnect', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);

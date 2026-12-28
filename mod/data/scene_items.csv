@@ -15,6 +15,7 @@
 #          nightStorm = 仅植物方的草坪陷入黑夜 6 秒，第 2 秒和第 4 秒各照亮全场 1 秒
 #          rainforestDrop = 探险飞机在左起第 3–6 列随机挑选四个不同格子，每格空投一只普通探宝僵尸
 #          mechCrisis = 僵尸方机械单位（含僵王）血量、攻速、移速、攻击力、防御力提高 50%，免疫脉冲黄桃，每次追加 5 秒，属性不叠加
+#          musicParty = 播放原版音乐，己方僵尸（含僵王）血量、攻速、攻击力提高 50%，期间不能再次使用
 #          decaySun = 左侧四列随机降下四颗绿阳光，僵尸方点击后该格每株植物受到 700 点伤害，未点击的每颗落地时获得 50 脑子
 #          thunder = 原生雷电波次，param 为连锁格数上限；turbulence = 全场气流 3 秒，飞行植物再眩晕 1 秒
 #          tsunami = 第 1 列是沙滩，第 2–9 列是水域。海啸横扫全场，沙滩和莲叶上的普通植物每株每浪有 10% 概率死亡
@@ -43,6 +44,7 @@ beach,tsunami,海啸来袭,🌊,2,15,0,none,0,tsunami,,,1,assets/beach/tsunami.p
 beach,octopus_party,章鱼派对,🐙,2,15,0,none,0,octopusParty,,,2,assets/beach/octopus_party.png
 sky,thunder,电闪雷鸣,⛈️,1,0,0,none,0,thunder,,3,1,assets/sky/thunder.png
 sky,turbulence,气流紊乱,🌪️,2,0,0,none,0,turbulence,,,2,assets/sky/turbulence.png
+eighties,music_party,音乐派对,🎶,2,0,0,none,0,musicParty,,,1,assets/eighties/music_party.png
 dino,dinosaur,召唤恐龙,🦖,1,20,30,lane,0,dino,,,1,assets/dino/dinosaur.png,1,1
 modern,time_rift,时空裂缝,🌀,1,0,0,none,0,rift,,,1
 modern,portal,传送门,🚪,1,0,0,cell,4,portal,,,2,,2

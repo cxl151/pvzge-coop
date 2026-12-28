@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.19**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.20**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -106,7 +106,7 @@ type EntityTuple = [
 - `pose = 'snowstorm'` 表示该僵尸正在原生雪卷中。副本将原生粒子放在僵尸的插值坐标处，姿态变化或实体移除时结束粒子。
 - `knightHp` 是黑暗时代骑士头盔或功夫世界武器架头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方根据拾取能力选择原生护甲预制体，再校正身体生命值。
 - `frostHp` 是冰甲剩余耐久，位于数组下标 17，仅在冰甲存在时传输，向上取整到 1–300。缺省时视为无冰甲。它独立于原生 `hp` 与 `knightHp`，副本仅用于显示，重连沿用最新快照。
-- `crisisHp` 为 `true` 时，该单位享受智械危机的血量加成。副本在校正血量前同步本体、护甲上限和僵王的阶段血量阈值。后续帧省略时按比例还原。
+- `crisisHp` 为 `true` 时，该单位享受智械危机或音乐派对的 50% 血量加成。副本在校正血量前同步本体、护甲上限和僵王的阶段血量阈值。后续帧省略时按比例还原。
 - 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。可顶飞植物的格子也参与抽取，不足四个可用格时返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
 - 巨浪沙滩的章鱼以 `tomb` 传输，类型为 `planttarget_squid`。植物端从原生格子补齐实体，镜像端以格子和实体 ID 匹配。仅技能生成的章鱼在捆绑 20 秒后自动解除。
 - 武器架落地或植物撞架时，`removed.effect` 为 `throwAway`，`direction` 为 `-1` 表示向左，`1` 表示向右。旧消息省略方向时按原生默认向左播放。第 9 列的武器架同样会阻挡向右移动的植物。
@@ -129,6 +129,7 @@ type EntityTuple = [
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
+| `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
@@ -187,11 +188,13 @@ type EntityTuple = [
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
+| `createMusicParty()` | 植物端以 `start(jam)` 激活原版曲风和全体加成，`update(jam)` 跟踪新入场单位及魅惑，`heal(fraction)` 结算 8 位回血。`playing()` 读取实际曲风，`close()` 还原音乐、血量及原生方法。 |
+| `mirrorMusicParty()` | 僵尸端只调用 `play(playing)` 与 `close()` 控制本地音乐和舞台。相同曲风不重新播放。 |
 | `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启强化，重复施放由场景道具延长计时。`update()` 跟踪机械单位、血量和移动。`boosted(z)` 返回原生僵尸实例 `z` 当前是否已获得血量加成。`end()` 按比例还原血量并撤销加成，`close()` 同时解除眩晕来源监听。 |
 | `startTurbulence()` | 返回 `update(windy)` 和 `close()`。前者返回眩晕格坐标，`windy` 为假时释放移速加成并停止纳入新植物。后者撤销本次所有临时效果。 |
 | `zombieType(id, lane)` | 读取当前行中僵尸组件的 `Zombie_Type`，供传送门识别首领。 |
 | `teleportZombie(id, fromLane, lane, col)` | 传送门排除首领后，更新现有僵尸的世界坐标并调用 `judgeInLnC()`。返回 `false` 时尝试通用 `moveToCell`。 |
-| `zombieFrame(id, lane, x, crisis)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。可选参数 `crisis` 是 `createMechCrisis()` 返回的句柄，用 `crisis.boosted(z)` 采样 `crisisHp`。未传句柄时该字段为 `undefined`。 |
+| `zombieFrame(id, lane, x, boost)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。可选参数 `boost` 是 `createMechCrisis()` 或 `createMusicParty()` 返回的句柄，用 `boost.boosted(z)` 采样 `crisisHp`。未传句柄时该字段为 `undefined`。 |
 | `trackReplicaZombie(id, lane)` | 副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)` 和 `close(message?)`。校正血量前调用 `syncCrisisHealth(active)`，根据 `crisisHp` 同步或撤销本体、护甲和僵王阶段阈值的加成。返回 `true` 时须重新读取实体快照。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
 | `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?, direction?)` | 监听烧灼、砸击、黑洞吞噬和武器架弹飞。通过 `normalThrowAway` 捕获白萝卜等覆写 `throwAway` 的植物，只上报武器架触发的弹飞。该接口返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before, direction?)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本按 `direction` 回放 `Plant.throwAway`。吞噬使用 `effect: 'chiHole'`，副本调用 `absorbChiPlant` 回放 `Plant.absorbedByChiHole`。 |
