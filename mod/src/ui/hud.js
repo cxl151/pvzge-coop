@@ -11,11 +11,17 @@ import { showAirdrops } from './rainforestOverlay.js';
 import { showTsunamis } from './tsunamiOverlay.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
+import { FrostArmorOverlay } from './frostArmorOverlay.js';
 import { CRISIS_SECONDS } from '../game/future.js';
+import { PARTY } from '../game/eighties.js';
+import { FROST_HP, FIRE_MELT } from '../game/frostArmor.js';
 import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  musicParty: '音乐派对 · 消耗 2 点能量，任选一种原版曲风，持续 25–30 秒。全体己方僵尸（含僵王和新入场单位）血量、攻速、攻击力各提高 50%，另有曲风加成。结束后才能再次使用。',
+  snowstorm: '暴风雪 · 消耗 1 点能量。预警 3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列，优先选择僵尸总血量较低的行。',
+  frostArmor: `冰霜铠甲 · 消耗 2 点能量。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
   nightStorm: '电闪雷鸣 · 消耗 2 点能量，植物方的草坪陷入黑夜 6 秒。施放后第 2 秒和第 4 秒各照亮全场 1 秒，僵尸方视野不变。再次施放会重新计时。',
   rainforestDrop: '雨林空降 · 消耗 1 点能量。探险飞机从右向左飞过，在左起第 3–6 列随机选择 4 个不同格子，每格空投 1 只探宝僵尸。落地后开始进攻。',
   desertTravel: '沙漠旅行 · 消耗 2 点能量。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
@@ -72,11 +78,20 @@ export class Hud {
   get world() { return this.state ? this.tables.world(this.state.world) : null; }
   get isZombie() { return this.state?.side === SIDES.ZOMBIE; }
   get active() { const p = this.state?.phase; return !!p && p !== 'ended'; }
+  get party() { return this.match.lawn?.items?.party ?? this.match.replica?.party; }
+  get boardTime() {
+    const { lawn, replica } = this.match;
+    return lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
+  }
+  get partySeconds() {
+    if (this.state?.phase !== 'running' || !this.party) return 0;
+    return Math.max(1, Math.ceil(this.party.until - this.boardTime - 1e-8));
+  }
   get crisisSeconds() {
     if (this.state?.phase !== 'running') return 0;
     const { lawn, replica } = this.match;
     const end = lawn?.items?.crisisUntil ?? replica?.crisisUntil;
-    const now = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
+    const now = this.boardTime;
     return end > now ? Math.ceil(end - now - 1e-8) : 0;
   }
 
@@ -125,6 +140,7 @@ export class Hud {
 
   update() {
     this.lastCrisisSeconds = this.crisisSeconds;
+    this.lastPartySeconds = this.partySeconds;
     const { hud, hudCards, itemMenu, board } = this.overlay.layers;
     const html = this.active ? this.hudHtml() : '';
     if (html !== this.lastHud) {
@@ -174,6 +190,7 @@ export class Hud {
   }
 
   itemOptionState(item, id) {
+    if (item.handler === 'musicParty' && this.party) return { detail: '进行中', disabled: true };
     const choice = itemChoice(item, id);
     const econ = this.state.econ;
     const left = econ?.remaining?.[item.id] || 0;
@@ -189,15 +206,16 @@ export class Hud {
 
   itemMenuHtml(menu) {
     const { item, anchor } = menu;
+    const music = item.handler === 'musicParty';
     const canvas = this.engine.canvas()?.getBoundingClientRect();
-    const width = Math.min(210, window.innerWidth - 16);
+    const width = Math.min(music ? 310 : 210, window.innerWidth - 16);
     const pos = Math.max(8, Math.min(window.innerWidth - width - 8, (anchor?.x ?? (canvas?.left || 0) + 54) - width / 2));
-    const bottom = Math.max(8, Math.min(window.innerHeight - 255, window.innerHeight - (anchor?.y ?? (canvas?.bottom || window.innerHeight) - 90) + 8));
+    const bottom = Math.max(8, Math.min(window.innerHeight - (music ? 390 : 255), window.innerHeight - (anchor?.y ?? (canvas?.bottom || window.innerHeight) - 90) + 8));
     const options = item.options.map(o => `<button type="button" data-action="item-option" data-arg="${esc(o.id)}">
-      <span>${esc(o.name)}</span><small></small></button>`).join('');
+      <span>${esc(o.name)}${music ? ` <b>${esc(PARTY[o.id].bonus)}</b><em>${esc(PARTY[o.id].native)}</em>` : ''}</span><small></small></button>`).join('');
     return `<div class="item-menu-dismiss" data-action="dismiss-item-menu"></div>
       <section class="item-menu" aria-label="${esc(item.name)}" style="left:${pos}px;bottom:${bottom}px;width:${width}px">
-      <div class="item-menu-title">${esc(item.name)} <small></small></div>${options}</section>`;
+        <div class="item-menu-title">${esc(item.name)} <small></small>${music ? ' · 25–30 秒<em>全体血量、攻速、攻击力各 +50%</em>' : ''}</div>${options}</section>`;
   }
 
   hudHtml() {
@@ -220,7 +238,9 @@ export class Hud {
     const total = w?.rules.match_s || 480;
     const left = econ ? econ.timeLeft : total;
     const seconds = this.crisisSeconds;
-    const crisis = seconds > 0 ? `<div class="crisis">⚙ 智械危机 · ${seconds} 秒</div>` : '';
+    const genre = this.partySeconds && w?.items.find(i => i.handler === 'musicParty')?.options.find(o => o.id === this.party.jam);
+    const crisis = genre ? `<div class="crisis party">♫ ${esc(genre.name)} · ${this.partySeconds} 秒</div>`
+      : seconds > 0 ? `<div class="crisis">⚙ 智械危机 · ${seconds} 秒</div>` : '';
     const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
     const waiting = !this.isZombie && s.zombieReady === false ? '<div class="hint">等待僵尸方选卡…计时尚未开始</div>' : '';
     const bot = this.isZombie && s.botLawn ? '<div class="bot-lawn">植物方是简化机器人，原版特殊能力需在真实对局中测试</div>' : '';
@@ -244,7 +264,8 @@ export class Hud {
         ? Math.min(...modern.rifts.map(r => r.left))
         : c.handler === 'portal' && portals?.length === MAX_PORTAL_PAIRS && portals.every(p => p.b)
           ? Math.min(...portals.map(p => p.left)) : 0;
-      const wait = c.handler === 'tsunami' || c.handler === 'octopusParty' ? st.cd : limit;
+      const wait = c.handler === 'musicParty' ? this.partySeconds
+        : c.handler === 'tsunami' || c.handler === 'octopusParty' ? st.cd : limit;
       const placement = c.handler === 'portal' && slot.remaining ? '放 B 门' : slot?.remaining ? `剩 ${slot.remaining}` : '';
       const ratio = st.cd && c.cooldown > 0 ? Math.min(1, st.cd / c.cooldown) : 0;
       const cls = ['zcard', c.kind === 'item' ? 'item' : '', this.selected?.id === c.id ? 'sel' : '', (slot ? !slot.usable : st.poor) ? 'poor' : ''].join(' ');
@@ -292,18 +313,29 @@ export class Hud {
 
   tickBoard() {
     // Playback can cross a second boundary after the last network change event.
-    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0)) this.update();
+    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0) || this.partySeconds !== (this.lastPartySeconds ?? 0)) this.update();
     const layer = this.overlay.layers.board;
     const s = this.state;
     let rects;
     const source = this.match.lawn ?? this.match.replica;
+    const now = this.boardTime;
+    if (s?.phase === 'running' && s.world === 'iceage' && source?.running) {
+      const view = this.engine.frostArmorView?.(id => this.isZombie
+        ? source.frostArmorHp(id) : source.items.frostArmor?.hp(id));
+      if (view?.shields.length || this.frostView) {
+        this.frostView ??= new FrostArmorOverlay(this.overlay.layers.effects);
+        this.frostView.render(view, now, this.match.textures?.items?.frost_armor);
+      }
+    } else if (this.frostView) {
+      this.frostView.clear();
+      this.frostView = null;
+    }
     const storm = s?.phase === 'running' && s.side === SIDES.PLANT && this.match.lawn?.items?.nightStorm;
     // A DOM flight would otherwise reveal the landing sites above a native blackout.
     const flights = s?.phase === 'running' && (!storm || storm.frame?.flash) &&
       (this.match.lawn?.items?.airdrop?.flights ?? this.match.replica?.flights);
     if (flights?.length || this.airdropCanvas) {
       if (flights?.length) rects = this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.airdropCanvas = showAirdrops(this.overlay.layers.effects, this.airdropCanvas,
         rects, flights, now, this.match.textures?.items?.rainforest_drop);
     }
@@ -316,26 +348,22 @@ export class Hud {
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {
       if (balls?.length) rects = this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.desertCanvas = showTumbleweeds(this.overlay.layers.effects, this.desertCanvas, rects, balls, now,
         this.match.textures?.items?.desert_travel);
     }
     const waves = s?.phase === 'running' && (this.match.lawn?.items?.tsunamis ?? this.match.replica?.tsunamis);
     if (waves?.length || this.tsunamiCanvas) {
       if (waves?.length) rects = this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.tsunamiCanvas = showTsunamis(this.overlay.layers.effects, this.tsunamiCanvas, rects, waves, now);
     }
     const shots = s?.phase === 'running' && (this.match.lawn?.items?.octopusParty?.shots ?? this.match.replica?.octopusShots);
     if (shots?.length || this.octopusCanvas) {
       if (shots?.length) rects ??= this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.octopusCanvas = showOctopusParty(this.overlay.layers.effects, this.octopusCanvas, rects, shots, now,
         this.match.textures?.items?.octopus_party);
     }
     const drops = s?.phase === 'running' && source?.decaySuns;
     if (drops?.size) {
-      const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
       const paused = !!(s.peerLost || source.pause?.held || this.engine.isPaused?.());
       this.decayView ??= new DecaySunOverlay(this.overlay.layers.effects,
         this.isZombie ? id => this.match.detonateSun(id) : null);
@@ -347,7 +375,6 @@ export class Hud {
     }
     const wind = s?.phase === 'running' && (this.match.lawn?.items?.wind ?? this.match.replica?.wind);
     if (wind || this.windCanvas) {
-      const now = this.match.lawn?.time ?? this.match.replica?.playTime ?? this.match.replica?.frozenTime;
       if (wind) rects = this.rects();
       this.windCanvas = showSkyWind(this.overlay.layers.effects, this.windCanvas, rects, now - wind?.start, wind?.cells);
     }
@@ -499,6 +526,7 @@ export class Hud {
   }
 
   dispose() {
+    this.frostView?.clear();
     this.nightStormCanvas?.remove();
     this.airdropCanvas?.remove();
     this.tsunamiCanvas?.remove();

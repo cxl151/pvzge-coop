@@ -10,6 +10,7 @@ import { readTsunamis } from './beach.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
 import { readCrisisEnd } from './future.js';
+import { readParty } from './eighties.js';
 import { readFlights } from './rainforestDrop.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 import { RACK_TYPES } from './kongfu.js';
@@ -41,7 +42,9 @@ export class Replica {
     this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
+    this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
+    this.hasLostCityTraps = world?.id === 'lostcity';
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
@@ -72,6 +75,12 @@ export class Replica {
   begin() {
     if (this.running) return;
     this.running = true;
+    if (this.hasLostCityTraps) {
+      try {
+        this.traps = this.engine?.mirrorLostCityTraps?.();
+        this.traps?.sync();
+      } catch (e) { this.log('trap setup: ' + e.message); }
+    }
     this.mowers = this.engine?.replicaMowers?.();
     this.mowers?.sync();
     this.offDeath = this.ctx.entities.watchDeath?.(ev => {
@@ -98,6 +107,8 @@ export class Replica {
     }
     this.mowers?.close();
     this.mowers = null;
+    try { this.traps?.close(); } catch (e) { this.log('trap cleanup: ' + e.message); }
+    this.traps = null;
     try { this.restoreFog?.(); } catch (e) { this.log('fog cleanup: ' + e.message); }
     this.restoreFog = null;
     try { this.sunDrops?.close(); } catch (e) { this.log('sun cleanup: ' + e.message); }
@@ -113,6 +124,7 @@ export class Replica {
     this.flights = [];
     this.tumbleweeds = [];
     this.crisisUntil = null;
+    this.syncParty(null);
     this.decaySuns?.clear();
     try { this.charges?.close(); } catch (e) { this.log('sky charge cleanup: ' + e.message); }
     this.charges = null;
@@ -251,6 +263,10 @@ export class Replica {
     }
   }
 
+  frostArmorHp(localId) {
+    return this.byRemote.get(this.byLocal.get(localId))?.frostHp;
+  }
+
   forget(remoteId) {
     const entry = this.byRemote.get(remoteId);
     if (!entry) return;
@@ -319,10 +335,11 @@ export class Replica {
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
     if (e.kind === 'zombie') {
+      entry.frostHp = e.frostHp;
       this.setMotionTarget(entry, e, snap);
       // Change the local cap before correcting HP. Otherwise healing is capped
       // at normal health and expiry looks like a new hit against the armor.
-      if (this.hasCrisis) {
+      if (this.hasCrisis || this.hasParty) {
         try {
           if (entry.motion?.syncCrisisHealth?.(e.crisisHp)) snap = handle.snapshot();
         } catch (error) { this.log('mirror crisis health: ' + error.message); return; }
@@ -476,8 +493,24 @@ export class Replica {
     }
   }
 
+  syncParty(party) {
+    this.party = party;
+    try {
+      if (party) {
+        this.jamPlayer ??= this.engine?.mirrorMusicParty?.();
+        this.jamPlayer?.play(party.playing);
+      } else {
+        const player = this.jamPlayer;
+        this.jamPlayer = null;
+        player?.close();
+      }
+    } catch (e) { this.log('mirror music party: ' + e.message); }
+  }
+
   onSnapshot(msg) {
     if (!this.running) return;
+    try { this.traps?.sync(msg.sceneItems?.lostCityTraps); }
+    catch (e) { this.log('trap mirror: ' + e.message); }
     this.modern = readModernScene(msg.sceneItems?.modern);
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
@@ -485,6 +518,7 @@ export class Replica {
     if (this.hasAirdrop) this.flights = readFlights(msg.sceneItems?.rainforestDrop, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
+    if (this.hasParty) this.syncParty(readParty(msg.sceneItems?.musicParty, msg.at));
     if (this.hasThunder) {
       const charges = msg.sceneItems?.thunder;
       if (Array.isArray(charges) && (charges.length || this.charges)) {

@@ -95,6 +95,8 @@ input { font: inherit; }
 .timer .crisis { margin-top: 4px; padding: 2px 6px; background: #093743; border-radius: 6px;
   font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; color: #92f5ff; }
 .timer:has(.crisis) ~ .bot-lawn { top: 108px; }
+.timer .party { background: #4f1656; color: #ffe5fc; }
+.zcard[data-arg="music_party"]:disabled .item-icon { filter: grayscale(.8); }
 .corner { position: fixed; right: 12px; top: 12px; display: flex; gap: 8px; }
 .corner .btn { padding: 6px 12px; font-size: 13px; }
 .lost { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px; background: rgba(183,28,28,.85); font-size: 14px; }
@@ -207,6 +209,8 @@ button.decay-orb:enabled:is(:hover,:focus-visible) { filter: brightness(1.2) dro
   padding: 6px 8px; border: 1px solid #a3713c; border-radius: 6px; background: #784d29; color: #fff5ce;
   font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .item-menu button small { color: #ffe3a1; white-space: nowrap; }
+.item-menu b { margin-left: 6px; color: #baf6ff; font-size: 13px; }
+.item-menu em { display: block; margin-top: 3px; color: #ffe3c4; font-size: 12px; font-weight: 400; font-style: normal; }
 .item-menu button:hover:not(:disabled), .item-menu button:focus-visible { background: #936534; outline: 1px solid #e7b35e; }
 .item-menu button:disabled { opacity: .5; cursor: default; }
 

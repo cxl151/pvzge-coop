@@ -9,13 +9,18 @@ import { mirrorMowers, watchMowers } from './nativeMowers.js';
 import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
-import { createMechCrisis, CrisisHealth } from './future.js';
+import { createMechCrisis } from './future.js';
+import { BoostHealth } from './nativeBoost.js';
+import { createMusicParty, nativeJamPlayer } from './eighties.js';
+import { mirrorSnowstorm, snowstormPrefab, snowstormWave, startSnowstorm } from './iceage.js';
+import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
-import { watchBossFriendlyFire } from './nativeBoss.js';
+import { isBoulderHit, watchBossFriendlyFire } from './nativeBoss.js';
+import { lostCityTrapCooldowns, mirrorLostCityTraps } from './lostCity.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
 
@@ -42,6 +47,9 @@ export function createEngine(ctx, log = () => {}) {
   let cc = null;
   let loading = null;
   const characterAnimations = new WeakMap();
+  // The native tween field is also used by sandstorms. Track the actual
+  // entrance, not a pooled zombie component that may be reused later.
+  const snowstormTweens = new WeakSet();
   let animationSequence = 0;
 
   async function init() {
@@ -209,6 +217,36 @@ export function createEngine(ctx, log = () => {}) {
       return { x: rect.left + screen.x / outputCamera.width * rect.width, y: rect.top + (1 - screen.y / outputCamera.height) * rect.height };
     };
     return { project, rect };
+  }
+
+  // Project each local model after movement interpolation. Actual hit bounds
+  // keep the shield at chest height for both a weasel and a gargantuar.
+  function frostArmorView(readHp) {
+    const shields = [];
+    let camera;
+    try {
+      const width = findClass('Square')?.SquareWidth;
+      if (!(width > 0)) return;
+      for (const z of characterPool('zombie')) {
+        const hp = readHp(z.uuid);
+        if (!(hp > 0) || z.dead || z.node?.isValid === false) continue;
+        camera ??= projection();
+        if (!camera) return;
+        const { project, rect } = camera;
+        const body = z.bodyRecReal;
+        const xs = body?.prjX?.(), ys = body?.prjY?.();
+        const hasBody = xs?.y > xs?.x && ys?.y > ys?.x;
+        const x = hasBody ? (xs.x + xs.y) / 2 : z.worldPositionX;
+        const y = hasBody ? ys.x + (ys.y - ys.x) * .4 :
+          z.worldPositionY + (z.height || 0) - (z.depth || 0) + width * .5;
+        const size = hasBody ? Math.max(width * .4, Math.min(width * .9, (ys.y - ys.x) * .54)) : width * .6;
+        const point = project(x, y);
+        const pixels = Math.abs(project(x + size, y).x - point.x);
+        if (![point.x, point.y, pixels].every(Number.isFinite) || !pixels) continue;
+        shields.push({ id: z.uuid, hp, size: pixels, x: point.x - rect.left - pixels * .35, y: point.y - rect.top });
+      }
+    } catch (e) { log('frost armor projection: ' + e.message); }
+    return { shields, rect: camera?.rect };
   }
 
   // Client-pixel rectangles of the 5x9 grid. Columns 9 and 10 are extrapolated beyond the right edge.
@@ -671,7 +709,7 @@ export function createEngine(ctx, log = () => {}) {
     };
   }
 
-  function zombieFrame(id, lane, x, crisis) {
+  function zombieFrame(id, lane, x, boost) {
     const Square = findClass('Square');
     if (!Number.isFinite(x) || !Square?.SquareWidth || !Number.isInteger(lane)) return null;
     const origin = Square.getSquareWorldPosition(lane, 0).x;
@@ -679,14 +717,15 @@ export function createEngine(ctx, log = () => {}) {
     const type = typeof z?.Zombie_Type === 'string' ? z.Zombie_Type.replace(/^RTID\(([^@]+)@[^)]+\)$/, '$1') : null;
     return {
       boardX: ((z?.worldPositionX ?? x) - origin) / Square.SquareWidth,
-      pose: z?.isEating ? 'eat' : z?.isWalking ? 'walk' : z?.isIdling ? 'idle' : null,
+      pose: snowstormTweens.has(z?.sandStormTween) ? 'snowstorm'
+        : z?.isEating ? 'eat' : z?.isWalking ? 'walk' : z?.isIdling ? 'idle' : null,
       nativeType: type,
       animation: characterAnimation(z),
       ignited: typeof z?.ignited === 'boolean' ? z.ignited : undefined,
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
       potions: z && [z.potionSpeedLevel || 0, z.potionToughnessLevel || 0, !!z.potionInvisible],
       knightHp: knightHelmetHealth(z),
-      crisisHp: crisis?.boosted?.(z),
+      crisisHp: boost?.boosted?.(z),
       elevation: Square.SquareHeight > 0 && Number.isFinite(z?.height) && Number.isFinite(z?.depth)
         ? (z.height - z.depth) / Square.SquareHeight : undefined,
       facing: Number.isFinite(z?.scale) && z.scale !== 0 ? Math.sign(z.scale) : undefined,
@@ -717,7 +756,7 @@ export function createEngine(ctx, log = () => {}) {
       const original = proto[method];
       if (typeof original !== 'function') continue;
       function watched(...args) {
-        if (effect === 'throwAway' && !isRackThrow(this)) return original.apply(this, args);
+        if (effect === 'throwAway' && !isRackThrow(this) && !isBoulderHit()) return original.apply(this, args);
         // The cell dispatch calls each plant's own normalSmash, including WallNut's override.
         const targets = effect === 'smash' && !this.isAirRaidPlant
           ? (this.inLnC?.getAllPlants?.() ?? [this])
@@ -796,6 +835,7 @@ export function createEngine(ctx, log = () => {}) {
     const originals = Object.keys(guards).map(key => [key, owns.call(z, key), z[key]]);
     Object.assign(z, guards);
     let pose = null;
+    let snowstorm;
     let lastAnimation = null;
     let fallback = null;
     let animatedDisplay = null;
@@ -803,7 +843,7 @@ export function createEngine(ctx, log = () => {}) {
     return {
       syncKnightHelmet: knightHelmet?.sync,
       syncCrisisHealth(active) {
-        if (active) return (crisisHealth ??= new CrisisHealth()).sync([z]);
+        if (active) return (crisisHealth ??= new BoostHealth()).sync([z]);
         if (!crisisHealth) return false;
         crisisHealth.clear();
         crisisHealth = null;
@@ -817,6 +857,13 @@ export function createEngine(ctx, log = () => {}) {
         if (changeLane) z.worldPositionY = floor;
         z.worldPositionX = start.x + boardX * Square.SquareWidth;
         if (changeLane) z.judgeInLnC?.();
+        if (motionPose === 'snowstorm') {
+          if (snowstorm === undefined) snowstorm = mirrorSnowstorm(z, log) ?? null;
+          else snowstorm?.move();
+        } else if (snowstorm !== undefined) {
+          snowstorm?.close();
+          snowstorm = undefined;
+        }
         const display = z.body?.db;
         const { animation, ignited, haveImp, potions, facing } = visual || {};
         if (Number.isFinite(elevation) && Square.SquareHeight > 0) {
@@ -881,6 +928,7 @@ export function createEngine(ctx, log = () => {}) {
         try { update(); } finally { applyingHealth = false; }
       },
       close(message) {
+        snowstorm?.close();
         if (animatedDisplay) animatedDisplay.timeScale = Number.isFinite(originalSpeed) ? originalSpeed : 1;
         crisisHealth?.clear();
         knightHelmet?.close();
@@ -1048,6 +1096,8 @@ export function createEngine(ctx, log = () => {}) {
     setFogColumns, fogSnapshot, syncFog, mowerCount, mowerLanes, isPaused, LANES, COLS,
     gamingSpeed: () => globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed,
     watchBossFriendlyFire: () => watchBossFriendlyFire(findClass),
+    lostCityTrapCooldowns: () => lostCityTrapCooldowns(findClass('Square')),
+    mirrorLostCityTraps: () => mirrorLostCityTraps(findClass('Square')),
     watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
       globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts')?.ZombiePool, globalThis.System?.entries?.()),
     lightenReplicaFog: () => lightenReplicaFog(findClass('Fog'), fog => litFogs.has(fog)),
@@ -1074,6 +1124,17 @@ export function createEngine(ctx, log = () => {}) {
     prepareWeaponRacks: prepareTombs, watchRackCollisions,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
+    castSnowstorm(type, signal, announce) {
+      if (!snowstormPrefab()) return false;
+      return startSnowstorm(levelController(), snowstormWave(type), signal, zombie => {
+        if (zombie.sandStormTween) snowstormTweens.add(zombie.sandStormTween);
+        announce(zombie.uuid);
+      }, log);
+    },
+    // GE displays the localized warning before checking for an empty roster.
+    playSnowstormWarning: () => runWaveAction('readWave_StormZombieSpawnerProps', { Type: 'snowstorm', Zombies: [] }),
+    createFrostArmor: () => createFrostArmor(globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts'), log),
+    frostArmorView,
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
     blackoutLawn, playThunderSound,
@@ -1083,6 +1144,8 @@ export function createEngine(ctx, log = () => {}) {
     },
     mirrorSkyCharges: () => mirrorSkyCharges(findClass('Square')),
     createMechCrisis: () => createMechCrisis(zombieClass()),
+    createMusicParty: () => createMusicParty(zombieClass(), findClass),
+    mirrorMusicParty: () => nativeJamPlayer(),
     damagePlantLayer(id, lane, col, amount) {
       // Plant.dealDamage redirects an entire stack to its front layer.
       // Apply this hit directly to each plant and retain native damage rules.

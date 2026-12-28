@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
-import { nightStormFrame } from '../mod/src/game/lostCity.js';
+import { buildLevelObjects } from '../mod/src/game/level.js';
+import { lostCityTrapCooldowns, mirrorLostCityTraps, nightStormFrame } from '../mod/src/game/lostCity.js';
+import { Replica } from '../mod/src/game/replica.js';
 import { FLIGHT_SECONDS, pickDropCells, planFlight, readFlights } from '../mod/src/game/rainforestDrop.js';
 import { Hud } from '../mod/src/ui/hud.js';
 import { drawNightStorm } from '../mod/src/ui/nightStormOverlay.js';
@@ -29,6 +31,97 @@ function match(t, engine) {
   }
   return { game, packets, lawn, cast };
 }
+
+test('both Lost City roles start with five fire traps on the right and three forward boulders', () => {
+  const expected = [
+    ...[0, 1, 2, 3, 4].map(row => ['flame', 8, row, 7.5]),
+    ['boulder_forward', 0, 0, 30], ['boulder_forward', 0, 4, 30], ['boulder_forward', 2, 2, 30],
+  ];
+  for (const role of ['lawn', 'replica']) {
+    const objects = buildLevelObjects(world, role);
+    const { StageModule, Modules } = objects[0].objdata;
+    assert.equal(StageModule, 'RTID(LostCityStage@LevelModules)');
+    assert.deepEqual(Modules.filter(ref => ref.includes('Traps')), ['RTID(LostCityTraps@CurrentLevel)']);
+    const groups = objects.filter(o => o.objclass === 'TrapTileProperties');
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0].aliases, ['LostCityTraps']);
+    const tiles = groups[0].objdata.TrapTiles;
+    assert.deepEqual(tiles.map(t => [t.Group, t.Location.mX, t.Location.mY, t.RecoverDelay]), expected);
+    tiles[0].Location.mY = 9; // Native changes cannot leak into another launch.
+    for (const other of tables.worlds.filter(w => w.id !== world.id)) {
+      const level = buildLevelObjects(other, role);
+      assert.ok(!level.some(o => o.objclass === 'TrapTileProperties'));
+      assert.ok(!level[0].objdata.Modules.some(ref => ref.includes('LostCityTraps')));
+    }
+  }
+});
+
+test('trap snapshots mirror native cooldowns and fire displays without allowing replica hits', t => {
+  const previous = globalThis.System;
+  globalThis.System = { get: path => path.endsWith('/GroundFire.ts') && {
+    GroundFireColorEnum: { green: 1 }, GroundFireSpreadStyleEnum: { split: 0 },
+  } };
+  t.after(() => { globalThis.System = previous; });
+  const fire = [], sounds = [];
+  const hit = () => assert.fail('replica must not apply trap damage');
+  const tile = {
+    trigger: hit, specialTileUpdate: hit, objdataOwn: { FlameDuration: 3 },
+    playTrigger: () => sounds.push('trigger'), inLnC: { addLaneFire: (...args) => fire.push(args) },
+  };
+  const rock = { trigger: hit, specialTileUpdate: hit };
+  const square = (flame, boulder) => ({ getLnC: (row, col) => {
+    if (row === 1 && col === 8) return { TrapTiles: [flame] };
+    if (row === 2 && col === 2) return { TrapTiles: [boulder] };
+  } });
+  const source = square({ recoverCD: 7.375 }, { recoverCD: 29.5 });
+  const { packets, lawn } = match(t, { lostCityTrapCooldowns: () => lostCityTrapCooldowns(source) });
+  lawn.onMessage({ k: M.RESYNC });
+  const snap = packets.findLast(p => p.k === M.SNAP);
+  assert.deepEqual(snap.sceneItems.lostCityTraps, [0, 7375, 0, 0, 0, 0, 0, 29500]);
+  const replica = new Replica({ ctx: fakeGame().ctx, send() {}, world,
+    engine: { mirrorLostCityTraps: () => mirrorLostCityTraps(square(tile, rock)) } });
+  replica.begin();
+  t.after(() => replica.stop());
+  tile.specialTileUpdate(.1);
+  rock.trigger();
+  replica.onSnapshot(snap);
+  replica.onSnapshot(snap);
+  assert.deepEqual(fire, [[2.875, 4, 1, 0]]);
+  assert.deepEqual(sounds, ['trigger']);
+  assert.deepEqual(rock.IdleAnmList, ['Idle_Down']);
+  assert.equal(rock.recoverCD, 29.5);
+  const sync = ms => replica.onSnapshot({ ...snap, sceneItems: { lostCityTraps: [0, ms] } });
+  sync(2000);
+  sync(8000);
+  assert.equal(tile.recoverCD, 2);
+  sync(7500); // A second sandbag can arrive during cooldown.
+  assert.equal(fire.length, 2);
+  sync(0);
+  assert.deepEqual(tile.IdleAnmList, ['Idle']);
+  sync(3500); // A late resync shows the depressed tile without relighting the lane.
+  assert.deepEqual(tile.IdleAnmList, ['Idle_Down']);
+  assert.equal(fire.length, 2);
+  replica.stop();
+  assert.equal(tile.specialTileUpdate, hit);
+  assert.equal(rock.trigger, hit);
+});
+
+test('missing ground fire capabilities still allow all eight cooldowns to be mirrored', t => {
+  const previous = globalThis.System;
+  t.after(() => { globalThis.System = previous; });
+  const green = { green: 1 }, split = { split: 0 };
+  for (const [color, spread, cell] of [[null, split, {}], [green, null, {}], [green, split, null], [green, split, {}]]) {
+    globalThis.System = { get: () => ({ GroundFireColorEnum: color, GroundFireSpreadStyleEnum: spread }) };
+    if (!color || !spread) cell.addLaneFire = () => assert.fail('incomplete fire arguments');
+    const tiles = Array.from({ length: 8 }, () => ({ inLnC: cell, objdataOwn: { FlameDuration: 3 } }));
+    let index = 0;
+    const mirror = mirrorLostCityTraps({ getLnC: () => ({ TrapTiles: [tiles[index++]] }) });
+    const timers = [7500, 6000, 5000, 4000, 3000, 30000, 0, 25000];
+    mirror.sync(timers);
+    assert.deepEqual(tiles.map(tile => tile.recoverCD), timers.map(ms => ms / 1000));
+    mirror.close();
+  }
+});
 
 test('Lost City shows both skills with their own transparent icons and energy costs', () => {
   assert.equal(world.rules.night, 0);

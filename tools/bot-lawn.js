@@ -1,9 +1,13 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
+import { SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
+import { PARTY } from '../mod/src/game/eighties.js';
+import { BOOST_FACTOR } from '../mod/src/game/nativeBoost.js';
 import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/kongfu.js';
 
 const PLANTS = {
@@ -32,6 +36,7 @@ export function createBotLawn(world) {
   const water = col => world.id === 'beach' && col >= FIRST_WATER_COL && col <= LAST_LAWN_COL;
   const topPlant = tile => plants.get(tile) ?? pads.get(tile);
   const racks = new Map(), squids = new Map(), holes = [];
+  const snowstorms = [];
   const bound = p => squids.has(key(p.lane, p.col));
   const canBindOctopus = (lane, col) => {
     const p = topPlant(key(lane, col));
@@ -51,9 +56,9 @@ export function createBotLawn(world) {
   const ordinaryTypes = new Set([basicType, ...['armor1', 'armor2', 'armor3', 'armor4', 'flag'].map(suffix => basicType + '_' + suffix),
     world.id + '_imp']);
   const future = world.id === 'future';
-  const beachTypes = new Set(world.id === 'beach' ? world.zombies.map(card => card.type) : []);
+  const simulatedTypes = new Set(['beach', 'eighties'].includes(world.id) ? world.zombies.map(card => card.type) : []);
   const supportsZombie = type => ordinaryTypes.has(type) || gargantuar(type) || torch(type) ||
-    beachTypes.has(type) || (future && isMechanicalType(type));
+    simulatedTypes.has(type) || (future && isMechanicalType(type));
   // Allow summoned waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
   const summonTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : world.id === 'pirate' ? PIRATE_LANDING_WAVE : []);
@@ -61,7 +66,21 @@ export function createBotLawn(world) {
   const shooter = sky ? 'skyshooter' : 'peashooter';
   let windy = false;
   let crisis = false;
+  let party = null;
   const mechFactor = e => crisis && e.kind === 'zombie' && isMechanicalType(e.type) ? CRISIS_FACTOR : 1;
+  const healthFactor = e => party && e.kind === 'zombie' ? BOOST_FACTOR : mechFactor(e);
+  const attackRate = z => party ? party.rate ?? BOOST_FACTOR : mechFactor(z);
+  const incoming = e => party && e.kind === 'zombie' ? party.incoming ?? 1 : 1 / mechFactor(e);
+  function setParty(stats) {
+    if (party === stats) return;
+    party = stats;
+    for (const z of entities.values()) {
+      if (z.kind !== 'zombie') continue;
+      const factor = stats ? BOOST_FACTOR : 1 / BOOST_FACTOR;
+      z.hp *= factor;
+      z.maxHp *= factor;
+    }
+  }
   function setCrisis(active) {
     if (active === crisis) return;
     crisis = active;
@@ -83,8 +102,10 @@ export function createBotLawn(world) {
   const handle = e => ({
     id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
     snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
-    damage: amount => {
-      e.hp = Math.max(0, e.hp - amount / mechFactor(e));
+    damage: (amount, options) => {
+      const type = options?.damageType;
+      const overflow = absorbFrost(e.frost, amount * incoming(e), type === 'fire' || type === 1);
+      e.hp = Math.max(0, e.hp - overflow);
       if (e.hp === 0) remove(e);
       return { ok: true };
     },
@@ -104,7 +125,7 @@ export function createBotLawn(world) {
       ? (/gargantuar|mech|zomboss/i.test(type) ? 1100 : /armor[2-4]|bucket|brick/i.test(type) ? 530 : /armor1|cone/i.test(type) ? 360 : 190)
       : type === OCTOPUS_TYPE ? OCTOPUS_HP : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
     const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, next: t + 4, pose: 'idle' };
-    e.hp = e.maxHp = hp * mechFactor(e);
+    e.hp = e.maxHp = hp * healthFactor(e);
     if (windy && type === 'skyshooter') e.dizzy = true;
     entities.set(e.id, e);
     if (kind === 'plant') (type === 'lilypad' ? pads : plants).set(key(lane, col), e);
@@ -186,7 +207,7 @@ export function createBotLawn(world) {
   }
 
   function attackPlant(z, plant, dt) {
-    const rate = mechFactor(z);
+    const rate = attackRate(z);
     if (z.smash) {
       z.smash.age += dt * rate;
       if (z.smash.age >= 1.25 && !z.smash.hit) {
@@ -210,7 +231,8 @@ export function createBotLawn(world) {
       z.smash = { target: plant, start: t, age: 0, hit: false };
     } else {
       z.pose = 'eat';
-      plant.hp -= (90 * rate) * (dt * rate); // Bite power and attack time scale independently.
+      const power = party ? party.power ?? BOOST_FACTOR : rate;
+      plant.hp -= (90 * power) * (dt * rate);
       if (plant.hp <= 0) remove(plant, z);
     }
     return true;
@@ -307,7 +329,7 @@ export function createBotLawn(world) {
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
-        const damage = 25 / mechFactor(target);
+        const damage = absorbFrost(target.frost, 25 * incoming(target), false);
         const blocked = Math.min(target.helmet || 0, damage);
         if (blocked) target.helmet -= blocked;
         target.hp -= damage - blocked;
@@ -318,9 +340,32 @@ export function createBotLawn(world) {
     }
   }
 
+  // Without a level controller, approximate GE's least-health lane selection
+  // and its three-second slide plus one second at rest.
+  function advanceSnowstorms() {
+    while (snowstorms.length && snowstorms[0].at <= t + 1e-8) {
+      const { type, signal, announce, at } = snowstorms.shift();
+      if (signal.aborted) continue;
+      const health = Array(LANES).fill(0);
+      for (const z of entities.values()) if (z.kind === 'zombie') health[z.lane] += z.hp;
+      for (let i = 0; i < SNOWSTORM_COUNT; i++) {
+        const least = Math.min(...health);
+        const lanes = health.flatMap((hp, lane) => hp === least ? [lane] : []);
+        const lane = lanes[Math.floor(Math.random() * lanes.length)];
+        const col = SNOWSTORM_FIRST_COL + Math.floor(Math.random() * (SNOWSTORM_END_COL - SNOWSTORM_FIRST_COL));
+        const z = add('zombie', type, lane, LAST_LAWN_COL);
+        z.storm = { at, target: col + Math.random() * .6 - .3 };
+        z.pose = 'snowstorm';
+        health[lane] += z.hp;
+        announce(z.id);
+      }
+    }
+  }
+
   function step(dt) {
     if (ended || !(dt > 0)) return;
     t += dt;
+    if (snowstorms.length) advanceSnowstorms();
     if (holes.length) advanceHoles();
     if (!world.rules.night && t >= skyAt - 2.5) {
       const index = Math.round((skyAt - 6) / 7);
@@ -367,11 +412,18 @@ export function createBotLawn(world) {
     for (const [lane, row] of rows.entries()) {
       for (const z of row) {
         if (!entities.has(z.id)) continue;
+        if (z.storm) {
+          const age = t - z.storm.at;
+          z.x = z.storm.target + (LAST_LAWN_COL - z.storm.target) * Math.max(0, 1 - age / 3) ** 2;
+          z.col = Math.round(z.x);
+          if (age < 4) continue;
+          delete z.storm;
+        }
         if (racks.size && pickUpRack(z)) continue;
         const p = topPlant(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
-        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1) * mechFactor(z);
+        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -419,6 +471,35 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    createFrostArmor: () => ({
+      cast() {
+        let equipped = false;
+        for (const z of entities.values()) {
+          if (z.kind !== 'zombie' || z.frost?.hp === FROST_HP) continue;
+          z.frost = { hp: FROST_HP };
+          equipped = true;
+        }
+        return equipped ? { ok: true, snapshot: true } : { ok: false, reason: 'no-target' };
+      },
+      hp: id => entities.get(id)?.frost?.hp,
+      tick() {},
+      close() { for (const z of entities.values()) delete z.frost; },
+    }),
+    castSnowstorm(type, signal, announce) {
+      if (!supportsZombie(type) || signal.aborted) return false;
+      snowstorms.push({ at: t + SNOWSTORM_DELAY, type, signal, announce });
+      return true;
+    },
+    createMusicParty: () => ({
+      start(jam) { setParty(PARTY[jam]); },
+      update() {},
+      heal(fraction) {
+        for (const z of entities.values()) {
+          if (z.kind === 'zombie') z.hp = Math.min(z.maxHp, z.hp + z.maxHp * fraction);
+        }
+      },
+      close() { setParty(null); },
+    }),
     createMechCrisis: () => ({
       start() { setCrisis(true); },
       update() {},
@@ -531,10 +612,10 @@ export function createBotLawn(world) {
       const attack = zombie?.smash;
       return {
         boardX: x,
-        crisisHp: zombie && mechFactor(zombie) > 1,
+        crisisHp: zombie && healthFactor(zombie) > 1,
         pose: zombie?.pose,
         animation: attack ? ['Smash', Math.round(attack.start * 1000), 1,
-          Math.min(1, attack.age / 3), mechFactor(zombie)] : undefined,
+          Math.min(1, attack.age / 3), attackRate(zombie)] : undefined,
         ignited: zombie && torch(zombie.type) ? true : undefined,
         knightHp: zombie?.helmet,
       };

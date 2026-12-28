@@ -28,6 +28,7 @@ export class NativeLawn {
     this.time = 0;
     this.items = new SceneItems({ ctx, engine, world, log, visual: (v, local) => this.emitVisual(v, local),
       spawnZombie: (type, lane, col, entrance) => this.spawnZombie(type, lane, col, entrance),
+      announceZombie: (id, type) => this.announceZombie(id, type),
       spawnType: id => this.zombies.get(id)?.type,
       onDrowned: (snap, x) => this.onDrowned(snap, x),
       moved: handles => this.announceMove(handles), now: () => this.time });
@@ -176,7 +177,10 @@ export class NativeLawn {
     if (kind === 'zombie') {
       life = this.zombies.get(snap.id);
       if (life && h) life.handle = h;
-      try { frame = this.engine.zombieFrame?.(snap.id, snap.laneIndex, snap.position?.x, this.items.crisis); } catch {}
+      const boost = this.items.party?.effect ?? this.items.crisis;
+      try { frame = this.engine.zombieFrame?.(snap.id, snap.laneIndex, snap.position?.x, boost); } catch {}
+      const frostHp = this.items.frostArmor?.hp(snap.id);
+      if (frostHp > 0) frame = { ...frame, frostHp };
       if (life && !life.unwatchDeath && Number.isInteger(snap.laneIndex)) {
         try {
           life.unwatchDeath = this.engine.watchZombieDeath?.(snap.id, snap.laneIndex, (details, dead) => {
@@ -413,6 +417,7 @@ export class NativeLawn {
   announceZombie(id, type, handle) {
     if (!this.running) return;
     if (this.items.crisisUntil != null) this.items.updateCrisis();
+    if (this.items.party) this.items.updateParty();
     this.deadZombies.delete(id);
     this.trackZombie(id, type);
     try {

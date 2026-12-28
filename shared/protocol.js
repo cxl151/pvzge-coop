@@ -108,13 +108,17 @@ export function packEntity(e) {
       tuple.push(true);
     }
   }
+  if (e.kind === 'zombie' && Number.isFinite(e.frostHp) && e.frostHp > 0) {
+    while (tuple.length < 17) tuple.push(null);
+    tuple.push(Math.ceil(e.frostHp));
+  }
   return tuple;
 }
 export function unpackEntity(a) {
   if (!Array.isArray(a) || a.length < 7) return null;
   const [id, kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing] = a;
   return { id: String(id), kind, type, lane, col, x, hp, boardX, pose, animation, ignited, haveImp, potions, knightHp, elevation, facing,
-    crisisHp: a[16] === true };
+    crisisHp: a[16] === true, frostHp: Number.isFinite(a[17]) && a[17] > 0 ? a[17] : 0 };
 }
 const round1 = v => (Number.isFinite(v) ? Math.round(v * 10) / 10 : null);
 

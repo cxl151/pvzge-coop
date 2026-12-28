@@ -9,6 +9,8 @@ import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
 import { Hud } from '../mod/src/ui/hud.js';
 import { OCTOPUS_TYPE } from '../mod/src/game/octopus.js';
+import { lostCityTrapCooldowns, mirrorLostCityTraps } from '../mod/src/game/lostCity.js';
+import { createFrostArmor } from '../mod/src/game/frostArmor.js';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { fakeGame, fakeEngine } from './fakeGame.js';
 
@@ -234,6 +236,56 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'modern verdict');
   assert.equal(host.match.state.result.stats.itemsUsed, 7);
+});
+
+test('Eighties peers retain the jam and the lock through reconnect, with no second cast or song restart', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  const starts = [], tracks = [];
+  host.match.engine.createMusicParty = () => ({
+    start(jam) { starts.push(jam); }, update() {}, close() { starts.push('end'); },
+  });
+  guest.match.engine.mirrorMusicParty = () => {
+    let last;
+    return {
+      play(jam) { if (jam !== last) tracks.push(jam); last = jam; },
+      close() { tracks.push('end'); },
+    };
+  };
+  host.session.hostRoom('eighties');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('eighties');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Eighties levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Eighties begin');
+  host.match.lawn.items.random = () => .5;
+  const [card] = tables.world('eighties').items;
+  assert.ok((await guest.match.place(card, null, null, 'jam_rap')).ok);
+  await until(() => { guest.game.tick(.2); return mirror.party?.jam === 'jam_rap'; }, 'party');
+  host.game.tick(12);
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'party baseline');
+  assert.ok(Math.abs(mirror.party.until - mirror.playTime - 15.5) < 1e-8);
+  assert.equal((await guest.match.place(card, null, null, 'jam_metal')).reason, 'party-active');
+  assert.deepEqual(starts, ['jam_rap']);
+  assert.deepEqual(tracks, starts);
+  host.game.tick(15.5);
+  host.game.interval();
+  await until(() => { guest.game.tick(.2); return !mirror.party; }, 'party expiry');
+  assert.deepEqual(tracks, ['jam_rap', 'end']);
+  assert.deepEqual(starts, tracks);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Eighties verdict');
+  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
 });
 
 test('Future peers share the mech boost and remaining green suns across a reconnect', async t => {
@@ -515,6 +567,80 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
+test('Iceage peers retain both snowstorm entrances and independent frost armor across reconnect', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('iceage');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('iceage');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Iceage levels');
+  const [card, armor] = tables.world('iceage').items;
+  const poses = new Map();
+  const units = [];
+  host.match.engine.createFrostArmor = () => createFrostArmor({
+    ZombiePool: { cm: {}, pool: () => units }, ZombieDamageType: { fire: 1 },
+  });
+  let spawn, warnings = 0, pose = 'snowstorm';
+  host.match.engine.castSnowstorm = (type, signal, announce) => {
+    spawn = () => {
+      for (const lane of [0, 3]) {
+        const uuid = host.game.add('zombie', 'iceage', lane, 8).id;
+        units.push({ uuid, health: 100, isAlive: () => true, damageScale: () => 1,
+          defaultDealDamage() {}, characterOnDisable() {} });
+        announce(uuid);
+      }
+    };
+    return true;
+  };
+  host.match.engine.zombieFrame = () => ({ boardX: pose === 'snowstorm' ? 6 : 4, pose });
+  guest.match.engine.playSnowstormWarning = () => { warnings++; return true; };
+  guest.match.engine.trackReplicaZombie = id => ({
+    position(x, lane, value) { poses.set(id, value); }, applyHealth(update) { update(); }, close() {},
+  });
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  const waitFor = (predicate, name) => until(() => { guest.game.tick(.1); return predicate(); }, name);
+  await until(() => mirror.running && host.match.lawn.ready, 'Iceage begin');
+  assert.ok((await guest.match.place(card)).ok);
+  await waitFor(() => warnings === 1, 'warning');
+  assert.equal(guest.match.state.econ.energy, 0);
+  assert.equal((await guest.match.place(card)).reason, 'energy');
+  host.game.tick(3);
+  spawn();
+  host.game.interval();
+  await waitFor(() => poses.size === 2, 'snowstorm spawns');
+  for (const lane of [1, 2]) host.game.kill(host.game.add('plant', 'wallnut', lane, 2).id);
+  host.game.interval();
+  await waitFor(() => guest.match.state.econ.energy === 2, 'armor energy');
+  assert.ok((await guest.match.place(armor)).ok);
+  const durability = () => [...poses.keys()].map(id => mirror.frostArmorHp(id)).sort((a, b) => a - b);
+  await waitFor(() => durability().every(hp => hp === 300), 'armor on both cones');
+  assert.equal(guest.match.state.econ.energy, 0);
+  units[0].defaultDealDamage({ damage: 100, damageType: 1 });
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'snowstorm baseline');
+  assert.deepEqual([...poses.values()], ['snowstorm', 'snowstorm']);
+  assert.deepEqual(durability(), [100, 300]);
+  units[0].defaultDealDamage({ damage: 100, damageType: 0 });
+  pose = 'walk';
+  host.game.tick(4);
+  host.game.interval();
+  await waitFor(() => [...poses.values()].every(value => value === 'walk'), 'snowstorm landed');
+  assert.deepEqual(durability(), [0, 300]);
+  assert.equal(warnings, 1);
+  assert.deepEqual(guest.game.spawned.filter(type => type !== 'wallnut'), [card.type, card.type]);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Iceage verdict');
+  assert.equal(guest.match.state.result.stats.itemsUsed, 2);
+});
+
 test('Lost City zombie host can place zombies in darkness and sees the same four drops as the guest', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
@@ -579,6 +705,72 @@ test('Lost City zombie host can place zombies in darkness and sees the same four
   host.match.surrender();
   await until(() => host.match.state.resultConfirmed, 'Lost City verdict');
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
+});
+
+test('Lost City traps keep cooldowns across reconnect and replay only new sandbag hits', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  const previous = globalThis.System;
+  globalThis.System = { get: path => path.endsWith('/GroundFire.ts') && {
+    GroundFireColorEnum: { green: 1 }, GroundFireSpreadStyleEnum: { split: 0 },
+  } };
+  t.after(() => { globalThis.System = previous; });
+  const displays = [];
+  const fire = { recoverCD: 0 }, rock = { recoverCD: 0 };
+  const damage = () => assert.fail('trap damage must stay on the plant lawn');
+  const mirrorFire = { trigger: damage, specialTileUpdate: damage, objdataOwn: { FlameDuration: 3 },
+    inLnC: { addLaneFire: seconds => displays.push(seconds) } };
+  const mirrorRock = { trigger: damage, specialTileUpdate: damage };
+  const board = (flame, boulder) => ({ getLnC(row, col) {
+    if (row === 4 && col === 8) return { TrapTiles: [flame] };
+    if (row === 0 && col === 0) return { TrapTiles: [boulder] };
+  } });
+  host.match.engine.lostCityTrapCooldowns = () => lostCityTrapCooldowns(board(fire, rock));
+  guest.match.engine.mirrorLostCityTraps = () => mirrorLostCityTraps(board(mirrorFire, mirrorRock));
+  host.session.hostRoom('lostcity');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('lostcity');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Lost City levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'match begin');
+  const waitFor = (condition, name) => until(() => { guest.game.tick(.1); return condition(); }, name);
+  function sendCooldowns(flame, boulder) {
+    fire.recoverCD = flame;
+    rock.recoverCD = boulder;
+    host.game.tick(.1);
+    host.game.interval();
+  }
+  mirrorFire.specialTileUpdate(.1);
+  mirrorRock.trigger();
+  sendCooldowns(7.5, 30);
+  await waitFor(() => mirrorRock.recoverCD === 30, 'both trap hits');
+  assert.deepEqual(displays, [3]);
+  sendCooldowns(6, 28.5);
+  await waitFor(() => mirrorFire.recoverCD === 6, 'cooldown before disconnect');
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'trap baseline');
+  assert.equal(mirrorRock.recoverCD, 28.5);
+  assert.equal(mirrorFire.recoverCD, 6);
+  assert.deepEqual(displays, [3]);
+  sendCooldowns(7.375, 28.375);
+  await waitFor(() => mirrorFire.recoverCD === 7.375, 'sandbag during cooldown');
+  assert.deepEqual(displays, [3, 2.875]);
+  sendCooldowns(0, 0);
+  await waitFor(() => mirrorRock.recoverCD === 0, 'trap recovery');
+  assert.deepEqual(mirrorFire.IdleAnmList, ['Idle']);
+  assert.deepEqual(mirrorRock.IdleAnmList, ['Idle']);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'verdict');
+  assert.equal(mirrorFire.specialTileUpdate, damage);
+  assert.equal(mirrorRock.trigger, damage);
 });
 
 test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {
