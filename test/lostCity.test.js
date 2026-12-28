@@ -106,6 +106,23 @@ test('trap snapshots mirror native cooldowns and fire displays without allowing 
   assert.equal(rock.trigger, hit);
 });
 
+test('missing ground fire capabilities still allow all eight cooldowns to be mirrored', t => {
+  const previous = globalThis.System;
+  t.after(() => { globalThis.System = previous; });
+  const green = { green: 1 }, split = { split: 0 };
+  for (const [color, spread, cell] of [[null, split, {}], [green, null, {}], [green, split, null], [green, split, {}]]) {
+    globalThis.System = { get: () => ({ GroundFireColorEnum: color, GroundFireSpreadStyleEnum: spread }) };
+    if (!color || !spread) cell.addLaneFire = () => assert.fail('incomplete fire arguments');
+    const tiles = Array.from({ length: 8 }, () => ({ inLnC: cell, objdataOwn: { FlameDuration: 3 } }));
+    let index = 0;
+    const mirror = mirrorLostCityTraps({ getLnC: () => ({ TrapTiles: [tiles[index++]] }) });
+    const timers = [7500, 6000, 5000, 4000, 3000, 30000, 0, 25000];
+    mirror.sync(timers);
+    assert.deepEqual(tiles.map(tile => tile.recoverCD), timers.map(ms => ms / 1000));
+    mirror.close();
+  }
+});
+
 test('Lost City shows both skills with their own transparent icons and energy costs', () => {
   assert.equal(world.rules.night, 0);
   assert.equal(card.name, '电闪雷鸣');

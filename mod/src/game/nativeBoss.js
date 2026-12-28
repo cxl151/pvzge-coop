@@ -1,5 +1,9 @@
 import { patchMethods } from './nativePatch.js';
 
+// Both stepped-on traps and boss sandbags use this synchronous collision path.
+let boulderHits = 0;
+export const isBoulderHit = () => boulderHits > 0;
+
 // Some bosses kill or move their targets directly, bypassing health entirely.
 // Keep allies out of the native attack's search, including the landing callback
 // shared by the world bosses. Never remove them from the actual lawn.
@@ -108,7 +112,9 @@ export function watchBossFriendlyFire(findClass) {
       }, ...args);
     });
     patch(boulder, 'detectEnemy', original => function (...args) {
-      return run(projectileSources.get(this), original, this, args);
+      boulderHits++;
+      try { return run(projectileSources.get(this), original, this, args); }
+      finally { boulderHits--; }
     });
   });
 }

@@ -19,7 +19,7 @@ import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow,
   rackCell, spawnWeaponRack } from './kongfu.js';
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
-import { watchBossFriendlyFire } from './nativeBoss.js';
+import { isBoulderHit, watchBossFriendlyFire } from './nativeBoss.js';
 import { lostCityTrapCooldowns, mirrorLostCityTraps } from './lostCity.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
@@ -756,7 +756,7 @@ export function createEngine(ctx, log = () => {}) {
       const original = proto[method];
       if (typeof original !== 'function') continue;
       function watched(...args) {
-        if (effect === 'throwAway' && !isRackThrow(this)) return original.apply(this, args);
+        if (effect === 'throwAway' && !isRackThrow(this) && !isBoulderHit()) return original.apply(this, args);
         // The cell dispatch calls each plant's own normalSmash, including WallNut's override.
         const targets = effect === 'smash' && !this.isAirRaidPlant
           ? (this.inLnC?.getAllPlants?.() ?? [this])

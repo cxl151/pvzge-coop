@@ -213,6 +213,34 @@ function lostCity(t) {
   return { ally, enemy, targets, boss, Sandbag: lostcityZombossSandbag, trigger, off };
 }
 
+test('boulder collisions relay each plant throw direction and leave unrelated throws alone', async t => {
+  class Plant {
+    constructor(uuid) { this.uuid = uuid; }
+    isAlive() { return !this.dead; }
+    normalThrowAway() { this.dead = true; }
+    throwAway(left) { this.normalThrowAway(left); }
+  }
+  class boulderPrj {
+    detectEnemy(plants) {
+      for (const [plant, left] of plants) plant.throwAway(left);
+    }
+  }
+  const cc = { director: {}, js: { getClassByName: name => ({ Plant, boulderPrj })[name] } };
+  const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
+  await engine.init();
+  const throws = [], detect = boulderPrj.prototype.detectEnemy;
+  const off = engine.watchBossFriendlyFire();
+  t.after(off);
+  t.after(engine.watchPlantDefeats((id, effect, source, pos, before, direction) => throws.push([id, effect, direction])));
+  const rock = new boulderPrj();
+  rock.detectEnemy([[new Plant('left'), true], [new Plant('right'), false]]);
+  assert.throws(() => rock.detectEnemy([[{ throwAway() { throw new Error('interrupted'); } }, true]]), /interrupted/);
+  new Plant('unrelated').throwAway(false);
+  assert.deepEqual(throws, [['left', 'throwAway', -1], ['right', 'throwAway', 1]]);
+  off();
+  assert.equal(boulderPrj.prototype.detectEnemy, detect);
+});
+
 test('only Lost City sandbag traps spare allies, including delayed lightning and pooled boulders', async t => {
   const { ally, enemy, targets, Sandbag, trigger } = lostCity(t);
   const hit = new Sandbag().specialOnGroundHit(trigger);

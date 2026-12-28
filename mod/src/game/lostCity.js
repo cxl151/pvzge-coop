@@ -27,6 +27,8 @@ export function lostCityTrapCooldowns(square) {
 export function mirrorLostCityTraps(square) {
   if (!square?.getLnC) return;
   const fire = globalThis.System?.get?.('chunks:///_virtual/GroundFire.ts');
+  const green = fire?.GroundFireColorEnum?.green;
+  const split = fire?.GroundFireSpreadStyleEnum?.split;
   const entries = new Map();
   function sync(cooldowns) {
     for (const [i, cell] of traps.entries()) {
@@ -57,8 +59,8 @@ export function mirrorLostCityTraps(square) {
       // addLaneFire creates the displays alone. GE's damage manager and
       // boulder collision logic run only on the lawn, never on the replica.
       const duration = tile.objdataOwn?.FlameDuration - age;
-      if (duration > 0 && fire) {
-        tile.inLnC.addLaneFire(duration, 4, fire.GroundFireColorEnum.green, fire.GroundFireSpreadStyleEnum.split);
+      if (duration > 0 && Number.isInteger(green) && Number.isInteger(split)) {
+        tile.inLnC?.addLaneFire?.(duration, 4, green, split);
       }
     }
   }
