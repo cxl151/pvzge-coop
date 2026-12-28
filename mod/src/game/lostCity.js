@@ -75,7 +75,7 @@ export function mirrorLostCityTraps(square) {
 
 export const NIGHT_STORM_SECONDS = 6;
 export const FLASH_STARTS = [2, 4];
-const LIGHT_SECONDS = 1;
+export const LIGHT_SECONDS = .5;
 
 // The return to daylight at six seconds is silent. Only the two windows
 // below trigger thunder, even when a frame arrives late or after a pause.
@@ -100,24 +100,22 @@ export class NightStorm {
     const previous = this.frame;
     this.frame = nightStormFrame(now() - this.start);
     if (previous?.flash === this.frame?.flash) return;
-    this.restore();
-    if (!this.frame) return;
-    try {
-      if (this.frame.flash) engine.playThunderSound?.();
-      else this.restoreLawn = engine.blackoutLawn?.();
-    } catch (e) { this.log('night storm: ' + e.message); }
+    if (!this.frame) this.restore();
+    if (this.frame?.flash) {
+      try { engine.playThunderSound?.(); }
+      catch (e) { this.log('night storm: ' + e.message); }
+    }
   }
 
-  // Pausing stops the lawn clock. Keep drawing its last frame, including
-  // when the DOM is the only thing hiding the lawn.
-  overlayFrame() {
-    if (!this.restoreLawn) return this.frame;
+  // The native pause menu shares the game canvas. Keep the board hidden
+  // behind it while the full-screen lighting is suspended.
+  hidePausedLawn(engine) {
     try {
-      // The upper camera can be hidden and shown again while time is frozen.
-      return this.restoreLawn.refresh?.() === false ? this.frame : null;
+      this.restoreLawn ??= engine.blackoutLawn?.();
+      return !!this.restoreLawn && this.restoreLawn.refresh?.() !== false;
     } catch (e) { this.log('night storm projection: ' + e.message); }
     this.restore();
-    return this.frame;
+    return false;
   }
 
   restore() {

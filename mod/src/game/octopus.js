@@ -1,5 +1,5 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../match/economy.js';
-import { patchMethod } from './nativePatch.js';
+import { boundTomb } from './boundTomb.js';
 
 export const OCTOPUS_TYPE = 'planttarget_squid';
 export const OCTOPUS_HP = 400; // GE TombstoneProps. Only the simulated lawn needs a fixed value.
@@ -44,33 +44,7 @@ export async function spawnOctopus(cell, replica = false) {
   // and restoring each plant. Never adjust a live squid's starting health.
   const squid = await cell.octopusSpawn();
   if (!squid || cell.octopus !== squid) return;
-  // An ordinary Octo Zombie may get this pooled component on the very same
-  // square. Invalidate our timer at death, before the component can be reused.
-  let retired = false;
-  const restore = patchMethod(squid, 'die', original => function (...args) {
-    retired = true;
-    restore();
-    return original.apply(this, args);
-  });
-  const alive = () => !retired && squid.node?.isValid !== false && cell.octopus === squid && squid.isAlive();
-  const change = amount => {
-    if (!alive() || !Number.isFinite(amount)) return;
-    const old = squid.health;
-    squid.health = Math.max(0, Math.min(squid.toughness ?? Infinity, old + amount));
-    if (amount < 0) squid.hurting = 10;
-    squid.onDamaged(old, squid.health);
-  };
-  return {
-    id: squid.uuid, kind: 'tomb', isAlive: alive,
-    hasPlants: () => cell.getAllPlants().some(p => p.isAlive()),
-    snapshot: () => ({ health: { totalCurrent: squid.health } }),
-    damage: amount => change(-amount), heal: change,
-    eliminate() {
-      if (alive()) squid.die();
-      restore?.();
-      retired = true;
-    },
-  };
+  return boundTomb(cell, 'octopus', squid);
 }
 
 export class OctopusParty {

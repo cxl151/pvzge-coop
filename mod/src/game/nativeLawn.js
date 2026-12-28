@@ -5,13 +5,14 @@ import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { RACK_TYPES } from './kongfu.js';
+import { ICEBLOCK_TYPE } from './iceage.js';
 import { OCTOPUS_TYPE } from './octopus.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
 
 // The native zombie adapter only accepts columns 0-8 (probe: columns 9/10 -> cell-unavailable).
 export const NATIVE_MAX_COL = 8;
 
-export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // graves, weapon racks and octopuses share the tomb channel
+export const SYNC_KINDS = ['plant', 'zombie', 'tomb'];   // graves, weapon racks, octopuses and ice blocks share the tomb channel
 
 export class NativeLawn {
   constructor({ ctx, engine, send, world, botLawn = false, log = () => {}, trace = () => {}, onVisual = () => {} }) {
@@ -39,6 +40,7 @@ export class NativeLawn {
       .map(item => item.type || 'gravestone_egypt'))];
     if (this.items.handlers.has('weaponRack')) this.tombTypes.push(...RACK_TYPES);
     if (this.items.handlers.has('octopusParty')) this.tombTypes.push(OCTOPUS_TYPE);
+    if (this.items.handlers.has('snowstorm')) this.tombTypes.push(ICEBLOCK_TYPE);
     this.offs = [];
     this.running = false;
     this.ended = false;
@@ -536,7 +538,7 @@ export class NativeLawn {
             kind === 'tomb' && lane === tomb.laneIndex && col === tomb.columnIndex);
           // GP-Next may report a generic grid item with no health. Keep its
           // event ID while taking the actual binding and HP from the square.
-          if (index >= 0 && type !== OCTOPUS_TYPE) continue;
+          if (index >= 0 && type !== OCTOPUS_TYPE && type !== ICEBLOCK_TYPE) continue;
           const entry = packEntity({ id: ents[index]?.[0] ?? tomb.id, kind: 'tomb', type,
             lane: tomb.laneIndex, col: tomb.columnIndex, hp: tomb.hp });
           if (index >= 0) ents[index] = entry;

@@ -7,6 +7,7 @@ import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.
 import { readModernScene } from './modern.js';
 import { readWindFrame } from './sky.js';
 import { readTsunamis } from './beach.js';
+import { ICEBLOCK_TYPE } from './iceage.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
 import { readCrisisEnd } from './future.js';
@@ -24,8 +25,8 @@ const COMMAND_TIMEOUT_MS = 4000;
 const MISSING_FROM_SCAN = {};
 const isRack = entry => entry.kind === 'tomb' && RACK_TYPES.includes(entry.type);
 const isPad = entry => entry.kind === 'plant' && entry.type === 'lilypad';
-const isOctopus = entry => entry.kind === 'tomb' && entry.type === OCTOPUS_TYPE;
-const isFixedTomb = entry => isRack(entry) || isOctopus(entry);
+const isBinding = entry => entry.kind === 'tomb' && (entry.type === OCTOPUS_TYPE || entry.type === ICEBLOCK_TYPE);
+const isFixedTomb = entry => isRack(entry) || isBinding(entry);
 // Grid nodes can be recycled between snapshots. A changed cell requires a fresh spawn.
 const sameSpawn = (a, b) => a.type === b.type && a.kind === b.kind &&
   (!isFixedTomb(b) || (a.lane === b.lane && a.col === b.col));
@@ -200,10 +201,11 @@ export class Replica {
     try {
       const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
       let r;
-      if (isOctopus(e) && this.engine?.spawnOctopus) {
-        const squid = await this.engine.spawnOctopus(e.lane, e.col, true);
-        if (!squid) return; // Wait for the plants to finish spawning on this tile.
-        r = { ok: true, entities: [squid] };
+      const bind = e.type === ICEBLOCK_TYPE ? this.engine?.spawnIceBlock : this.engine?.spawnOctopus;
+      if (isBinding(e) && bind) {
+        const tomb = await bind.call(this.engine, e.lane, e.col, true);
+        if (!tomb) return; // Wait for the plants to finish spawning on this tile.
+        r = { ok: true, entities: [tomb] };
       } else if (isRack(e) && this.engine?.spawnWeaponRack) {
         const rack = await this.engine.spawnWeaponRack(e.lane, e.col, e.type, true);
         if (!rack) return; // A plant may still be moving out. Retry on the next snapshot.
@@ -365,7 +367,7 @@ export class Replica {
       // Damage takes the natural order (armour first) and never kills: the zombie is alive on the authority,
       // which alone decides deaths (REMOVED). 0.4.2 used armorProtection:false, which hit the body of armoured
       // zombies directly, killed them and made the next snapshot respawn them, over and over.
-      const tolerance = isOctopus(e) ? 0 : HP_TOLERANCE;
+      const tolerance = isBinding(e) ? 0 : HP_TOLERANCE;
       if (local - e.hp > (flash ? 0 : tolerance)) {
         const amount = Math.min(local - e.hp, local - 1);
         const armorProtection = !(knightSynced && knightHp > 0);

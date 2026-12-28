@@ -2,7 +2,7 @@ import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
 import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
-import { SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
+import { ICEBLOCK_TYPE, WIND_ROW_GAP, SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
@@ -28,6 +28,13 @@ const MOWER_REACH = .42;
 const MOWER_SPEED = 3.5 * 60 / 68;
 const MOWER_WINDUP = .25;
 const DEFAULT_SUN_VALUE = 50;
+const ICEBLOCK_HP = 600;
+// GE starts a new row every half second. Both blasts hit the same tile
+// together, starting on the right after two 150 ms steps.
+const WIND_TILES = Array.from({ length: LANES }, (_, lane) =>
+  Array.from({ length: LAST_LAWN_COL + 1 }, (_, offset) =>
+    ({ lane, col: LAST_LAWN_COL - offset, delay: lane * WIND_ROW_GAP + .15 * (offset + 2) }))
+).flat().sort((a, b) => a.delay - b.delay);
 
 // The CLI peer has no game process: it runs a small authoritative lawn and sends regular game snapshots.
 export function createBotLawn(world) {
@@ -35,14 +42,14 @@ export function createBotLawn(world) {
   const pads = new Map();
   const water = col => world.id === 'beach' && col >= FIRST_WATER_COL && col <= LAST_LAWN_COL;
   const topPlant = tile => plants.get(tile) ?? pads.get(tile);
-  const racks = new Map(), squids = new Map(), holes = [];
-  const snowstorms = [];
-  const bound = p => squids.has(key(p.lane, p.col));
+  const racks = new Map(), bindings = new Map(), holes = [];
+  const snowstorms = [], winds = [];
+  const bound = p => bindings.has(key(p.lane, p.col));
   const canBindOctopus = (lane, col) => {
     const p = topPlant(key(lane, col));
     return onLawn(lane, col) && !!p && !bound(p) && !isPotion(p.type);
   };
-  const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col)) && !squids.has(key(lane, col));
+  const freeCell = (lane, col) => !plants.has(key(lane, col)) && !racks.has(key(lane, col)) && !bindings.has(key(lane, col));
   const canPlaceWeaponRack = (lane, col) => onLawn(lane, col) && !racks.has(key(lane, col)) &&
     !(plants.get(key(lane, col))?.landing > t);
   const peas = [], hits = [];
@@ -104,7 +111,9 @@ export function createBotLawn(world) {
     snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
     damage: (amount, options) => {
       const type = options?.damageType;
-      const overflow = absorbFrost(e.frost, amount * incoming(e), type === 'fire' || type === 1);
+      const fire = type === 'fire' || type === 1;
+      if (e.type === ICEBLOCK_TYPE && fire) amount *= 3;
+      const overflow = absorbFrost(e.frost, amount * incoming(e), fire);
       e.hp = Math.max(0, e.hp - overflow);
       if (e.hp === 0) remove(e);
       return { ok: true };
@@ -123,14 +132,14 @@ export function createBotLawn(world) {
   function add(kind, type, lane, col) {
     const hp = kind === 'zombie'
       ? (/gargantuar|mech|zomboss/i.test(type) ? 1100 : /armor[2-4]|bucket|brick/i.test(type) ? 530 : /armor1|cone/i.test(type) ? 360 : 190)
-      : type === OCTOPUS_TYPE ? OCTOPUS_HP : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
+      : type === ICEBLOCK_TYPE ? ICEBLOCK_HP : type === OCTOPUS_TYPE ? OCTOPUS_HP : (PLANTS[type]?.hp ?? (RACK_TYPES.includes(type) ? 800 : 300));
     const e = { id: `bot:${++seq}`, kind, type, lane, col, x: col, next: t + 4, pose: 'idle' };
     e.hp = e.maxHp = hp * healthFactor(e);
     if (windy && type === 'skyshooter') e.dizzy = true;
     entities.set(e.id, e);
     if (kind === 'plant') (type === 'lilypad' ? pads : plants).set(key(lane, col), e);
     if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
-    if (kind === 'tomb' && type === OCTOPUS_TYPE) squids.set(key(lane, col), e);
+    if (kind === 'tomb' && (type === OCTOPUS_TYPE || type === ICEBLOCK_TYPE)) bindings.set(key(lane, col), e);
     for (const w of watches) {
       if (w.kind === kind) w.fn({ type: 'added', handle: handle(e), current: snapshot(e) });
     }
@@ -142,7 +151,7 @@ export function createBotLawn(world) {
     const before = snapshot(e);
     entities.delete(e.id);
     if (e.kind === 'plant') (e.type === 'lilypad' ? pads : plants).delete(key(e.lane, e.col));
-    if (e.kind === 'tomb') (e.type === OCTOPUS_TYPE ? squids : racks).delete(key(e.lane, e.col));
+    if (e.kind === 'tomb') (RACK_TYPES.includes(e.type) ? racks : bindings).delete(key(e.lane, e.col));
     for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
       for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x], undefined, direction);
@@ -340,6 +349,20 @@ export function createBotLawn(world) {
     }
   }
 
+  function advanceWinds() {
+    for (let i = winds.length - 1; i >= 0; i--) {
+      const wave = winds[i];
+      while (!wave.signal.aborted && wave.next < WIND_TILES.length && t + 1e-8 >= wave.at + WIND_TILES[wave.next].delay) {
+        const { lane, col } = WIND_TILES[wave.next++];
+        const tile = key(lane, col);
+        const block = bindings.get(tile);
+        if (block?.type === ICEBLOCK_TYPE) block.hp = block.maxHp;
+        else if (!block && !racks.has(tile) && plants.has(tile)) add('tomb', ICEBLOCK_TYPE, lane, col);
+      }
+      if (wave.signal.aborted || wave.next === WIND_TILES.length) winds.splice(i, 1);
+    }
+  }
+
   // Without a level controller, approximate GE's least-health lane selection
   // and its three-second slide plus one second at rest.
   function advanceSnowstorms() {
@@ -365,6 +388,7 @@ export function createBotLawn(world) {
   function step(dt) {
     if (ended || !(dt > 0)) return;
     t += dt;
+    if (winds.length) advanceWinds();
     if (snowstorms.length) advanceSnowstorms();
     if (holes.length) advanceHoles();
     if (!world.rules.night && t >= skyAt - 2.5) {
@@ -381,9 +405,9 @@ export function createBotLawn(world) {
     const rows = Array.from({ length: LANES }, () => []);
     for (const e of entities.values()) if (e.kind === 'zombie') rows[e.lane].push(e);
     for (const row of rows) row.sort((a, b) => a.x - b.x);
-    const targets = squids.size ? rows.map(row => row.slice()) : rows;
-    if (squids.size) {
-      for (const squid of squids.values()) targets[squid.lane].push(squid);
+    const targets = bindings.size ? rows.map(row => row.slice()) : rows;
+    if (bindings.size) {
+      for (const tomb of bindings.values()) targets[tomb.lane].push(tomb);
       for (const row of targets) row.sort((a, b) => a.x - b.x);
     }
     advancePeas(targets, dt);
@@ -487,6 +511,7 @@ export function createBotLawn(world) {
     }),
     castSnowstorm(type, signal, announce) {
       if (!supportsZombie(type) || signal.aborted) return false;
+      winds.push({ at: t, signal, next: 0 });
       snowstorms.push({ at: t + SNOWSTORM_DELAY, type, signal, announce });
       return true;
     },

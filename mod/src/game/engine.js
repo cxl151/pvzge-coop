@@ -12,7 +12,8 @@ import { showRift } from './nativeRift.js';
 import { createMechCrisis } from './future.js';
 import { BoostHealth } from './nativeBoost.js';
 import { createMusicParty, nativeJamPlayer } from './eighties.js';
-import { mirrorSnowstorm, snowstormPrefab, snowstormWave, startSnowstorm } from './iceage.js';
+import { ICEBLOCK_TYPE, mirrorFrostWind, mirrorIceBlock, mirrorSnowstorm, plantIceBlock,
+  snowstormPrefab, snowstormWave, startSnowstorm, supportsFrostWind } from './iceage.js';
 import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
@@ -502,17 +503,18 @@ export function createEngine(ctx, log = () => {}) {
   }
 
   function listTombs(type) {
-    // LnC spawns GridOctopus directly. It can be absent from GridItemPool.
-    if (type === OCTOPUS_TYPE) {
-      const square = findClass('Square'), squids = [];
+    // Bindings created by LnC can be absent from GridItemPool.
+    if (type === OCTOPUS_TYPE || type === ICEBLOCK_TYPE) {
+      const square = findClass('Square'), bindings = [];
       for (let lane = 0; lane < LANES; lane++) {
         for (let col = 0; col < COLS; col++) {
-          const squid = square?.getLnC?.(lane, col)?.octopus;
-          if (squid?.isAlive()) squids.push({ id: squid.uuid, kind: 'tomb', codename: type,
-            laneIndex: lane, columnIndex: col, hp: squid.health });
+          const cell = square?.getLnC?.(lane, col);
+          const tomb = type === OCTOPUS_TYPE ? cell?.octopus : plantIceBlock(cell);
+          if (tomb?.isAlive()) bindings.push({ id: tomb.uuid, kind: 'tomb', codename: type,
+            laneIndex: lane, columnIndex: col, hp: tomb.health });
         }
       }
-      return squids;
+      return bindings;
     }
     const pool = globalThis.System?.get?.('chunks:///_virtual/GridItem.ts')?.GridItemPool;
     if (!pool) return null;
@@ -1124,15 +1126,21 @@ export function createEngine(ctx, log = () => {}) {
     prepareWeaponRacks: prepareTombs, watchRackCollisions,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
-    castSnowstorm(type, signal, announce) {
-      if (!snowstormPrefab()) return false;
-      return startSnowstorm(levelController(), snowstormWave(type), signal, zombie => {
+    async castSnowstorm(type, signal, announce) {
+      const controller = levelController();
+      if (signal.aborted || !snowstormPrefab() || !supportsFrostWind(controller, findClass('Square'))) return false;
+      await prepareTombs([ICEBLOCK_TYPE]);
+      return startSnowstorm(controller, snowstormWave(type), signal, zombie => {
         if (zombie.sandStormTween) snowstormTweens.add(zombie.sandStormTween);
         announce(zombie.uuid);
       }, log);
     },
     // GE displays the localized warning before checking for an empty roster.
-    playSnowstormWarning: () => runWaveAction('readWave_StormZombieSpawnerProps', { Type: 'snowstorm', Zombies: [] }),
+    playSnowstormWarning(age) {
+      mirrorFrostWind(cc, findClass('Square'), age, log);
+      return runWaveAction('readWave_StormZombieSpawnerProps', { Type: 'snowstorm', Zombies: [] });
+    },
+    spawnIceBlock: (lane, col) => mirrorIceBlock(findClass('Square')?.getLnC?.(lane, col)),
     createFrostArmor: () => createFrostArmor(globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts'), log),
     frostArmorView,
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
