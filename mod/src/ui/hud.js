@@ -79,17 +79,19 @@ export class Hud {
   get isZombie() { return this.state?.side === SIDES.ZOMBIE; }
   get active() { const p = this.state?.phase; return !!p && p !== 'ended'; }
   get party() { return this.match.lawn?.items?.party ?? this.match.replica?.party; }
+  get boardTime() {
+    const { lawn, replica } = this.match;
+    return lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
+  }
   get partySeconds() {
     if (this.state?.phase !== 'running' || !this.party) return 0;
-    const { lawn, replica } = this.match;
-    const now = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
-    return Math.max(1, Math.ceil(this.party.until - now - 1e-8));
+    return Math.max(1, Math.ceil(this.party.until - this.boardTime - 1e-8));
   }
   get crisisSeconds() {
     if (this.state?.phase !== 'running') return 0;
     const { lawn, replica } = this.match;
     const end = lawn?.items?.crisisUntil ?? replica?.crisisUntil;
-    const now = lawn?.time ?? replica?.playTime ?? replica?.frozenTime;
+    const now = this.boardTime;
     return end > now ? Math.ceil(end - now - 1e-8) : 0;
   }
 
@@ -316,8 +318,8 @@ export class Hud {
     const s = this.state;
     let rects;
     const source = this.match.lawn ?? this.match.replica;
+    const now = this.boardTime;
     if (s?.phase === 'running' && s.world === 'iceage' && source?.running) {
-      const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
       const view = this.engine.frostArmorView?.(id => this.isZombie
         ? source.frostArmorHp(id) : source.items.frostArmor?.hp(id));
       if (view?.shields.length || this.frostView) {
@@ -334,7 +336,6 @@ export class Hud {
       (this.match.lawn?.items?.airdrop?.flights ?? this.match.replica?.flights);
     if (flights?.length || this.airdropCanvas) {
       if (flights?.length) rects = this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.airdropCanvas = showAirdrops(this.overlay.layers.effects, this.airdropCanvas,
         rects, flights, now, this.match.textures?.items?.rainforest_drop);
     }
@@ -347,26 +348,22 @@ export class Hud {
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {
       if (balls?.length) rects = this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.desertCanvas = showTumbleweeds(this.overlay.layers.effects, this.desertCanvas, rects, balls, now,
         this.match.textures?.items?.desert_travel);
     }
     const waves = s?.phase === 'running' && (this.match.lawn?.items?.tsunamis ?? this.match.replica?.tsunamis);
     if (waves?.length || this.tsunamiCanvas) {
       if (waves?.length) rects = this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.tsunamiCanvas = showTsunamis(this.overlay.layers.effects, this.tsunamiCanvas, rects, waves, now);
     }
     const shots = s?.phase === 'running' && (this.match.lawn?.items?.octopusParty?.shots ?? this.match.replica?.octopusShots);
     if (shots?.length || this.octopusCanvas) {
       if (shots?.length) rects ??= this.rects();
-      const now = this.match.lawn?.time ?? source?.playTime ?? source?.frozenTime;
       this.octopusCanvas = showOctopusParty(this.overlay.layers.effects, this.octopusCanvas, rects, shots, now,
         this.match.textures?.items?.octopus_party);
     }
     const drops = s?.phase === 'running' && source?.decaySuns;
     if (drops?.size) {
-      const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
       const paused = !!(s.peerLost || source.pause?.held || this.engine.isPaused?.());
       this.decayView ??= new DecaySunOverlay(this.overlay.layers.effects,
         this.isZombie ? id => this.match.detonateSun(id) : null);
@@ -378,7 +375,6 @@ export class Hud {
     }
     const wind = s?.phase === 'running' && (this.match.lawn?.items?.wind ?? this.match.replica?.wind);
     if (wind || this.windCanvas) {
-      const now = this.match.lawn?.time ?? this.match.replica?.playTime ?? this.match.replica?.frozenTime;
       if (wind) rects = this.rects();
       this.windCanvas = showSkyWind(this.overlay.layers.effects, this.windCanvas, rects, now - wind?.start, wind?.cells);
     }

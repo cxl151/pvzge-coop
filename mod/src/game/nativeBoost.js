@@ -64,21 +64,19 @@ function damageView(props, key, factor) {
   return Object.create(props, { [key]: { value: props[key] * factor } });
 }
 
-export function poweredAttack(attack, key, factor = BOOST_FACTOR) {
+export function poweredAttack(attack, key, factor = BOOST_FACTOR, { shared = false, dtIndex } = {}) {
   return function (...args) {
     if (this.hypnotized || this.dead) return attack.apply(this, args);
     const own = this._objdataOwn;
-    // Football Mech reads the shared value when pushing a hypnotized zombie.
-    const shared = key === 'PushFailDamage' && this.objdata;
-    // The laser's delay uses raw dt, while its sweep already uses scaled dt.
-    if (key === 'EyeLaserTotalDamage') args[1] *= BOOST_FACTOR;
+    const props = shared && this.objdata;
+    if (dtIndex !== undefined) args[dtIndex] *= factor;
     this._objdataOwn = damageView(own, key, factor);
     try {
-      if (shared) this.objdata = damageView(shared, key, factor);
+      if (props) this.objdata = damageView(props, key, factor);
       return attack.apply(this, args);
     } finally {
       this._objdataOwn = own;
-      if (shared) this.objdata = shared;
+      if (props) this.objdata = props;
     }
   };
 }

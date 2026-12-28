@@ -241,7 +241,8 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
-    this.frostArmor?.close();
+    try { this.frostArmor?.close(); }
+    catch (e) { this.log('frost armor cleanup: ' + e.message); }
     this.frostArmor = null;
     this.nightStorm?.restore();
     this.nightStorm = null;

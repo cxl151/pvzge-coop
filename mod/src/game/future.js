@@ -78,9 +78,12 @@ export function createMechCrisis(Zombie) {
         });
       }
       const garg = native('FutureGargantuarZombie')?.prototype;
-      required(garg, 'specialMechUpdate', fn => poweredAttack(fn, 'EyeLaserTotalDamage'));
+      // Only the laser delay uses raw dt. The sweep already uses scaled dt.
+      required(garg, 'specialMechUpdate', fn => poweredAttack(fn, 'EyeLaserTotalDamage', CRISIS_FACTOR, { dtIndex: 1 }));
       required(garg, '_smash', fn => poweredAttack(fn, 'SmashDamage'));
-      required(native('FutureMechFootballZombie')?.prototype, '_pushPlants', fn => poweredAttack(fn, 'PushFailDamage'));
+      // Football Mech also reads shared properties when pushing a hypnotized zombie.
+      required(native('FutureMechFootballZombie')?.prototype, '_pushPlants',
+        fn => poweredAttack(fn, 'PushFailDamage', CRISIS_FACTOR, { shared: true }));
       required(Boss.prototype, 'stabOnLnC', fn => poweredAttack(fn, 'StompDamageToZombies'));
       // The boss sets a fixed animation rate each frame. Its walk methods also
       // use lockedTimeScale to compute tween duration, so leave that getter alone.

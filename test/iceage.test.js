@@ -145,6 +145,17 @@ test('hypnosis, recycling and match end release ice, and a failed cast rolls bac
   }
 });
 
+test('a failing armor cleanup does not interrupt the rest of lawn shutdown', t => {
+  const { lawn } = match(t, fakeGame(), {});
+  const errors = [];
+  lawn.items.log = message => errors.push(message);
+  lawn.items.frostArmor = { close() { throw new Error('armor unavailable'); } };
+  lawn.stop();
+  assert.deepEqual(errors, ['frost armor cleanup: armor unavailable']);
+  assert.equal(lawn.items.frostArmor, null);
+  assert.equal(lawn.offs.length, 0);
+});
+
 test('bot lawn and entity frames keep armor damage separate from ordinary HP', async t => {
   const game = createBotLawn(world);
   const { lawn, cast, packets } = match(t, game, game.engine);

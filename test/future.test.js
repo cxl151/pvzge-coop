@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createMechCrisis, isMechanicalType } from '../mod/src/game/future.js';
+import { poweredAttack } from '../mod/src/game/nativeBoost.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { Hud } from '../mod/src/ui/hud.js';
@@ -255,6 +256,13 @@ test('health and armor retain the damaged fraction on extension, death, pooling 
   lawn.stop();
   assert.deepEqual([mech.health, mech.toughness, armor.health, armor.toughness, imp.health], [800, 1000, 20, 100, 0]);
   assert.doesNotMatch(hud.hudHtml(), /智械危机/);
+});
+
+test('the attack wrapper uses the supplied multiplier for both timing and damage', () => {
+  const garg = new FutureGargantuarZombie();
+  const attack = poweredAttack(garg.specialMechUpdate, 'EyeLaserTotalDamage', 1.75, { dtIndex: 1 });
+  assert.deepEqual(attack.call(garg, .5, 1), [875, 1.75]);
+  assert.deepEqual(garg.specialMechUpdate(.5, 1), [500, 1]);
 });
 
 test('laser delay, smash and push scale independently of shared props and restore even on throw or early stop', async t => {
