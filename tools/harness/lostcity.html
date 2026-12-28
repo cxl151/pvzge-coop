@@ -18,13 +18,15 @@
   button[aria-pressed=true] { background:#27626d; color:white }
   section { position:relative; border-radius:20px; overflow:hidden; box-shadow:0 0 0 2px #588e91,0 10px 30px #0003 }
   canvas { display:block; width:100% }
-  #fx { position:absolute; inset:0; pointer-events:none }
-  #phase { position:absolute; bottom:14px; left:15px; background:#081327de; color:#fff1b2; border-radius:8px; padding:6px 12px }
+  #scene { position:relative }
+  #phase { color:#fff1b2; margin-left:12px; font-size:14px }
+  #slow { background:#132b43; padding:10px 12px }
+  #slow[aria-pressed=true] { background:#27626d }
   footer { margin-top:20px; gap:8px }
   #play { color:#17283d; background:#ffcf56; min-width:7em }
   #play:hover { background:#ffdf7e }
   #time { flex:1; height:12px; min-width:110px; margin:0 8px; cursor:pointer; border-radius:10px; appearance:none;
-    background:linear-gradient(90deg,#344871 0 33.333%,#8feaff 33.333% 50%,#344871 50% 66.667%,#8feaff 66.667% 83.333%,#344871 83.333%) }
+    background:linear-gradient(90deg,#344871 0 33.333%,#8feaff 33.333% 41.667%,#344871 41.667% 66.667%,#8feaff 66.667% 75%,#344871 75%) }
   #time::-webkit-slider-thumb { appearance:none; width:18px; height:23px; border-radius:6px; background:#fff6ce; box-shadow:0 0 0 2px #08172a }
   output { font-variant-numeric:tabular-nums; font-size:16px }
   p { font-size:13px; color:#99bdcd; font-weight:400; margin:16px 0 0; line-height:1.7 }
@@ -32,27 +34,26 @@
 </style>
 <main>
   <header>
-    <div><small>失落之城　·　2 点能量</small><h1>电闪雷鸣</h1></div>
+    <div><small>失落之城　·　2 点能量</small><h1>电闪雷鸣<span id="phase"></span></h1></div>
     <nav aria-label="预览视角"><button id="plant" aria-pressed="true">植物方</button><button id="zombie" aria-pressed="false">僵尸方</button></nav>
   </header>
   <section>
-    <canvas id="lawn" width="1440" height="810"></canvas>
-    <canvas id="fx" width="1440" height="810"></canvas>
-    <span id="phase"></span>
+    <div id="scene"><canvas id="lawn" width="1440" height="810"></canvas></div>
   </section>
   <footer>
     <button id="play">施放技能</button><button id="restart">重播</button>
+    <button id="slow" aria-pressed="false">¼ 倍慢放</button>
     <input id="time" type="range" min="0" max="6" step=".01" aria-label="技能经过时间">
     <output></output>
   </footer>
-  <p>右侧 5 格为火焰陷阱，左侧 3 格为滚石陷阱。此处只演示照明效果。拖动时间轴或切换视角，可对比两次闪光前后的草坪。</p>
+  <p>植物方全屏入夜 6 秒。第 2 秒和第 4 秒，冷白光从中心扩散到四角，半秒内熄灭。拖动浅蓝色时段或开启慢放可查看扩散过程。僵尸方视野不变。</p>
 </main>
 <script type="module">
 import { FLASH_STARTS, NIGHT_STORM_SECONDS, nightStormFrame } from '/mod/src/game/lostCity.js';
-import { drawNightStorm } from '/mod/src/ui/nightStormOverlay.js';
+import { showNightStorm } from '/mod/src/ui/nightStormOverlay.js';
 import { drawLostCityTraps } from './lostCityTraps.js';
 const $ = s => document.querySelector(s);
-const ctx = $('#lawn').getContext('2d'), fx = $('#fx').getContext('2d');
+const ctx = $('#lawn').getContext('2d'), scene = $('#scene');
 const time = $('#time'), play = $('#play');
 const TAU = Math.PI * 2;
 function oval(x,y,a,b,color,angle=0) {
@@ -101,12 +102,12 @@ function field() {
   }
 }
 field();
-let age=Number(location.hash.slice(1)) || 0, plants=true, running=false, last;
-let ready = !location.hash;
+let age=Number(location.hash.slice(1)) || 0, plants=true, running=false, last, request;
+let ready = !location.hash, light, rate = 1;
 function show(t) {
   time.value = age = Math.max(0,Math.min(t,NIGHT_STORM_SECONDS));
   const frame = !ready && plants && nightStormFrame(age);
-  drawNightStorm(fx,frame);
+  light = showNightStorm(light,frame,scene);
   $('#phase').textContent = !plants ? '僵尸方 · 视野正常' : ready ? '施放前' : !frame ? '恢复白昼' :
     frame.flash ? '闪电照明　'+frame.flash+' / '+FLASH_STARTS.length : '黑夜';
   $('output').textContent = age.toFixed(2)+' / 6.00 秒';
@@ -114,20 +115,25 @@ function show(t) {
 }
 function advance(now) {
   if (!running) return;
-  const next = age+(now-last)/1000;
+  const next = age+(now-last)*rate/1000;
   last = now;
   running = next < NIGHT_STORM_SECONDS;
   show(next);
-  if (running) requestAnimationFrame(advance);
+  if (running) request = requestAnimationFrame(advance);
 }
 function start(t) {
   last = performance.now();
-  if (!running) requestAnimationFrame(advance);
+  cancelAnimationFrame(request);
+  request = requestAnimationFrame(advance);
   ready = false; running = true; show(t);
 }
 time.oninput = () => { ready=false; running=false; show(+time.value); };
 play.onclick = () => { if (running) { running=false; show(age); } else start(age >= NIGHT_STORM_SECONDS ? 0 : age); };
 $('#restart').onclick = () => start(0);
+$('#slow').onclick = () => {
+  rate = rate === 1 ? .25 : 1;
+  $('#slow').setAttribute('aria-pressed', rate !== 1);
+};
 for (const button of document.querySelectorAll('nav button')) button.onclick = () => {
   plants = button.id === 'plant';
   $('#plant').setAttribute('aria-pressed',plants);

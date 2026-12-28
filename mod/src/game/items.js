@@ -86,7 +86,7 @@ export function fogColumnCount(tiles) {
 const EFFECTS = new Map([
   ['snowstorm', {
     use: (items, card) => items.snowstorm(card.type),
-    visual: engine => engine.playSnowstormWarning?.() ?? false,
+    visual: (engine, v, textures, elapsed) => engine.playSnowstormWarning?.(effectClock(elapsed)) ?? false,
   }],
   ['frostArmor', { use: items => items.grantFrostArmor() }],
   ['nightStorm', { use: items => items.startNightStorm() }],

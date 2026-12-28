@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
+import { ICEBLOCK_TYPE } from '../mod/src/game/iceage.js';
 import { playItemVisual } from '../mod/src/game/items.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { M, unpackEntity } from '../shared/protocol.js';
@@ -202,26 +203,30 @@ test('shield positions use the local rendered bounds, camera scale and current d
   assert.deepEqual(view.shields[1], { id: 'small', hp: 300, size: 24, x: 150 - 24 * .35, y: 400 });
 });
 
-async function native(t, controller, zombies = [], modules = {}) {
+async function native(t, controller, zombies = [], modules = {}, grid = {}, frames = {}) {
   const original = globalThis.System;
-  const exports = { Particles: { particle: { snowStorm: () => 'snow' } }, ...modules };
+  const exports = { Particles: { particle: { snowStorm: () => 'snow', chillWind: () => 'wind' } },
+    Tombs: { TombEnum: { [ICEBLOCK_TYPE]: 21 } }, ...modules };
   globalThis.System = { get: path => exports[path.split('/').at(-1).slice(0, -3)] };
   t.after(() => { globalThis.System = original; });
   const square = { SquareWidth: 80, getSquareWorldPosition: () => ({ x: 10 }),
-    getLane: lane => ({ zombiePool: () => zombies.filter(z => z.lIndex === lane) }) };
-  const cc = { director: { getScene: () => ({ getComponentInChildren: () => controller }) },
+    getLane: lane => ({ chillWind() {}, zombiePool: () => zombies.filter(z => z.lIndex === lane) }), ...grid };
+  const cc = { Director: { EVENT_AFTER_UPDATE: 'update' },
+    director: { getScene: () => ({ getComponentInChildren: () => controller }), ...frames },
     js: { getClassByName: name => ({ Square: square, levelController: Object })[name] } };
   const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
   await engine.init();
   return engine;
 }
 
-test('Iceage 5 wave accepts one energy at warning time, keeps the original armor and replays only the warning', async t => {
+test('one energy starts the Iceage 5 entrance and a double native frost wind on all five rows', async t => {
   const png = fs.readFileSync(new URL('../mod/' + card.texture, import.meta.url));
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20), png[25]], [256, 256, 6]);
-  const game = fakeGame(), zombies = [], waves = [], delays = [];
+  const game = fakeGame(), zombies = [], waves = [], winds = [], delays = [];
   let release;
   const controller = {
+    scheduleOnce() {},
+    readWave_FrostWindWaveActionProps(data) { winds.push(data); },
     sleep(seconds) {
       delays.push(seconds);
       if (seconds) return new Promise(resolve => { release = resolve; });
@@ -248,6 +253,7 @@ test('Iceage 5 wave accepts one energy at warning time, keeps the original armor
   assert.equal(lawn.econ.brains, world.rules.brain_start);
   assert.equal(lawn.econ.stats.itemsUsed, 1);
   assert.equal(lawn.econ.stats.zombiesPlaced, 0);
+  assert.deepEqual(winds, [{ BlastCount: 2, Winds: [0, 1, 2, 3, 4].map(Row => ({ Row, Direction: 'right' })) }]);
   assert.deepEqual(waves, [{ Type: 'snowstorm', ColumnStart: 3, ColumnEnd: 5, GroupSize: 2, TimeBetweenGroups: 3,
     Zombies: [{ Type: 'RTID(iceage_armor1@ZombieTypes)' }, { Type: 'RTID(iceage_armor1@ZombieTypes)' }] }]);
   assert.equal(zombies.length, 0);
@@ -256,6 +262,7 @@ test('Iceage 5 wave accepts one energy at warning time, keeps the original armor
   assert.equal(warning.replayUntil, 3);
   assert.deepEqual(packets.findLast(p => p.k === M.SNAP).sceneItems.recentVisuals, [warning]);
   assert.equal(await playItemVisual(engine, warning), true);
+  assert.equal(winds.length, 1, 'replica never dispatches another gameplay wave');
   assert.deepEqual(waves[1], { Type: 'snowstorm', Zombies: [] });
   game.tick(3);
   release();
@@ -272,22 +279,122 @@ test('Iceage 5 wave accepts one energy at warning time, keeps the original armor
   assert.deepEqual(packets.findLast(p => p.k === M.SNAP).ents.map(e => unpackEntity(e).pose), ['walk', 'walk']);
 });
 
-test('missing wave and startup errors refund energy, and shutdown cancels a pending snowstorm', async t => {
-  const game = fakeGame(), controller = { sleep: () => new Promise(resolve => { release = resolve; }) };
-  let release, spawned = 0;
+test('missing waves and startup errors refund energy, and shutdown cancels pending rows and zombies', async t => {
+  let release, resumeRow, spawned = 0, winds = 0;
+  const game = fakeGame(), controller = {
+    sleep: () => new Promise(resolve => { release = resolve; }),
+    scheduleOnce(fn) { resumeRow = fn; },
+  };
   const { lawn, cast, packets } = match(t, game, await native(t, controller));
   assert.equal(await cast(1), 'spawn-failed');
+  controller.readWave_StormZombieSpawnerProps = async function () { await this.sleep(3); spawned++; };
+  assert.equal(await cast(2), 'spawn-failed', 'no wind support');
+  assert.equal(release, undefined, 'no partial snowstorm');
+  controller.readWave_FrostWindWaveActionProps = function () { this.sleep(2).then(() => winds++); };
   controller.readWave_StormZombieSpawnerProps = async () => { throw new Error('no prefab'); };
-  assert.equal(await cast(2), 'spawn-failed');
+  assert.equal(await cast(3), 'spawn-failed');
+  assert.equal(resumeRow, undefined);
   assert.equal(lawn.econ.energy, 1);
   assert.equal(lawn.econ.stats.itemsUsed, 0);
   assert.ok(!packets.some(p => p.k === M.ITEM));
   controller.readWave_StormZombieSpawnerProps = async function () { await this.sleep(3); spawned++; };
-  assert.equal(await cast(3), null);
+  const wind = controller.readWave_FrostWindWaveActionProps;
+  controller.readWave_FrostWindWaveActionProps = function () { wind.call(this); throw new Error('wind failed'); };
+  assert.equal(await cast(4), 'spawn-failed');
+  resumeRow();
+  release();
+  await flush();
+  assert.equal(winds, 0, 'a failed cast must not freeze any rows');
+  assert.equal(lawn.econ.energy, 1);
+  controller.readWave_FrostWindWaveActionProps = wind;
+  assert.equal(await cast(5), null);
   lawn.stop();
+  resumeRow();
   release();
   await flush();
   assert.equal(spawned, 0);
+  assert.equal(winds, 0);
+});
+
+test('replica wind follows match time, skips old rows, and never applies local frost', async t => {
+  let update, age = .65, sounds = 0, frost = 0;
+  const rows = [];
+  const lanes = Array.from({ length: 5 }, (_, index) => ({
+    scheduleOnce() { frost++; },
+    chillWind(left) { rows.push([index, left]); this.scheduleOnce(); },
+  }));
+  const engine = await native(t, { readWave_StormZombieSpawnerProps() {} }, [], {
+    SoundRescourses: { sounds: { playChillWindSound() { sounds++; } } },
+  }, { getLane: index => lanes[index] }, {
+    on(name, fn) { update = fn; }, off(name, fn) { if (fn === update) update = null; },
+  });
+  const play = () => playItemVisual(engine, { handler: 'snowstorm' }, null, () => age);
+  await play();
+  update();
+  assert.deepEqual(rows, [[1, false], [1, false]]);
+  for (age = 1; age <= 2; age += .5) update();
+  assert.deepEqual(rows.map(row => row[0]), [1, 1, 2, 2, 3, 3, 4, 4]);
+  assert.equal(update, null);
+  assert.equal(sounds, 0);
+  age = 0;
+  await play();
+  assert.equal(sounds, 1);
+  age = Infinity;
+  update();
+  assert.equal(update, null);
+  assert.equal(rows.length, 10);
+  assert.equal(frost, 0);
+  lanes[0].scheduleOnce();
+  assert.equal(frost, 1, 'real lane scheduler still works');
+});
+
+test('ice snapshots include only plant blocks, preserve event IDs and restore exact durability until thaw', async t => {
+  const game = fakeGame(), peer = fakeGame();
+  const ice = { uuid: 'native', ID: 21, health: 487, isAlive: () => true };
+  const other = { ...ice, ID: 22, uuid: 'zombie-ice' };
+  const engine = await native(t, {}, [], {}, { getLnC: (lane, col) =>
+    lane === 3 && col === 4 ? { iceblock: ice } : lane === 0 && col === 0 ? { iceblock: other } : null });
+  const { lawn, packets } = match(t, game, engine);
+  const tomb = game.add('tomb', 'grid', 3, 4);
+  lawn.sendSnapshot(true);
+  assert.deepEqual(packets.at(-1).ents, [[tomb.id, 'tomb', ICEBLOCK_TYPE, 3, 4, null, 487]]);
+  let frozen = false;
+  const cell = {
+    getAllPlants: () => peer.find('plant'),
+    async iceblockSpawn(plant) {
+      assert.equal(plant, true);
+      frozen = true;
+      return this.iceblock = {
+        uuid: 'local', ID: 21, health: 600, isAlive: () => frozen,
+        onDamaged() {}, dealDamage() { this.die(); },
+        die() { frozen = false; cell.iceblock = null; },
+      };
+    },
+  };
+  const client = await native(t, {}, [], {}, { getLnC: (lane, col) => lane === 3 && col === 4 ? cell : null });
+  const replica = new Replica({ world, engine: client, ctx: peer.ctx, send() {} });
+  replica.begin();
+  t.after(() => replica.stop());
+  const sync = async (at, hp) => {
+    const ents = hp ? [[tomb.id, 'tomb', ICEBLOCK_TYPE, 3, 4, null, hp]] : [];
+    replica.onMessage({ k: M.SNAP, frame: at, at, baseline: true, ents });
+    await flush();
+  };
+  await sync(1, 487);
+  assert.equal(frozen, false, 'plant model is still loading');
+  peer.add('plant', 'sunflower', 3, 4);
+  await sync(2, 487);
+  const block = cell.iceblock;
+  assert.equal(block.health, 487);
+  block.dealDamage();
+  assert.equal(frozen, true, 'only the authority can thaw the plant');
+  await sync(3, 486);
+  assert.equal(block.health, 486);
+  await sync(4, 600);
+  assert.equal(block.health, 600);
+  await sync(5, 0);
+  assert.equal(frozen, false);
+  assert.equal(cell.iceblock, null);
 });
 
 test('a baseline restores native snow particles at the current X, with cleanup on landing or removal', async t => {
@@ -329,6 +436,38 @@ test('a baseline restores native snow particles at the current X, with cleanup o
   game.tick(.1);
   replica.onMessage({ k: M.REMOVED, id: 'z:1' });
   assert.equal(particles[1].ends, 1);
+});
+
+test('bot wind freezes all five rows right to left, spares later plantings and releases plants on melting', async () => {
+  const { ctx, engine, step } = createBotLawn(world);
+  const plant = async (lane, col) => (await ctx.spawns.spawn({ kind: 'plant', type: 'peashooter',
+    at: { laneIndex: lane, columnIndex: col } })).entities[0];
+  const blocks = () => ctx.entities.list({ kind: 'tomb' });
+  const first = await plant(0, 8);
+  for (let lane = 0; lane < 5; lane++) await plant(lane, 0);
+  const { signal } = new AbortController();
+  assert.ok(engine.castSnowstorm(card.type, signal, () => {}));
+  step(.29);
+  assert.equal(blocks().length, 0);
+  step(.01);
+  const ice = blocks()[0];
+  assert.equal(ice.codename, ICEBLOCK_TYPE);
+  assert.equal(ice.snapshot().health.totalCurrent, 600);
+  assert.equal(engine.plantAnimation(first.id).at(-1), 0);
+  ice.damage(100, { damageType: 'fire' });
+  assert.equal(ice.snapshot().health.totalCurrent, 300);
+  step(1.2);
+  const late = await plant(0, 5);
+  const ahead = await plant(4, 8);
+  assert.equal(blocks().length, 2);
+  step(1.99);
+  assert.equal(blocks().length, 6);
+  step(.01);
+  assert.equal(blocks().length, 7);
+  assert.equal(engine.plantAnimation(late.id).at(-1), 1);
+  assert.equal(engine.plantAnimation(ahead.id).at(-1), 0);
+  ice.damage(300);
+  assert.equal(engine.plantAnimation(first.id).at(-1), 1);
 });
 
 test('bot lawn staggers independent casts, chooses less defended lanes and resumes walking after four seconds', async t => {
