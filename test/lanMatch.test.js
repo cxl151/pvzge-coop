@@ -515,6 +515,63 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
+test('Iceage peers retain both snowstorm entrances across reconnect', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('iceage');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('iceage');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Iceage levels');
+  const [card] = tables.world('iceage').items;
+  const poses = new Map();
+  let spawn, warnings = 0, pose = 'snowstorm';
+  host.match.engine.castSnowstorm = (type, signal, announce) => {
+    spawn = () => {
+      for (const lane of [0, 3]) {
+        const uuid = host.game.add('zombie', 'iceage', lane, 8).id;
+        announce(uuid);
+      }
+    };
+    return true;
+  };
+  host.match.engine.zombieFrame = () => ({ boardX: pose === 'snowstorm' ? 6 : 4, pose });
+  guest.match.engine.playSnowstormWarning = () => { warnings++; return true; };
+  guest.match.engine.trackReplicaZombie = id => ({
+    position(x, lane, value) { poses.set(id, value); }, applyHealth(update) { update(); }, close() {},
+  });
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  const waitFor = (predicate, name) => until(() => { guest.game.tick(.1); return predicate(); }, name);
+  await until(() => mirror.running && host.match.lawn.ready, 'Iceage begin');
+  assert.ok((await guest.match.place(card)).ok);
+  await waitFor(() => warnings === 1, 'warning');
+  assert.equal(guest.match.state.econ.energy, 0);
+  assert.equal((await guest.match.place(card)).reason, 'energy');
+  host.game.tick(3);
+  spawn();
+  host.game.interval();
+  await waitFor(() => poses.size === 2, 'snowstorm spawns');
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'snowstorm baseline');
+  assert.deepEqual([...poses.values()], ['snowstorm', 'snowstorm']);
+  pose = 'walk';
+  host.game.tick(4);
+  host.game.interval();
+  await waitFor(() => [...poses.values()].every(value => value === 'walk'), 'snowstorm landed');
+  assert.equal(warnings, 1);
+  assert.deepEqual(guest.game.spawned.filter(type => type !== 'wallnut'), [card.type, card.type]);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Iceage verdict');
+  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+});
+
 test('Lost City zombie host can place zombies in darkness and sees the same four drops as the guest', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);

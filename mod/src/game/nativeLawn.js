@@ -28,6 +28,7 @@ export class NativeLawn {
     this.time = 0;
     this.items = new SceneItems({ ctx, engine, world, log, visual: (v, local) => this.emitVisual(v, local),
       spawnZombie: (type, lane, col, entrance) => this.spawnZombie(type, lane, col, entrance),
+      announceZombie: (id, type) => this.announceZombie(id, type),
       spawnType: id => this.zombies.get(id)?.type,
       onDrowned: (snap, x) => this.onDrowned(snap, x),
       moved: handles => this.announceMove(handles), now: () => this.time });

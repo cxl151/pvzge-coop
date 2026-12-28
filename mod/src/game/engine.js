@@ -10,6 +10,7 @@ import { knightHelmetHealth, mirrorKnightHelmet } from './nativeArmor.js';
 import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
 import { createMechCrisis, CrisisHealth } from './future.js';
+import { mirrorSnowstorm, snowstormPrefab, snowstormWave, startSnowstorm } from './iceage.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
@@ -42,6 +43,9 @@ export function createEngine(ctx, log = () => {}) {
   let cc = null;
   let loading = null;
   const characterAnimations = new WeakMap();
+  // The native tween field is also used by sandstorms. Track the actual
+  // entrance, not a pooled zombie component that may be reused later.
+  const snowstormTweens = new WeakSet();
   let animationSequence = 0;
 
   async function init() {
@@ -679,7 +683,8 @@ export function createEngine(ctx, log = () => {}) {
     const type = typeof z?.Zombie_Type === 'string' ? z.Zombie_Type.replace(/^RTID\(([^@]+)@[^)]+\)$/, '$1') : null;
     return {
       boardX: ((z?.worldPositionX ?? x) - origin) / Square.SquareWidth,
-      pose: z?.isEating ? 'eat' : z?.isWalking ? 'walk' : z?.isIdling ? 'idle' : null,
+      pose: snowstormTweens.has(z?.sandStormTween) ? 'snowstorm'
+        : z?.isEating ? 'eat' : z?.isWalking ? 'walk' : z?.isIdling ? 'idle' : null,
       nativeType: type,
       animation: characterAnimation(z),
       ignited: typeof z?.ignited === 'boolean' ? z.ignited : undefined,
@@ -796,6 +801,7 @@ export function createEngine(ctx, log = () => {}) {
     const originals = Object.keys(guards).map(key => [key, owns.call(z, key), z[key]]);
     Object.assign(z, guards);
     let pose = null;
+    let snowstorm;
     let lastAnimation = null;
     let fallback = null;
     let animatedDisplay = null;
@@ -817,6 +823,13 @@ export function createEngine(ctx, log = () => {}) {
         if (changeLane) z.worldPositionY = floor;
         z.worldPositionX = start.x + boardX * Square.SquareWidth;
         if (changeLane) z.judgeInLnC?.();
+        if (motionPose === 'snowstorm') {
+          if (snowstorm === undefined) snowstorm = mirrorSnowstorm(z, log) ?? null;
+          else snowstorm?.move();
+        } else if (snowstorm !== undefined) {
+          snowstorm?.close();
+          snowstorm = undefined;
+        }
         const display = z.body?.db;
         const { animation, ignited, haveImp, potions, facing } = visual || {};
         if (Number.isFinite(elevation) && Square.SquareHeight > 0) {
@@ -881,6 +894,7 @@ export function createEngine(ctx, log = () => {}) {
         try { update(); } finally { applyingHealth = false; }
       },
       close(message) {
+        snowstorm?.close();
         if (animatedDisplay) animatedDisplay.timeScale = Number.isFinite(originalSpeed) ? originalSpeed : 1;
         crisisHealth?.clear();
         knightHelmet?.close();
@@ -1074,6 +1088,15 @@ export function createEngine(ctx, log = () => {}) {
     prepareWeaponRacks: prepareTombs, watchRackCollisions,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
+    castSnowstorm(type, signal, announce) {
+      if (!snowstormPrefab()) return false;
+      return startSnowstorm(levelController(), snowstormWave(type), signal, zombie => {
+        if (zombie.sandStormTween) snowstormTweens.add(zombie.sandStormTween);
+        announce(zombie.uuid);
+      }, log);
+    },
+    // GE displays the localized warning before checking for an empty roster.
+    playSnowstormWarning: () => runWaveAction('readWave_StormZombieSpawnerProps', { Type: 'snowstorm', Zombies: [] }),
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
     blackoutLawn, playThunderSound,

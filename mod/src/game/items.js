@@ -14,6 +14,7 @@ import { DesertTravel } from './desert.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
+import { SNOWSTORM_DELAY } from './iceage.js';
 import { NightStorm } from './lostCity.js';
 import { RainforestDrop } from './rainforestDrop.js';
 import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
@@ -82,6 +83,10 @@ export function fogColumnCount(tiles) {
 }
 
 const EFFECTS = new Map([
+  ['snowstorm', {
+    use: (items, card) => items.snowstorm(card.type),
+    visual: engine => engine.playSnowstormWarning?.() ?? false,
+  }],
   ['nightStorm', { use: items => items.startNightStorm() }],
   ['rainforestDrop', { use: (items, card) => items.airdrop.cast(card.type) }],
   ['tsunami', { use: items => items.tsunami() }],
@@ -162,7 +167,7 @@ export function syncSceneItems(engine, scene) {
 
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
-    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType, onDrowned = () => {} }) {
+    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType, announceZombie, onDrowned = () => {} }) {
     this.visual = visual;     // visual(event, local = true) reports to the referee and optionally plays here
     this.stepMs = stepMs;
     this.ctx = ctx;
@@ -172,6 +177,7 @@ export class SceneItems {
     this.random = random;
     this.moved = moved;
     this.spawnType = spawnType;
+    this.announceZombie = announceZombie;
     this.onDrowned = onDrowned;
     this.tsunamis = [];
     this.spawnZombie = spawnZombie ?? ((type, laneIndex, columnIndex) =>
@@ -261,6 +267,18 @@ export class SceneItems {
       this.goldRushWaves.shift();
       this.summonWave(GOLD_RUSH_SECOND);
     }
+  }
+
+  async snowstorm(type) {
+    const { signal } = this.lifetime;
+    if (signal.aborted) return { ok: false, reason: 'match-over' };
+    if (!type || !this.engine.castSnowstorm) return { ok: false, reason: 'unsupported' };
+    const started = await this.engine.castSnowstorm(type, signal, id => this.announceZombie?.(id, type));
+    if (signal.aborted) return { ok: false, reason: 'match-over' };
+    if (!started) return { ok: false, reason: 'spawn-failed' };
+    const event = this.visual({ handler: 'snowstorm', replayUntil: this.now() + SNOWSTORM_DELAY }, false);
+    if (event) this.recentVisuals.set(event.frame, event);
+    return { ok: true, snapshot: true };
   }
 
   startNightStorm() {

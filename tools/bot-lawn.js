@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
@@ -32,6 +33,7 @@ export function createBotLawn(world) {
   const water = col => world.id === 'beach' && col >= FIRST_WATER_COL && col <= LAST_LAWN_COL;
   const topPlant = tile => plants.get(tile) ?? pads.get(tile);
   const racks = new Map(), squids = new Map(), holes = [];
+  const snowstorms = [];
   const bound = p => squids.has(key(p.lane, p.col));
   const canBindOctopus = (lane, col) => {
     const p = topPlant(key(lane, col));
@@ -318,9 +320,32 @@ export function createBotLawn(world) {
     }
   }
 
+  // Without a level controller, approximate GE's least-health lane selection
+  // and its three-second slide plus one second at rest.
+  function advanceSnowstorms() {
+    while (snowstorms.length && snowstorms[0].at <= t + 1e-8) {
+      const { type, signal, announce, at } = snowstorms.shift();
+      if (signal.aborted) continue;
+      const health = Array(LANES).fill(0);
+      for (const z of entities.values()) if (z.kind === 'zombie') health[z.lane] += z.hp;
+      for (let i = 0; i < SNOWSTORM_COUNT; i++) {
+        const least = Math.min(...health);
+        const lanes = health.flatMap((hp, lane) => hp === least ? [lane] : []);
+        const lane = lanes[Math.floor(Math.random() * lanes.length)];
+        const col = SNOWSTORM_FIRST_COL + Math.floor(Math.random() * (SNOWSTORM_END_COL - SNOWSTORM_FIRST_COL));
+        const z = add('zombie', type, lane, LAST_LAWN_COL);
+        z.storm = { at, target: col + Math.random() * .6 - .3 };
+        z.pose = 'snowstorm';
+        health[lane] += z.hp;
+        announce(z.id);
+      }
+    }
+  }
+
   function step(dt) {
     if (ended || !(dt > 0)) return;
     t += dt;
+    if (snowstorms.length) advanceSnowstorms();
     if (holes.length) advanceHoles();
     if (!world.rules.night && t >= skyAt - 2.5) {
       const index = Math.round((skyAt - 6) / 7);
@@ -367,6 +392,13 @@ export function createBotLawn(world) {
     for (const [lane, row] of rows.entries()) {
       for (const z of row) {
         if (!entities.has(z.id)) continue;
+        if (z.storm) {
+          const age = t - z.storm.at;
+          z.x = z.storm.target + (LAST_LAWN_COL - z.storm.target) * Math.max(0, 1 - age / 3) ** 2;
+          z.col = Math.round(z.x);
+          if (age < 4) continue;
+          delete z.storm;
+        }
         if (racks.size && pickUpRack(z)) continue;
         const p = topPlant(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
@@ -419,6 +451,11 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    castSnowstorm(type, signal, announce) {
+      if (!supportsZombie(type) || signal.aborted) return false;
+      snowstorms.push({ at: t + SNOWSTORM_DELAY, type, signal, announce });
+      return true;
+    },
     createMechCrisis: () => ({
       start() { setCrisis(true); },
       update() {},
