@@ -60,7 +60,7 @@
 | `animation` | 房主助手 → 两端 | `id, animation: AnimationFrame`，原生骨骼动作开始。 |
 | `moved` | 房主助手 → 两端 | `ents: EntityTuple[]`，在事件时间应用不连续位移，目前用于沙尘暴逐格移动。 |
 | `impact` | 房主助手 → 两端 | `e: EntityTuple`，受支持的投射物直击僵尸后，使用此实体帧播放命中反馈并校正血量。 |
-| `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway' \| 'tsunami'`、攻击者生命 ID `source`、`position: [lane, boardX]`。海啸传被冲走单位的位置。海啸、黑洞和武器架不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
+| `removed` | 房主助手 → 两端 | `id` 必填。僵尸死亡可附 `flags`、`animation` 和最终位置。可带 `effect: 'burn' \| 'smash' \| 'mower' \| 'chiHole' \| 'throwAway' \| 'tsunami'`、攻击者生命 ID `source`、`position: [lane, boardX]`。海啸传被冲走单位的位置。海啸、黑洞、武器架和滚石不需要攻击者 ID。烧和砸的 `position` 是攻击者位置，小推车的 `position` 是被撞的僵尸位置，并可带 `mower: [boardX, moving]` 及原生 `direction`。 |
 | `item` | 房主助手 → 两端 | 恐龙 `{handler: 'dino', type, lane}`，沙尘暴 `{handler: 'sandstorm', lane, from, to, seconds}`，暴风雪预警 `{handler: 'snowstorm', replayUntil}`，时空黑洞 `{handler: 'chiHole', replayUntil}`，天空之城电闪雷鸣 `{handler: 'thunder', cells, sign}`，海盗炮 `{handler: 'bombardment', phase: 'flight' 或 'impact', cells: [lane, col][], replayUntil}`。落雷按 `cells` 中的 `[lane, col]` 顺序回放，`sign` 为 `1` 或 `-1`。海盗炮每阶段最多带 3 个位置，同格只播放一次。仅用于播放特效。 |
 | `item`（腐朽阳光） | 房主助手 → 对应阵营 | `{handler: "decaySun", id, lane, col}` 让双方播放单格闪光。触地奖励另带 `phase: "land"`，仅发给僵尸方显示「+50 脑子」。 |
 | `snap` | 房主助手 → 两端 | `baseline, ready, botLawn, scannedZombies, scannedPlants, deaths, econ, ents, sceneItems, mowers, mowerFrames, sunDrops, projectiles, sounds`，约每 `100 ms` 发送一份。重连时 `baseline: true` 用于重新建立镜像和播放时钟。 |
@@ -70,7 +70,7 @@
 
 - `lane` 和 `col` 从零开始，草坪 `lane=0–4`、`col=0–8`。僵尸方指令允许在 `zombie_min_col` 至 `10` 之间点放，权威实际调用原生生成时钳到 `8`。道具目标 `lane` 只需行，`cell` 需行列且列不得小于 `min_col`，`none` 可让行列为 `null`。`option` 是选项 ID 字符串，如 `"5"` 表示增加五列迷雾。已有覆盖加上这次增量超过五列时，回执返回 `fog-limit`。
 - 植物方在 `begin` 和 `snap` 的 `econ` 中只收到 `testMode, t, timeLeft`。僵尸方另收到 `brains, rate, energy, cd` 和可选的 `remaining`。后者记录一次激活后还能放多少次。冷却键默认用卡 ID，独立选项冷却用 `itemId:optionId`，如 `dinosaur:raptor`。阳光余额只在植物端维护，掉落物仍随快照同步。只有僵尸方的 `end.stats` 包含 `brainsSpent`，共享房间状态省略此字段。
-- 常见拒绝原因包括 `unknown-card`、`bad-option`、`bad-lane`、`bad-column`、`outside-zone`、`not-running`、`match-over`、`locked`、`cooldown`、`brains`、`energy`、`busy`、`occupied`、`no-target`、`unsupported`、`spawn-failed`。客户端在连接不可用时返回 `disconnected`，已发送但未收到回执时返回 `unconfirmed`。
+- 常见拒绝原因包括 `unknown-card`、`bad-option`、`bad-lane`、`bad-column`、`outside-zone`、`not-running`、`match-over`、`locked`、`cooldown`、`party-active`（音乐派对仍在播放，暂时不能切歌或再次施放）、`brains`、`energy`、`busy`、`occupied`、`no-target`、`unsupported`、`spawn-failed`。客户端在连接不可用时返回 `disconnected`，已发送但未收到回执时返回 `unconfirmed`。
 
 以下示例为 JSONL 格式。第一行是僵尸方送给助手的请求，后两行是该方从本机助手收到的生成与成功回执，使用埃及铁桶木乃伊。
 
@@ -109,7 +109,7 @@ type EntityTuple = [
 - `crisisHp` 为 `true` 时，该单位享受智械危机或音乐派对的 50% 血量加成。副本在校正血量前同步本体、护甲上限和僵王的阶段血量阈值。后续帧省略时按比例还原。
 - 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。可顶飞植物的格子也参与抽取，不足四个可用格时返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
 - 巨浪沙滩的章鱼以 `tomb` 传输，类型为 `planttarget_squid`。植物端从原生格子补齐实体，镜像端以格子和实体 ID 匹配。仅技能生成的章鱼在捆绑 20 秒后自动解除。
-- 武器架落地或植物撞架时，`removed.effect` 为 `throwAway`，`direction` 为 `-1` 表示向左，`1` 表示向右。旧消息省略方向时按原生默认向左播放。第 9 列的武器架同样会阻挡向右移动的植物。
+- 武器架落地、植物撞架或被失落之城滚石撞飞时，`removed.effect` 为 `throwAway`，`direction` 为 `-1` 表示向左，`1` 表示向右。旧消息省略方向时按原生默认向左播放。第 9 列的武器架同样会阻挡向右移动的植物。
 - `elevation` 以一行高度为单位，正值表示离地，负值表示低于地面。`facing` 是原生水平缩放的符号。缺少这两项时保留既有的原生表现。`animation.speed` 包含骨骼显示和动作实例各自的速度倍率。
 
 编码与消费见 [打包与解包](../shared/protocol.js) · [原生僵尸帧](../mod/src/game/engine.js) · [镜像校正](../mod/src/game/replica.js)。
@@ -123,14 +123,14 @@ type EntityTuple = [
 | `scannedZombies` | `boolean` | 为 `false` 时，扫描不完整，不能据此认定僵尸死亡。 |
 | `scannedPlants` | `boolean` | 为 `false` 时保留未读到的植物。完整扫描先移除缺失的旧生命，再生成补种植物。 |
 | `deaths` | `removed[]` | 最近 1 秒的植物和僵尸死亡，最多 96 条，按生命 ID 去重补播。 |
-| `projectiles` | `[id, type, lane, x, y, angle, scaleX, scaleY, animation, hit?][]` | 相对同行首格中心的横向格数和向上行高。命中帧的 `hit` 为真，播放粒子后回收。空数组表示当前没有子弹。 |
+| `projectiles` | `[id, type, lane, x, y, angle, scaleX, scaleY, animation, hit?][]` | 相对同行首格中心的横向格数和向上行高。命中帧的 `hit` 为真，播放粒子后回收。失落之城的中立滚石 `trap_boulder` 和沙袋 `zomboss_lostcity_sandbag` 也通过该字段回放，副本仅显示，不执行碰撞或伤害。空数组表示当前没有投射物。 |
 | `sounds` | `[id, key, volume, speed][]`，可省略 | 每份快照最多 32 条新音效，另附上一批，合计最多 64 条。`id` 在本局递增，`key` 为本机已加载的 `AudioClip` UUID 或原生音效列表中的植物攻击、僵尸本体或护甲受击音效名。受击音效支持以 `Hit` 或 `Hit` 加数字结尾的名称。按相对音量和速度播放，按序号去重。资源未就绪时最多等待 0.25 秒，基准快照不补播。 |
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
 | `sceneItems.lostCityTraps` | `number[8]` | 各机关剩余冷却毫秒数。前 5 项为第 9 列从上到下的火焰，后 3 项依次为左上、左下和第 3 行第 3 列的滚石。0 表示就绪。重复快照不重播，冷却再次增加时重新触发。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
-| `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
+| `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`，独奏期间仍按 `jam` 保留朋克、流行或重金属的移速倍率。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
@@ -189,7 +189,9 @@ type EntityTuple = [
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
-| `createMusicParty()` | 植物端以 `start(jam)` 激活原版曲风和全体加成，`update(jam)` 跟踪新入场单位及魅惑，`heal(fraction)` 结算 8 位回血。`playing()` 读取实际曲风，`close()` 还原音乐、血量及原生方法。 |
+| `lostCityTrapCooldowns()` | 植物端按 §3 的 `sceneItems.lostCityTraps` 顺序读取 8 个原生陷阱的剩余冷却，单位为毫秒。缺少 `Square.getLnC` 时返回 `undefined`。 |
+| `mirrorLostCityTraps()` | 僵尸端返回含 `sync(cooldowns?)` 和 `close()` 的句柄。首次调用 `sync()` 禁用本地踩踏及沙袋判定，后续传入 8 个冷却值，按快照更新地砖和火焰。重复快照不重复点火。`close()` 恢复原生方法。缺少 `Square.getLnC` 时返回 `undefined`。 |
+| `createMusicParty()` | 植物端以 `start(jam)` 激活原版曲风和全体加成，`update(jam)` 跟踪新入场单位及魅惑，`heal(fraction)` 结算 8 位回血。僵王有待执行的阶段切换（`willChangeStage >= 0`）时暂停回血，切换后以新阶段血量为上限。`playing()` 读取实际曲风，`close()` 还原音乐、血量及原生方法。 |
 | `mirrorMusicParty()` | 僵尸端只调用 `play(playing)` 与 `close()` 控制本地音乐和舞台。相同曲风不重新播放。 |
 | `createMechCrisis()` | 仅在遥远未来的植物端观察僵王黄桃眩晕来源。`start()` 开启强化，重复施放由场景道具延长计时。`update()` 跟踪机械单位、血量和移动。`boosted(z)` 返回原生僵尸实例 `z` 当前是否已获得血量加成。`end()` 按比例还原血量并撤销加成，`close()` 同时解除眩晕来源监听。 |
 | `startTurbulence()` | 返回 `update(windy)` 和 `close()`。前者返回眩晕格坐标，`windy` 为假时释放移速加成并停止纳入新植物。后者撤销本次所有临时效果。 |
@@ -198,7 +200,7 @@ type EntityTuple = [
 | `zombieFrame(id, lane, x, boost)` | 从原生僵尸读取连续坐标、骨骼动作及特有状态。可选参数 `boost` 是 `createMechCrisis()` 或 `createMusicParty()` 返回的句柄，用 `boost.boosted(z)` 采样 `crisisHp`。未传句柄时该字段为 `undefined`。 |
 | `trackReplicaZombie(id, lane)` | 副本跟踪句柄含 `position(boardX, lane, pose, visual)`、`applyHealth(fn)` 和 `close(message?)`。校正血量前调用 `syncCrisisHealth(active)`，根据 `crisisHp` 同步或撤销本体、护甲和僵王阶段阈值的加成。返回 `true` 时须重新读取实体快照。 |
 | `watchZombieDeath(id, lane, fn)` | 在单个原生实例上观察 `playDie`，仅同步位置、布尔或数字参数以及可读的动作，退场后恢复方法。 |
-| `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?, direction?)` | 监听烧灼、砸击、黑洞吞噬和武器架弹飞。通过 `normalThrowAway` 捕获白萝卜等覆写 `throwAway` 的植物，只上报武器架触发的弹飞。该接口返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before, direction?)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本按 `direction` 回放 `Plant.throwAway`。吞噬使用 `effect: 'chiHole'`，副本调用 `absorbChiPlant` 回放 `Plant.absorbedByChiHole`。 |
+| `watchPlantDefeats(fn, needsSnapshot?)`、`playPlantDefeat(id, effect, sourceId?, direction?)` | 监听烧灼、砸击、黑洞吞噬和弹飞。通过 `normalThrowAway` 捕获白萝卜等覆写 `throwAway` 的植物，只上报武器架和滚石碰撞触发的弹飞。该接口返回取消监听的函数。回调为 `fn(id, effect, sourceId, position, before, direction?)`。若首次采样前植物就被击杀，`needsSnapshot(id)` 可请求保留死亡前的快照。副本按 `direction` 回放 `Plant.throwAway`。吞噬使用 `effect: 'chiHole'`，副本调用 `absorbChiPlant` 回放 `Plant.absorbedByChiHole`。 |
 | `watchRackCollisions()` | 仅在功夫世界植物方安装对 `footballmech.pushPlantLeft` 和 `pushPlantRight` 的拦截。气功和其他左右推拉遇到生效中的武器架时，沿移动方向弹飞该格植物。返回的清理函数在对局结束时恢复两个原生方法。 |
 | `placeChiHole(replica = false, age = 0, signal?)` | 调用 `Square.placeKongfuChiHole`，返回是否创建成功。`age` 为已过去的对局秒数。植物方在黑洞更新期间限制每株植物的移动距离，黑洞结束或对局的 `AbortSignal` 触发时恢复原生方法。副本只播放黑洞和预警。 |
 | `chiPlantFrame(id)` | 读取 `plantInLnC` 和植物的世界坐标，返回 `{lane, col, boardX}`。移动开始时 `col` 已指向落点，`boardX` 记录当前进度。原生坐标不可用时返回 `undefined`。 |
