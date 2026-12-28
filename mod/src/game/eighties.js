@@ -2,13 +2,13 @@ import { BOOST_FACTOR, BoostHealth, poweredAttack } from './nativeBoost.js';
 import { patchMethods } from './nativePatch.js';
 
 const native = file => globalThis.System?.get?.('chunks:///_virtual/' + file + '.ts');
-// Walk factors include GE's own jam modifiers. Never multiply Punk twice.
+// Walk factors include GE's own jam modifiers.
 export const PARTY = {
-  jam_punk:  { walk: 1.5, bonus: '移速 +50%', native: '朋克推开植物' },
-  jam_pop:   { walk: .8, incoming: .75, bonus: '减伤 25%', native: '移速 −20%，闪耀保护身后队友' },
+  jam_punk:  { walk: 1.5, walkKey: 'JamPunkWalkSpeed', bonus: '移速 +50%', native: '朋克推开植物' },
+  jam_pop:   { walk: .8, walkKey: 'JamPopWalkSpeed', incoming: .75, bonus: '减伤 25%', native: '移速 −20%，闪耀保护身后队友' },
   jam_rap:   { rate: BOOST_FACTOR + .25, bonus: '攻速共 +75%', native: '麦克范围攻击，霹雳舞踢出队友' },
   jam_8bit:  { regen: .01, bonus: '每秒回血 1%', native: '街机召唤像素僵尸' },
-  jam_metal: { walk: 1.25, power: BOOST_FACTOR + .25, bonus: '攻击力共 +75%', native: '移速 +25%，巨尸发射音波' },
+  jam_metal: { walk: 1.25, walkKey: 'JamMetalWalkSpeed', power: BOOST_FACTOR + .25, bonus: '攻击力共 +75%', native: '移速 +25%，巨尸发射音波' },
 };
 export const JAMS = Object.keys(PARTY);
 const tracks = [...JAMS, 'jam_ballad'];
@@ -83,14 +83,15 @@ function boostAttacks(Zombie, health, findClass, stats, player) {
       return read.call(this) * (ally(this) ? power : 1);
     }, 'get');
     if (!bite || !patch(proto, 'defaultDetectPlant', faster(rate))) throw new Error('native bite unavailable');
-    if (stats === PARTY.jam_punk) {
-      // During a boombox solo GE stops applying the walking bonus. Keep the
-      // selected party bonus, including for units with a custom native factor.
+    if (stats.walk) {
+      // Replace only the currently playing song's factor. The boombox solo
+      // contributes none, and GE still owns slows, stuns and other modifiers.
       patch(proto, 'defaultShouldSpeedScale', read => function (...args) {
         const speed = read.apply(this, args);
         if (!this.isWalking || !ally(this)) return speed;
-        const nativeWalk = player.current() === 'jam_punk' ? this.objdataOwnOrg?.JamPunkWalkSpeed : 1;
-        return speed * stats.walk / (nativeWalk || 1);
+        const playing = PARTY[player.current()];
+        const nativeWalk = playing?.walkKey ? this.objdataOwnOrg?.[playing.walkKey] ?? playing.walk : 1;
+        return speed * (stats.walk / (nativeWalk || 1));
       });
     }
     if (stats.incoming) {
@@ -134,10 +135,10 @@ function boostAttacks(Zombie, health, findClass, stats, player) {
     patch(native('Projectiles')?.PrjFunctions, 'shootOnePea', shoot => function (...args) {
       const shot = shoot.apply(this, args);
       if (args[0] !== 'eighties_gargantuar_wave' || args[5] !== plant) return shot;
-      return shot.then(projectile => {
+      return shot?.then?.(projectile => {
         if (Number.isFinite(projectile?.damage)) projectile.damage *= power;
         return projectile;
-      });
+      }) ?? shot;
     });
     patch(type('EightiesMCZombie')?.prototype, 'attack', damage('JamAttackDamage'));
     patch(type('EightiesGlitterZombie')?.prototype, 'whenZombieDetected', damage('WheelDamageToZombie'));
@@ -167,6 +168,9 @@ export function createMusicParty(Zombie, findClass) {
         if (!ally(z) || !health.boosted(z) || !(z.health > 0 && z.health < z.toughness)) continue;
         const amount = z.toughness * fraction;
         if (z.hitPointHealths?.length) {
+          // During a deferred transition GE has already capped HP at the
+          // next threshold, but currentStage still points to the old one.
+          if (z.willChangeStage >= 0) continue;
           // Native boss heal() calls onDamaged and can rewind a completed stage.
           const cap = z.hitPointHealths.at(-1 - z.currentStage) ?? z.toughness;
           if (z.health < cap) z.health = Math.min(cap, z.health + amount);

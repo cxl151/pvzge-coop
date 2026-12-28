@@ -33,12 +33,14 @@ function setup(t, { roll = .5, testMode = false } = {}) {
     get toughness() { return 1000; }
     get dps() { return 100; }
     body = { db: { timeScale: 1 } };
-    objdataOwnOrg = { JamPunkWalkSpeed: 1.5 };
+    objdataOwnOrg = { JamPunkWalkSpeed: 1.5, JamPopWalkSpeed: .8, JamMetalWalkSpeed: 1.25 };
     characterUpdate() { this.body.db.timeScale = 1; }
     characterOnDisable() {}
     defaultDetectPlant(dt) { return [dt, this.dps * dt]; }
     defaultShouldSpeedScale() {
-      return this.isWalking ? [this.objdataOwnOrg.JamPunkWalkSpeed, .8, 1, 1, 1.25][stage.currentJam] ?? 1 : 1;
+      const data = this.objdataOwnOrg;
+      const factor = this.isWalking ? [data.JamPunkWalkSpeed, data.JamPopWalkSpeed, 1, 1, data.JamMetalWalkSpeed][stage.currentJam] : 1;
+      return (factor ?? 1) * (this.chill ? .5 : 1);
     }
     damageScale() { return 1; }
     damageToArmors(damage) { return (damage * .75 - 20) * this.damageScale(); }
@@ -177,6 +179,13 @@ test('only friendly guitar waves get attack power on launch, even if they finish
   assert.equal((await shoot('eighties_gargantuar_wave', 1)).damage, 1000);
 });
 
+test('a cancelled guitar shot can return no projectile during a music party', async t => {
+  const { cast, shots } = setup(t, { testMode: true });
+  shots.shootOnePea = () => null;
+  await cast('jam_metal');
+  assert.equal(shots.shootOnePea('eighties_gargantuar_wave', null, 2, null, null, 1), null);
+});
+
 test('8-bit heals once per full playing second, catches up on long frames and respects boss stages', async t => {
   const { lawn, game, cast, units, Zombie, ZombossMechZombie } = setup(t, { roll: 1, testMode: true });
   const z = new Zombie(), boss = new ZombossMechZombie(), dead = new Zombie();
@@ -196,6 +205,56 @@ test('8-bit heals once per full playing second, catches up on long frames and re
   game.tick(30);
   assert.deepEqual([z.health, boss.health, boss.currentStage, dead.health], [700, 600, 1, 0]);
 });
+
+test('8-bit skips deferred boss transitions and resumes healing within the new stage', async t => {
+  const { game, cast, units, Zombie, ZombossMechZombie } = setup(t, { testMode: true });
+  const boss = new ZombossMechZombie(), walker = new Zombie();
+  walker.health = 500;
+  units.push(boss, walker);
+  await cast('jam_8bit');
+  // GE clamps the busy boss at the new threshold before changeStageStun runs.
+  boss.health = boss.hitPointHealths[1];
+  boss.willChangeStage = 1;
+  game.tick(3);
+  assert.deepEqual([boss.currentStage, boss.health, walker.health], [0, 900, 795]);
+  boss.currentStage = boss.willChangeStage;
+  boss.willChangeStage = -1;
+  boss.health -= 20;
+  game.tick(1);
+  assert.equal(boss.health, 895);
+  game.tick(1);
+  assert.equal(boss.health, 900);
+  boss.willChangeStage = 2;
+  boss.health = boss.hitPointHealths[0];
+  game.tick(30);
+  assert.deepEqual([boss.currentStage, boss.willChangeStage, boss.health], [1, 2, 250]);
+});
+
+for (const [jam, walk] of [['jam_punk', 1.5], ['jam_pop', .8], ['jam_metal', 1.25]]) {
+  test(jam + ' retains its walk modifier through a boombox solo without doubling native speed', async t => {
+    const { cast, game, stage, FrontYard, Zombie, lawn } = setup(t, { testMode: true });
+    const z = new Zombie();
+    z.isWalking = true;
+    z.chill = 1;
+    await cast(jam);
+    assert.equal(z.defaultShouldSpeedScale(), walk / 2);
+    stage.boomboxCD = 3;
+    FrontYard.setJamEffect(JamStyle.jam_ballad, false);
+    game.tick(1);
+    assert.equal(z.defaultShouldSpeedScale(), walk / 2);
+    z.isWalking = false;
+    assert.equal(z.defaultShouldSpeedScale(), .5);
+    z.isWalking = true;
+    z.hypnotized = true;
+    assert.equal(z.defaultShouldSpeedScale(), .5);
+    z.hypnotized = false;
+    stage.boomboxCD = 0;
+    FrontYard.setJamEffect(stage.baseJamEffect, false);
+    assert.equal(z.defaultShouldSpeedScale(), walk / 2);
+    lawn.stop();
+    assert.equal(z.defaultShouldSpeedScale(), .5);
+  });
+}
 
 test('boombox temporarily owns BGM, then the party and latest boss theme resume without restarting each tick', async t => {
   const { cast, game, stage, events, FrontYard, lawn, Zombie } = setup(t, { testMode: true });
