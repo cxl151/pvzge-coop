@@ -11,6 +11,7 @@ import { cannonPlacement, playCannonFlight } from './nativeCannon.js';
 import { showRift } from './nativeRift.js';
 import { createMechCrisis, CrisisHealth } from './future.js';
 import { mirrorSnowstorm, snowstormPrefab, snowstormWave, startSnowstorm } from './iceage.js';
+import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
@@ -213,6 +214,36 @@ export function createEngine(ctx, log = () => {}) {
       return { x: rect.left + screen.x / outputCamera.width * rect.width, y: rect.top + (1 - screen.y / outputCamera.height) * rect.height };
     };
     return { project, rect };
+  }
+
+  // Project each local model after movement interpolation. Actual hit bounds
+  // keep the shield at chest height for both a weasel and a gargantuar.
+  function frostArmorView(readHp) {
+    const shields = [];
+    let camera;
+    try {
+      const width = findClass('Square')?.SquareWidth;
+      if (!(width > 0)) return;
+      for (const z of characterPool('zombie')) {
+        const hp = readHp(z.uuid);
+        if (!(hp > 0) || z.dead || z.node?.isValid === false) continue;
+        camera ??= projection();
+        if (!camera) return;
+        const { project, rect } = camera;
+        const body = z.bodyRecReal;
+        const xs = body?.prjX?.(), ys = body?.prjY?.();
+        const hasBody = xs?.y > xs?.x && ys?.y > ys?.x;
+        const x = hasBody ? (xs.x + xs.y) / 2 : z.worldPositionX;
+        const y = hasBody ? ys.x + (ys.y - ys.x) * .4 :
+          z.worldPositionY + (z.height || 0) - (z.depth || 0) + width * .5;
+        const size = hasBody ? Math.max(width * .4, Math.min(width * .9, (ys.y - ys.x) * .54)) : width * .6;
+        const point = project(x, y);
+        const pixels = Math.abs(project(x + size, y).x - point.x);
+        if (![point.x, point.y, pixels].every(Number.isFinite) || !pixels) continue;
+        shields.push({ id: z.uuid, hp, size: pixels, x: point.x - rect.left - pixels * .35, y: point.y - rect.top });
+      }
+    } catch (e) { log('frost armor projection: ' + e.message); }
+    return { shields, rect: camera?.rect };
   }
 
   // Client-pixel rectangles of the 5x9 grid. Columns 9 and 10 are extrapolated beyond the right edge.
@@ -1097,6 +1128,8 @@ export function createEngine(ctx, log = () => {}) {
     },
     // GE displays the localized warning before checking for an empty roster.
     playSnowstormWarning: () => runWaveAction('readWave_StormZombieSpawnerProps', { Type: 'snowstorm', Zombies: [] }),
+    createFrostArmor: () => createFrostArmor(globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts'), log),
+    frostArmorView,
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
     blackoutLawn, playThunderSound,

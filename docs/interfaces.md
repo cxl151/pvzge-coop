@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.18**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.19**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -96,7 +96,7 @@ type EntityTuple = [
   animation?: AnimationFrame | null, ignited?: boolean | null,
   haveImp?: boolean | null, potions?: PotionsFrame | null, knightHp?: number | null,
   elevation?: number | null, facing?: -1 | 1 | null,
-  crisisHp?: true,
+  crisisHp?: true | null, frostHp?: number,
 ];
 ```
 
@@ -105,6 +105,7 @@ type EntityTuple = [
 - 前七项固定。存在有限的 `boardX` 才会附 `boardX, pose`。有附加动画或状态时依序附加后续项，其中缺位使用 `null`，避免移位。`animation.progress` 为采样时的归一化进度（`0–1`），供副本起播和校正同一动作的进度。副本根据 `instanceId` 区分同名动作的连续实例。`ignited` 表示火把点燃，`haveImp` 表示巨人仍持有小鬼，`potions` 为药水等级与隐形标志。
 - `pose = 'snowstorm'` 表示该僵尸正在原生雪卷中。副本将原生粒子放在僵尸的插值坐标处，姿态变化或实体移除时结束粒子。
 - `knightHp` 是黑暗时代骑士头盔或功夫世界武器架头盔的剩余耐久。正数表示已装备，零表示没有头盔。旧版本或简化机器人可以省略该字段。僵尸方根据拾取能力选择原生护甲预制体，再校正身体生命值。
+- `frostHp` 是冰甲剩余耐久，位于数组下标 17，仅在冰甲存在时传输，向上取整到 1–300。缺省时视为无冰甲。它独立于原生 `hp` 与 `knightHp`，副本仅用于显示，重连沿用最新快照。
 - `crisisHp` 为 `true` 时，该单位享受智械危机的血量加成。副本在校正血量前同步本体、护甲上限和僵王的阶段血量阈值。后续帧省略时按比例还原。
 - 功夫世界的武器架以 `tomb` 传输，类型为 `kongfu_rack_torch`、`kongfu_rack_bomb`、`kongfu_rack_flag`、`kongfu_rack_hammer` 或 `kongfu_rack_helmet`。可顶飞植物的格子也参与抽取，不足四个可用格时返回 `rack-space`。原生黑洞移动植物时，`col` 表示目标列，`boardX` 表示移动过程中的实际横坐标。
 - 巨浪沙滩的章鱼以 `tomb` 传输，类型为 `planttarget_squid`。植物端从原生格子补齐实体，镜像端以格子和实体 ID 匹配。仅技能生成的章鱼在捆绑 20 秒后自动解除。
@@ -179,6 +180,8 @@ type EntityTuple = [
 | `spawnZombieAt(type, lane, col, entrance = 'appear')` | 默认使用 `appear` 在指定格生成。`rift` 额外调用 `playTeleportSpawn`。`fromlane` 使用原生行入口，调用 `judgeInLnC()` 刷新实际所在格。缺少行入口时按传入的备用列生成。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
 | `blackoutLawn()`、`playThunderSound()` | 仅植物端使用。直接渲染时将草坪首尾格的边界投影到 `CameraUIUpper`，在 `Canvas/UIInGameUpper` 和暂停菜单之前绘制黑幕。返回的清理函数带有 `refresh()`，HUD 每帧调用，暂停时也检查 `uiHidden`、相机可见性与格子位置。返回 `false` 时改用 DOM 遮挡 5 行 9 列。使用渲染纹理时同时调黑 `LawnRTSprite` 和 `CharacterRTSprite`，返回恢复原色的函数。原生路径不可用时返回 `undefined`，同样由 DOM 接管。雷声调用本机音效接口。 |
+| `createFrostArmor()` | 返回 `cast()`、`hp(id)`、`tick()` 和 `close()`。植物端给场上友方单位加甲或补满耐久。空场或全员满甲返回 `no-target`。原生接口异常时回滚新挂载的方法。 |
+| `frostArmorView(readHp)` | 逐只读取本机僵尸的耐久与坐标，返回相机画布矩形和护盾位置。副本根据本机 ID 查对应的远端实体。 |
 | `castSnowstorm(type, signal, announce)` | 植物端调用 `readWave_StormZombieSpawnerProps`，在原版预警发出并安排首次延迟时确认施放。对局结束时取消后续出怪。每只原生僵尸就绪后调用 `announce(uuid)`。 |
 | `playSnowstormWarning()` | 僵尸端以 `Type = snowstorm` 和空的 `Zombies` 数组调用同一波次，仅显示预警。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
@@ -251,6 +254,8 @@ type EntityTuple = [
 | `sync(engine, state)` | 副本应用该处理器的快照状态。应能重复应用同一份数据，并处理空集合等清除信号。 |
 
 冰河世纪的「暴风雪」使用 `snowstorm`，目标为 `none`，每次消耗 1 点能量。配置表中 `entity_type` 为 `iceage_armor1`。原生动作从零基列区间 [3, 5) 取落点。见[冰河测试](../test/iceage.test.js)。
+
+冰河世纪的「冰霜铠甲」使用 `frost_armor`、`handler = frostArmor`、`target = none`。施放消耗 2 点能量，成功后立即上报快照。火焰按 `CharacterManager.ZombieDamageType.fire` 识别。
 
 失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，消耗 2 点能量。仅植物方保留施放时间。照明时段为 [2, 3) 秒和 [4, 5) 秒，满 6 秒恢复白昼。再次施放会重新计时，重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
 

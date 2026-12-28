@@ -251,6 +251,10 @@ export class Replica {
     }
   }
 
+  frostArmorHp(localId) {
+    return this.byRemote.get(this.byLocal.get(localId))?.frostHp;
+  }
+
   forget(remoteId) {
     const entry = this.byRemote.get(remoteId);
     if (!entry) return;
@@ -319,6 +323,7 @@ export class Replica {
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
     if (e.kind === 'zombie') {
+      entry.frostHp = e.frostHp;
       this.setMotionTarget(entry, e, snap);
       // Change the local cap before correcting HP. Otherwise healing is capped
       // at normal health and expiry looks like a new hit against the armor.

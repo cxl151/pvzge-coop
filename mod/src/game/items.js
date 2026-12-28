@@ -87,6 +87,7 @@ const EFFECTS = new Map([
     use: (items, card) => items.snowstorm(card.type),
     visual: engine => engine.playSnowstormWarning?.() ?? false,
   }],
+  ['frostArmor', { use: items => items.grantFrostArmor() }],
   ['nightStorm', { use: items => items.startNightStorm() }],
   ['rainforestDrop', { use: (items, card) => items.airdrop.cast(card.type) }],
   ['tsunami', { use: items => items.tsunami() }],
@@ -228,6 +229,8 @@ export class SceneItems {
 
   close() {
     this.lifetime.abort();
+    this.frostArmor?.close();
+    this.frostArmor = null;
     this.nightStorm?.restore();
     this.nightStorm = null;
     if (this.airdrop) this.airdrop.flights.length = 0;
@@ -247,6 +250,7 @@ export class SceneItems {
   }
 
   tick() {
+    this.frostArmor?.tick();
     if (this.airdrop?.flights.length) this.airdrop.tick();
     if (this.nightStorm) {
       this.nightStorm.update(this);
@@ -267,6 +271,12 @@ export class SceneItems {
       this.goldRushWaves.shift();
       this.summonWave(GOLD_RUSH_SECOND);
     }
+  }
+
+  grantFrostArmor() {
+    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
+    this.frostArmor ??= this.engine.createFrostArmor?.();
+    return this.frostArmor?.cast() ?? { ok: false, reason: 'unsupported' };
   }
 
   async snowstorm(type) {

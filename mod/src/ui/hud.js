@@ -11,12 +11,15 @@ import { showAirdrops } from './rainforestOverlay.js';
 import { showTsunamis } from './tsunamiOverlay.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
+import { FrostArmorOverlay } from './frostArmorOverlay.js';
 import { CRISIS_SECONDS } from '../game/future.js';
+import { FROST_HP, FIRE_MELT } from '../game/frostArmor.js';
 import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
   snowstorm: '暴风雪 · 消耗 1 点能量。预警 3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列，优先选择僵尸总血量较低的行。',
+  frostArmor: `冰霜铠甲 · 消耗 2 点能量。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
   nightStorm: '电闪雷鸣 · 消耗 2 点能量，植物方的草坪陷入黑夜 6 秒。施放后第 2 秒和第 4 秒各照亮全场 1 秒，僵尸方视野不变。再次施放会重新计时。',
   rainforestDrop: '雨林空降 · 消耗 1 点能量。探险飞机从右向左飞过，在左起第 3–6 列随机选择 4 个不同格子，每格空投 1 只探宝僵尸。落地后开始进攻。',
   desertTravel: '沙漠旅行 · 消耗 2 点能量。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
@@ -298,6 +301,18 @@ export class Hud {
     const s = this.state;
     let rects;
     const source = this.match.lawn ?? this.match.replica;
+    if (s?.phase === 'running' && s.world === 'iceage' && source?.running) {
+      const now = this.match.lawn?.time ?? source.playTime ?? source.frozenTime;
+      const view = this.engine.frostArmorView?.(id => this.isZombie
+        ? source.frostArmorHp(id) : source.items.frostArmor?.hp(id));
+      if (view?.shields.length || this.frostView) {
+        this.frostView ??= new FrostArmorOverlay(this.overlay.layers.effects);
+        this.frostView.render(view, now, this.match.textures?.items?.frost_armor);
+      }
+    } else if (this.frostView) {
+      this.frostView.clear();
+      this.frostView = null;
+    }
     const storm = s?.phase === 'running' && s.side === SIDES.PLANT && this.match.lawn?.items?.nightStorm;
     // A DOM flight would otherwise reveal the landing sites above a native blackout.
     const flights = s?.phase === 'running' && (!storm || storm.frame?.flash) &&
@@ -500,6 +515,7 @@ export class Hud {
   }
 
   dispose() {
+    this.frostView?.clear();
     this.nightStormCanvas?.remove();
     this.airdropCanvas?.remove();
     this.tsunamiCanvas?.remove();

@@ -178,6 +178,8 @@ export class NativeLawn {
       life = this.zombies.get(snap.id);
       if (life && h) life.handle = h;
       try { frame = this.engine.zombieFrame?.(snap.id, snap.laneIndex, snap.position?.x, this.items.crisis); } catch {}
+      const frostHp = this.items.frostArmor?.hp(snap.id);
+      if (frostHp > 0) frame = { ...frame, frostHp };
       if (life && !life.unwatchDeath && Number.isInteger(snap.laneIndex)) {
         try {
           life.unwatchDeath = this.engine.watchZombieDeath?.(snap.id, snap.laneIndex, (details, dead) => {

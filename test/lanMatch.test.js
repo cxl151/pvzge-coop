@@ -9,6 +9,7 @@ import { LobbySession } from '../mod/src/net/session.js';
 import { MatchController } from '../mod/src/game/match.js';
 import { Hud } from '../mod/src/ui/hud.js';
 import { OCTOPUS_TYPE } from '../mod/src/game/octopus.js';
+import { createFrostArmor } from '../mod/src/game/frostArmor.js';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { fakeGame, fakeEngine } from './fakeGame.js';
 
@@ -515,7 +516,7 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
-test('Iceage peers retain both snowstorm entrances across reconnect', async t => {
+test('Iceage peers retain both snowstorm entrances and independent frost armor across reconnect', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('iceage');
@@ -528,13 +529,19 @@ test('Iceage peers retain both snowstorm entrances across reconnect', async t =>
   host.session.selectWorld('iceage');
   host.session.confirmWorld();
   await until(() => guest.match.replica && host.match.lawn, 'Iceage levels');
-  const [card] = tables.world('iceage').items;
+  const [card, armor] = tables.world('iceage').items;
   const poses = new Map();
+  const units = [];
+  host.match.engine.createFrostArmor = () => createFrostArmor({
+    ZombiePool: { cm: {}, pool: () => units }, ZombieDamageType: { fire: 1 },
+  });
   let spawn, warnings = 0, pose = 'snowstorm';
   host.match.engine.castSnowstorm = (type, signal, announce) => {
     spawn = () => {
       for (const lane of [0, 3]) {
         const uuid = host.game.add('zombie', 'iceage', lane, 8).id;
+        units.push({ uuid, health: 100, isAlive: () => true, damageScale: () => 1,
+          defaultDealDamage() {}, characterOnDisable() {} });
         announce(uuid);
       }
     };
@@ -557,19 +564,30 @@ test('Iceage peers retain both snowstorm entrances across reconnect', async t =>
   spawn();
   host.game.interval();
   await waitFor(() => poses.size === 2, 'snowstorm spawns');
+  for (const lane of [1, 2]) host.game.kill(host.game.add('plant', 'wallnut', lane, 2).id);
+  host.game.interval();
+  await waitFor(() => guest.match.state.econ.energy === 2, 'armor energy');
+  assert.ok((await guest.match.place(armor)).ok);
+  const durability = () => [...poses.keys()].map(id => mirror.frostArmorHp(id)).sort((a, b) => a - b);
+  await waitFor(() => durability().every(hp => hp === 300), 'armor on both cones');
+  assert.equal(guest.match.state.econ.energy, 0);
+  units[0].defaultDealDamage({ damage: 100, damageType: 1 });
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'snowstorm baseline');
   assert.deepEqual([...poses.values()], ['snowstorm', 'snowstorm']);
+  assert.deepEqual(durability(), [100, 300]);
+  units[0].defaultDealDamage({ damage: 100, damageType: 0 });
   pose = 'walk';
   host.game.tick(4);
   host.game.interval();
   await waitFor(() => [...poses.values()].every(value => value === 'walk'), 'snowstorm landed');
+  assert.deepEqual(durability(), [0, 300]);
   assert.equal(warnings, 1);
   assert.deepEqual(guest.game.spawned.filter(type => type !== 'wallnut'), [card.type, card.type]);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Iceage verdict');
-  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+  assert.equal(guest.match.state.result.stats.itemsUsed, 2);
 });
 
 test('Lost City zombie host can place zombies in darkness and sees the same four drops as the guest', async t => {

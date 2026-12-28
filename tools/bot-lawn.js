@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
 import { SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
@@ -85,8 +86,10 @@ export function createBotLawn(world) {
   const handle = e => ({
     id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
     snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
-    damage: amount => {
-      e.hp = Math.max(0, e.hp - amount / mechFactor(e));
+    damage: (amount, options) => {
+      const type = options?.damageType;
+      const overflow = absorbFrost(e.frost, amount / mechFactor(e), type === 'fire' || type === 1);
+      e.hp = Math.max(0, e.hp - overflow);
       if (e.hp === 0) remove(e);
       return { ok: true };
     },
@@ -309,7 +312,7 @@ export function createBotLawn(world) {
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
-        const damage = 25 / mechFactor(target);
+        const damage = absorbFrost(target.frost, 25 / mechFactor(target), false);
         const blocked = Math.min(target.helmet || 0, damage);
         if (blocked) target.helmet -= blocked;
         target.hp -= damage - blocked;
@@ -451,6 +454,20 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    createFrostArmor: () => ({
+      cast() {
+        let equipped = false;
+        for (const z of entities.values()) {
+          if (z.kind !== 'zombie' || z.frost?.hp === FROST_HP) continue;
+          z.frost = { hp: FROST_HP };
+          equipped = true;
+        }
+        return equipped ? { ok: true, snapshot: true } : { ok: false, reason: 'no-target' };
+      },
+      hp: id => entities.get(id)?.frost?.hp,
+      tick() {},
+      close() { for (const z of entities.values()) delete z.frost; },
+    }),
     castSnowstorm(type, signal, announce) {
       if (!supportsZombie(type) || signal.aborted) return false;
       snowstorms.push({ at: t + SNOWSTORM_DELAY, type, signal, announce });
