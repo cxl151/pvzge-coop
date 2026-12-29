@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.23**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.24**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -182,7 +182,7 @@ type EntityTuple = [
 | `gridRects()`、`screenToCell(x, y, rects?)` | 用 `Square.getSquareWorldPosition` 和草坪相机计算可点格子，返回 `{laneIndex, columnIndex}` 或 `null`。 |
 | `spawnZombieAt(type, lane, col, entrance = 'appear')` | 默认使用 `appear` 在指定格生成。`rift` 额外调用 `playTeleportSpawn`。`fromlane` 使用原生行入口，调用 `judgeInLnC()` 刷新实际所在格。缺少行入口时按传入的备用列生成。`null` 表示原生路径不可用，可尝试通用生成。空数组表示原生路径没有有效生成。 |
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
-| `blackoutLawn()`、`playThunderSound()` | 仅植物端使用。对局中由 `showNightStorm` 调节整个游戏页面的亮度及径向可见范围。暂停或断线时才调用 `blackoutLawn()`，保留原生菜单和重连提示。直接渲染时，在 `CameraUIUpper` 上按草坪边界遮住 5 行 9 列，清理函数的 `refresh()` 每帧检查相机可见性和投影。使用渲染纹理时调黑 `LawnRTSprite` 和 `CharacterRTSprite`，返回恢复原色的函数。原生路径不可用或 `refresh()` 返回 `false` 时由 DOM 隐藏草坪。每次闪光起始时调用本机雷声音效。 |
+| `blackoutLawn(light)`、`playThunderSound()` | 仅植物端使用。直接渲染和渲染纹理均优先在 `CameraUIUpper` 原生控件之前绘制天气。清理函数的 `refresh(light)` 以相机实际宽高反投影当前视口，隐藏界面时使用掉落物相机。临时调整卡槽绘制顺序时不写玩家设置，清理时恢复。没有可用相机时，纯黑阶段可调暗两张渲染纹理，其余情况由 DOM 按画布边界绘制，暂停时仅隐藏草坪。每轮开始时播放一次本机雷声。 |
 | `createFrostArmor()` | 返回 `cast()`、`hp(id)`、`tick()` 和 `close()`。植物端给场上友方单位加甲或补满耐久。空场或全员满甲返回 `no-target`。原生接口异常时回滚新挂载的方法。 |
 | `frostArmorView(readHp)` | 逐只读取本机僵尸的耐久与坐标，返回相机画布矩形和护盾位置。副本根据本机 ID 查对应的远端实体。 |
 | `castSnowstorm(type, signal, announce)` | 植物端在 `readWave_StormZombieSpawnerProps` 首次预警时调用 `readWave_FrostWindWaveActionProps`，传入第 0–4 行、`Direction = right` 和 `BlastCount = 2`。对局结束时取消待吹的行和后续出怪。每只原生僵尸就绪后调用 `announce(uuid)`。 |
@@ -265,7 +265,7 @@ type EntityTuple = [
 
 冰河世纪的「冰霜铠甲」使用 `frost_armor`、`handler = frostArmor`、`target = none`。施放消耗 2 点能量，成功后立即上报快照。火焰按 `CharacterManager.ZombieDamageType.fire` 识别。
 
-失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，消耗 2 点能量。仅植物方保留施放时间。全屏黑夜期间的两次闪光分别在 [2, 2.5) 秒和 [4, 4.5) 秒从中心向外扩散并熄灭，满 6 秒恢复白昼。再次施放会重新计时，重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
+失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。仅植物方保留施放时间。第 3 秒和第 7 秒各触发一轮闪电。以参考录像的 24 帧每秒为时间基准，每轮持续 32 帧，按草坪时间插值播放。开启系统的减少动态效果选项时跳过频闪，照明窗口保持不变。满 10 秒恢复白昼。重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
 
 金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。开局 40 秒解锁，消耗 3 点能量。每行生成 `chicken_farmer` 和 `west_bull` 各 1 只，全部失败时退费。施放后第 8 秒每行生成 2 只 `prospector`、1 只 `west_bull_veteran`、1 只 `poncho`。见[西部技能测试](../test/cowboy.test.js)。
 

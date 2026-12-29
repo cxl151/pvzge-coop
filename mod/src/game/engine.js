@@ -21,6 +21,7 @@ import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow,
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { isBoulderHit, watchBossFriendlyFire } from './nativeBoss.js';
+import { stormBehindHud } from './nativeNightStorm.js';
 import { lostCityTrapCooldowns, mirrorLostCityTraps } from './lostCity.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
@@ -100,67 +101,13 @@ export function createEngine(ctx, log = () => {}) {
     return cc?.director?.getScene?.()?.getComponentsInChildren?.(cc.Sprite)?.find(matches);
   }
 
-  // CameraUILower draws before the characters in the default card layout.
-  // Draw first on the upper UI camera, after the characters but before menus.
-  function blackoutBehindHud(ui) {
-    if (!cc?.Graphics || !cc.Node || !cc.UITransform || !cc.Vec3 || ui.uiHidden) return;
-    const upper = cc.find?.('Canvas/UIInGameUpper');
-    const parent = upper?.parent;
-    const transform = parent?.getComponent?.(cc.UITransform);
-    const camera = ui.CameraUIUpper;
-    const square = findClass('Square');
-    if (!upper?.activeInHierarchy || !transform?.convertToNodeSpaceAR || !camera?.screenToWorld ||
-        !ui.CameraLawn.worldToScreen || !square?.getSquareWorldPosition) return;
-
-    // Project only the two extreme tiles. The lawn and Canvas need not
-    // share an origin, scale or camera, even when both draw to the screen.
-    function corner(lane, col, x, y) {
-      const p = square.getSquareWorldPosition(lane, col, x, y);
-      const screen = ui.CameraLawn.worldToScreen(new cc.Vec3(p.x, p.y, 0));
-      return transform.convertToNodeSpaceAR(camera.screenToWorld(screen));
-    }
-    const node = new cc.Node('PvpNightStorm');
-    const remove = () => {
-      if (!valid(node)) return;
-      node.active = false;
-      node.destroy();
-    };
-    try {
-      node.layer = upper.layer;
-      node.addComponent('cc.UITransform');
-      parent.insertChild(node, 0);
-      const mask = node.addComponent('cc.Graphics');
-      let bounds;
-      // HUD frames keep running while the lawn clock is paused. Recheck
-      // hideUI and the projection there, only rebuilding changed geometry.
-      remove.refresh = () => {
-        if (!valid(node) || !mask?.enabledInHierarchy || ui.uiHidden || !upper.activeInHierarchy ||
-            camera.enabledInHierarchy === false || camera.enabled === false ||
-            !(camera.visibility & node.layer)) return false;
-        const a = corner(0, 0, 0, 1), b = corner(0, 0, 1, 0);
-        const c = corner(LANES - 1, COLS - 1, 0, 1), d = corner(LANES - 1, COLS - 1, 1, 0);
-        const left = Math.min(a.x, b.x), bottom = Math.min(c.y, d.y);
-        const width = Math.max(c.x, d.x) - left, height = Math.max(a.y, b.y) - bottom;
-        const next = [left, bottom, width, height];
-        if (!next.every(Number.isFinite) || width <= 0 || height <= 0) return false;
-        if (bounds && next.every((value, i) => value === bounds[i])) return true;
-        if (bounds) mask.clear();
-        mask.fillColor = new cc.Color(0, 0, 0, 255);
-        mask.rect(...next);
-        mask.fill();
-        bounds = next;
-        return true;
-      };
-      if (!remove.refresh()) { remove(); return; }
-      return remove;
-    } catch (e) { remove(); throw e; }
-  }
-
-  // Both render textures must be hidden together. Never leave characters
-  // visible over a black board, or keep half a tint if a setter fails.
-  function blackoutLawn() {
+  function blackoutLawn(light) {
     const ui = findClass('UIInGame')?.component;
-    if (!ui?.CameraLawn || typeof cc?.Color !== 'function') return;
+    if (!ui || typeof cc?.Color !== 'function') return;
+    const weather = stormBehindHud(cc, ui, light);
+    if (weather) return weather;
+    // A texture-only fallback must hide the ground and characters together.
+    if ((light && !light.black) || !ui.CameraLawn?.targetTexture) return;
     const originals = [];
     const black = c => c?.r === 0 && c.g === 0 && c.b === 0;
     function restore() {
@@ -172,7 +119,6 @@ export function createEngine(ctx, log = () => {}) {
       }
     }
     try {
-      if (!ui.CameraLawn.targetTexture && !ui.CameraCharacter?.targetTexture) return blackoutBehindHud(ui);
       const lawn = cameraSprite(ui.CameraLawn, 'LawnRTSprite');
       const characters = cameraSprite(ui.CameraCharacter, 'CharacterRTSprite');
       if (!lawn || !characters || lawn === characters) return;

@@ -700,7 +700,7 @@ test('Lost City zombie host can place zombies in darkness and sees the same four
   await until(() => guest.match.lawn && host.match.replica, 'Lost City levels');
   const effects = [];
   for (const { match } of [host, guest]) {
-    match.engine.blackoutLawn = () => effects.push(match.state.side + ':pause');
+    match.engine.blackoutLawn = () => effects.push(match.state.side + ':render');
     match.engine.playThunderSound = () => effects.push(match.state.side + ':sound');
   }
   guest.game.setState({ running: true });
@@ -717,7 +717,7 @@ test('Lost City zombie host can place zombies in darkness and sees the same four
   assert.deepEqual(effects, []);
   assert.equal((await host.match.place(zombie, 2, 8)).ok, true);
   await until(() => { host.game.tick(.2); return host.game.find('zombie').length === 1; }, 'spawn in darkness');
-  for (const flash of [0, 1, 0, 2, 0, null]) {
+  for (const flash of [0, 0, 1, 1, 0, 0, 2, 2, 0, null]) {
     guest.game.tick(1);
     guest.game.interval();
     assert.equal(guest.match.lawn.items.nightStorm?.frame.flash ?? null, flash);

@@ -6,7 +6,8 @@ import { cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, 
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
-import { hidePausedBoard, showNightStorm } from './nightStormOverlay.js';
+import { stormLight } from '../game/lostCity.js';
+import { fallbackStorm } from './nightStormOverlay.js';
 import { showAirdrops } from './rainforestOverlay.js';
 import { showTsunamis } from './tsunamiOverlay.js';
 import { showOctopusParty } from './octopusOverlay.js';
@@ -22,7 +23,7 @@ const itemHints = {
   musicParty: '音乐派对 · 开局 20 秒解锁，消耗 2 点能量，冷却 40 秒。任选一种原版曲风，持续 25–30 秒。全体己方僵尸（含僵王和新入场单位）血量、攻速、攻击力各提高 50%，另有曲风加成。',
   snowstorm: '暴风雪 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。双股寒风从右向左扫过五行，冻结可被冰封的植物。3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列。',
   frostArmor: `冰霜铠甲 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
-  nightStorm: '电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。植物方全屏入夜 6 秒，第 2 秒和第 4 秒各有一次闪光从屏幕中心向四周扩散，半秒后重新变黑。僵尸方视野不变。',
+  nightStorm: '电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。植物方战场入夜 10 秒。第 3 秒和第 7 秒各闪电一轮，短暂照亮战场。卡槽和阳光仍可见，僵尸方视野不变。',
   rainforestDrop: '雨林空降 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。探险飞机从右向左飞过，在左起第 3–6 列随机选择 4 个不同格子，每格空投 1 只探宝僵尸。落地后开始进攻。',
   desertTravel: '沙漠旅行 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
   tsunami: '海啸来袭 · 消耗 2 点能量，独立冷却 15 秒。五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。普通植物在不能种莲叶的岸上或莲叶上有 10% 概率被冲走，在可种莲叶的列失去莲叶保护则必死。海啸击杀不回能量。',
@@ -66,6 +67,7 @@ export class Hud {
       overlay.onAction('hudCards', (action, arg, el) => this.act(action, arg, el)),
       overlay.onAction('itemMenu', (action, arg) => this.act(action, arg)),
     ];
+    this.reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
     this.onKey = ev => this.key(ev);
     window.addEventListener('keydown', this.onKey, true);
     this.loop = () => { this.frame = requestAnimationFrame(this.loop); this.tickBoard(); };
@@ -330,21 +332,30 @@ export class Hud {
       this.frostView.clear();
       this.frostView = null;
     }
-    const storm = s?.phase === 'running' && s.side === SIDES.PLANT && this.match.lawn?.items?.nightStorm;
+    const storm = s?.phase === 'running' && s.side === SIDES.PLANT ? this.match.lawn?.items?.nightStorm : null;
+    if (this.activeStorm !== storm) {
+      this.activeStorm?.restore();
+      this.activeStorm = storm;
+    }
     const pausedStorm = storm && (s.peerLost || source.pause?.held || this.engine.isPaused?.());
-    // Keep the flight and landing markers hidden even when the pause menu opens.
-    const flights = s?.phase === 'running' && !pausedStorm && (!storm || storm.frame?.flash) &&
+    const light = storm && stormLight(!pausedStorm && storm.frame, this.reducedMotion?.matches);
+    if (storm || this.stormView) {
+      const fallback = storm && !storm.render(this.engine, light);
+      let bounds;
+      if (fallback && pausedStorm) {
+        const grid = this.rects(), a = grid?.[0]?.[0], b = grid?.[4]?.[8];
+        if (a && b) bounds = { left: a.left, top: a.top, width: b.right - a.left, height: b.bottom - a.top };
+      } else if (fallback) bounds = this.engine.canvas?.()?.getBoundingClientRect?.();
+      this.stormView = fallbackStorm(this.overlay.layers.effects, this.stormView, fallback && light, bounds);
+    }
+    // The sky can already be white while the lawn and all landing sites are hidden.
+    const flights = s?.phase === 'running' && (!storm || light.visible) &&
       (this.match.lawn?.items?.airdrop?.flights ?? this.match.replica?.flights);
     if (flights?.length || this.airdropCanvas) {
       if (flights?.length) rects = this.rects();
       this.airdropCanvas = showAirdrops(this.overlay.layers.effects, this.airdropCanvas,
         rects, flights, now, this.match.textures?.items?.rainforest_drop);
-    }
-    if (storm || this.stormView || this.pausedBoard) {
-      if (storm?.restoreLawn && !pausedStorm) storm.restore();
-      const fallback = pausedStorm && !storm.hidePausedLawn(this.engine);
-      this.pausedBoard = hidePausedBoard(this.overlay.layers.effects, this.pausedBoard, fallback && this.rects());
-      this.stormView = showNightStorm(this.stormView, storm && !pausedStorm && storm.frame);
+      if (this.airdropCanvas) this.airdropCanvas.style.opacity = storm ? 1 - light.alpha / 255 : 1;
     }
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {
@@ -528,8 +539,8 @@ export class Hud {
 
   dispose() {
     this.frostView?.clear();
+    this.activeStorm?.restore();
     this.stormView?.remove();
-    this.pausedBoard?.remove();
     this.airdropCanvas?.remove();
     this.tsunamiCanvas?.remove();
     this.octopusCanvas?.remove();
