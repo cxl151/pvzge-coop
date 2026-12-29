@@ -18,7 +18,18 @@
   button[aria-pressed=true] { background:#27626d; color:white }
   section { position:relative; border-radius:20px; overflow:hidden; box-shadow:0 0 0 2px #588e91,0 10px 30px #0003 }
   canvas { display:block; width:100% }
-  #scene { position:relative }
+  #scene { position:relative; container-type:inline-size }
+  #weather, #sim { position:absolute; inset:0; pointer-events:none }
+  #sim { display:flex; align-items:start; gap:1cqw; padding:1.1cqw 2cqw; font-size:2cqw }
+  #sim[hidden] { display:none }
+  #sun { display:flex; align-items:center; background:#162938cf; border-radius:3cqw; padding:0 1.5cqw 0 .3cqw; box-shadow:0 0 0 .18cqw #f8d577 }
+  #sun::before { content:'☀'; font-size:3.25cqw; line-height:1.15; margin-right:.5cqw; color:#fffce0; text-shadow:0 0 .5cqw #ffc800; background:radial-gradient(#fffecd,#ffc000 45%,transparent 70%) }
+  #hand { width:26%; margin:0 auto; display:flex; gap:.65cqw }
+  #hand canvas { width:22%; background:#27382e; border:.2cqw solid #f3d691; border-radius:.6cqw; box-shadow:0 .25cqw #362319 }
+  #freeze { pointer-events:auto; background:#146056; border:.2cqw solid #ffd46f; padding:.3cqw .8cqw; color:#ffd46f; border-radius:.7cqw; min-width:4cqw }
+  select { background:#132b43; font:inherit; color:inherit; border:1px solid #43687c; border-radius:10px; padding:9px; cursor:pointer }
+  label { color:#bae1eb; font-size:13px; cursor:pointer }
+  input[type=checkbox] { accent-color:#8feaff; vertical-align:middle }
   #phase { color:#fff1b2; margin-left:12px; font-size:14px }
   #slow { background:#132b43; padding:10px 12px }
   #slow[aria-pressed=true] { background:#27626d }
@@ -26,7 +37,7 @@
   #play { color:#17283d; background:#ffcf56; min-width:7em }
   #play:hover { background:#ffdf7e }
   #time { flex:1; height:12px; min-width:110px; margin:0 8px; cursor:pointer; border-radius:10px; appearance:none;
-    background:linear-gradient(90deg,#344871 0 33.333%,#8feaff 33.333% 41.667%,#344871 41.667% 66.667%,#8feaff 66.667% 75%,#344871 75%) }
+    background:#344871 }
   #time::-webkit-slider-thumb { appearance:none; width:18px; height:23px; border-radius:6px; background:#fff6ce; box-shadow:0 0 0 2px #08172a }
   output { font-variant-numeric:tabular-nums; font-size:16px }
   p { font-size:13px; color:#99bdcd; font-weight:400; margin:16px 0 0; line-height:1.7 }
@@ -35,39 +46,63 @@
 <main>
   <header>
     <div><small>失落之城　·　2 点能量</small><h1>电闪雷鸣<span id="phase"></span></h1></div>
+    <label><input id="reduced" type="checkbox"> 减弱闪光</label>
+    <select aria-label="预览画面比例" id="aspect">
+      <option value="16/10">16∶10　录像</option><option value="16/9" selected>16∶9　宽屏</option>
+      <option value="21/9">21∶9　超宽屏</option><option value="4/3">4∶3　标准</option>
+    </select>
     <nav aria-label="预览视角"><button id="plant" aria-pressed="true">植物方</button><button id="zombie" aria-pressed="false">僵尸方</button></nav>
   </header>
   <section>
-    <div id="scene"><canvas id="lawn" width="1440" height="810"></canvas></div>
+    <div id="scene">
+      <canvas id="lawn"></canvas><canvas id="weather"></canvas>
+      <div id="sim"><span id="sun">300</span><div id="hand"><canvas></canvas><canvas></canvas><canvas></canvas><canvas></canvas></div>
+        <button id="freeze" aria-label="播放或暂停"></button>
+      </div>
+    </div>
   </section>
   <footer>
     <button id="play">施放技能</button><button id="restart">重播</button>
     <button id="slow" aria-pressed="false">¼ 倍慢放</button>
-    <input id="time" type="range" min="0" max="6" step=".01" aria-label="技能经过时间">
+    <input id="time" type="range" min="0" max="10" step=".01" aria-label="技能经过时间">
     <output></output>
   </footer>
-  <p>植物方全屏入夜 6 秒。第 2 秒和第 4 秒，冷白光从中心扩散到四角，半秒内熄灭。拖动浅蓝色时段或开启慢放可查看扩散过程。僵尸方视野不变。</p>
+  <p>含快速闪光。施放后战场入夜 10 秒，卡槽和阳光保持可见。第 3 秒和第 7 秒各有一轮闪电。可拖动浅蓝色时段、慢放或勾选「减弱闪光」。</p>
 </main>
 <script type="module">
-import { FLASH_STARTS, NIGHT_STORM_SECONDS, nightStormFrame } from '/mod/src/game/lostCity.js';
-import { showNightStorm } from '/mod/src/ui/nightStormOverlay.js';
+import { FLASH_STARTS, LIGHT_SECONDS, NIGHT_STORM_SECONDS, nightStormFrame, stormLight } from '/mod/src/game/lostCity.js';
+import { paintStorm } from '/mod/src/ui/nightStormOverlay.js';
 import { drawLostCityTraps } from './lostCityTraps.js';
 const $ = s => document.querySelector(s);
-const ctx = $('#lawn').getContext('2d'), scene = $('#scene');
+const ctx = $('#lawn').getContext('2d'), weather = $('#weather').getContext('2d');
+const reduced = $('#reduced');
+reduced.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const time = $('#time'), play = $('#play');
+time.max = NIGHT_STORM_SECONDS;
+const segments = FLASH_STARTS.map(t => {
+  const a = t / NIGHT_STORM_SECONDS * 100, b = (t + LIGHT_SECONDS) / NIGHT_STORM_SECONDS * 100;
+  return '#344871 ' + a + '%, #8feaff ' + a + '% ' + b + '%, #344871 ' + b + '%';
+});
+time.style.background = 'linear-gradient(90deg,' + segments.join(',') + ')';
 const TAU = Math.PI * 2;
 function oval(x,y,a,b,color,angle=0) {
   ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x,y,a,b,angle,0,TAU); ctx.fill();
 }
 function field() {
-  ctx.scale(1.2,1.2);
-  ctx.fillStyle = '#1a6351'; ctx.fillRect(0,0,1200,675);
-  for (let i=0;i<180;i++) {
-    const x = i*277%1200, y = i*109%675, angle = i*7;
+  const [a,b] = $('#aspect').value.split('/').map(Number);
+  const width = ctx.canvas.width = weather.canvas.width = 1584;
+  const height = ctx.canvas.height = weather.canvas.height = Math.round(width * b / a);
+  const scale = Math.min(width/1200,height/720);
+  const w = width / scale, h = height / scale;
+  ctx.scale(scale,scale);
+  ctx.fillStyle = '#1a6351'; ctx.fillRect(0,0,w,h);
+  for (let i=0;i<w*h/4500;i++) {
+    const x = i*277%w, y = i*109%h, angle = i*7;
     oval(x,y,66,19,'#113f38',angle);
     oval(x,y-6,58,16,['#4f993b','#267759','#5aa843'][i%3],angle);
   }
-  ctx.translate(105,62);
+  const left = (w-990)/2, top = (h-550)/2 + 11;
+  ctx.translate(left,top);
   for (const [margin,color] of [[25,'#193f34'],[19,'#bc8d45'],[14,'#ffe085'],[6,'#726339']]) {
     ctx.fillStyle = color; ctx.fillRect(-margin,-margin,990+margin*2,550+margin*2);
   }
@@ -100,17 +135,30 @@ function field() {
     ctx.fillStyle='#ffffc8'; ctx.fillRect(x-13,y+16,8,6); ctx.fillRect(x+4,y+16,9,6);
     oval(x,y-32,45,9,'#704129',.08); oval(x,y-38,42,9,'#f5c464',.08);
   }
+  const cards = document.querySelectorAll('#hand canvas');
+  cards.forEach((card, i) => {
+    card.width = 100; card.height = 70;
+    const c = card.getContext('2d');
+    c.filter = 'hue-rotate(' + (i*58) + 'deg)';
+    c.drawImage(ctx.canvas,(left+110)*scale,top*scale,110*scale,110*scale,0,-14,100,100);
+  });
 }
 field();
 let age=Number(location.hash.slice(1)) || 0, plants=true, running=false, last, request;
-let ready = !location.hash, light, rate = 1;
+let ready = !location.hash, rate = 1;
+$('#aspect').onchange = () => { field(); show(age); };
+reduced.onchange = () => show(age);
+$('#freeze').onclick = () => play.click();
 function show(t) {
   time.value = age = Math.max(0,Math.min(t,NIGHT_STORM_SECONDS));
   const frame = !ready && plants && nightStormFrame(age);
-  light = showNightStorm(light,frame,scene);
+  if (frame) paintStorm(weather,stormLight(frame,reduced.checked));
+  else weather.clearRect(0,0,weather.canvas.width,weather.canvas.height);
+  $('#sim').hidden = !plants;
+  $('#freeze').textContent = running ? 'Ⅱ' : '▶';
   $('#phase').textContent = !plants ? '僵尸方 · 视野正常' : ready ? '施放前' : !frame ? '恢复白昼' :
     frame.flash ? '闪电照明　'+frame.flash+' / '+FLASH_STARTS.length : '黑夜';
-  $('output').textContent = age.toFixed(2)+' / 6.00 秒';
+  $('output').textContent = age.toFixed(2)+' / '+NIGHT_STORM_SECONDS.toFixed(2)+' 秒';
   play.textContent = running ? '暂停' : age > 0 && age < NIGHT_STORM_SECONDS ? '继续' : '施放技能';
 }
 function advance(now) {

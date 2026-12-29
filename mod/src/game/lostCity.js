@@ -73,18 +73,63 @@ export function mirrorLostCityTraps(square) {
   };
 }
 
-export const NIGHT_STORM_SECONDS = 6;
-export const FLASH_STARTS = [2, 4];
-export const LIGHT_SECONDS = .5;
+export const NIGHT_STORM_SECONDS = 10;
+export const FLASH_STARTS = [3, 7];
+// The supplied clip is 24 fps. Each burst lasts 32 frames including the fade.
+const BURST_FRAMES = 32;
+export const LIGHT_SECONDS = BURST_FRAMES / 24;
 
-// The return to daylight at six seconds is silent. Only the two windows
-// below trigger thunder, even when a frame arrives late or after a pause.
 export function nightStormFrame(age) {
   const time = age + 1e-8;
   if (!(age >= 0 && time < NIGHT_STORM_SECONDS)) return null;
   const index = FLASH_STARTS.findIndex(start => time >= start && time < start + LIGHT_SECONDS);
   const progress = index < 0 ? 0 : Math.max(0, age - FLASH_STARTS[index]) / LIGHT_SECONDS;
   return { age, flash: index + 1, progress };
+}
+
+// Measured from the 24 fps reference (17.708–19.042 s). First the sky
+// flickers over a hidden scene, then a white afterglow reveals the live lawn.
+// Sample by lawn time so neither display refresh rate nor latency sets the pace.
+const sky = [243, 235, 139, 0, 247, 203, 102, 0];
+// Convert mean luma over the board to white or black opacity relative to
+// its clear frame. The scene itself is always the current match.
+const afterglow = [208, 172, 9, 255, 192, 129, 0];
+const dusk = [0, 5, 11, 16, 25, 54, 69, 98, 123, 154, 183, 224, 255];
+const dark = { tone: 0, alpha: 255, visible: false, black: true };
+
+function sample(values, position) {
+  const i = Math.floor(position);
+  const a = values[i], b = values[i + 1] ?? a;
+  return Math.round(a + (b - a) * (position - i));
+}
+
+export function stormLight(frame, reduced = false) {
+  if (!frame?.flash) return dark;
+  const t = frame.progress * BURST_FRAMES + 1e-8;
+  if (t < sky.length) {
+    const tone = reduced ? 0 : sample(sky, t);
+    return tone ? { tone, alpha: 255, visible: false, black: false } : dark;
+  }
+  const fade = t - (BURST_FRAMES + 1 - dusk.length);
+  const reveal = t - sky.length;
+  let alpha = 0;
+  if (fade >= 0) alpha = sample(dusk, fade);
+  else if (!reduced && reveal < afterglow.length) alpha = sample(afterglow, reveal);
+  return { tone: fade >= 0 ? 0 : 255, alpha, visible: true, black: false, age: frame.age };
+}
+
+// Relative to viewport height so a wide screen gets more drops, not wider ones.
+// Draw the same deterministic rain on the native layer and in the preview.
+export function rainStreaks(width, height, age, line) {
+  const count = Math.min(600, Math.ceil(150 * width / height));
+  for (let i = 0; i < count; i++) {
+    const x = (i * .61803398875 % 1) * width;
+    const depth = (i * 73 % 107) / 107;
+    const length = (.025 + depth * .062) * height;
+    const phase = (i * i * .0193 + age * (1.08 + depth * 1.5)) % 1;
+    const y = phase * (height + length) - length;
+    line(x, y, x - length * .045, y + length);
+  }
 }
 
 // Only the plant lawn owns a storm. The zombie replica never receives an
@@ -107,12 +152,14 @@ export class NightStorm {
     }
   }
 
-  // The native pause menu shares the game canvas. Keep the board hidden
-  // behind it while the full-screen lighting is suspended.
-  hidePausedLawn(engine) {
+  // The weather sits between the scene and the native controls. An older
+  // engine with only render-texture tinting can handle solid black alone.
+  render(engine, light) {
     try {
-      this.restoreLawn ??= engine.blackoutLawn?.();
-      return !!this.restoreLawn && this.restoreLawn.refresh?.() !== false;
+      this.restoreLawn ??= engine.blackoutLawn?.(light);
+      if (this.restoreLawn?.refresh) {
+        if (this.restoreLawn.refresh(light)) return true;
+      } else if (this.restoreLawn && light.black) return true;
     } catch (e) { this.log('night storm projection: ' + e.message); }
     this.restore();
     return false;

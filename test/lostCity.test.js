@@ -4,11 +4,10 @@ import fs from 'node:fs';
 import { buildTables, DATA_FILES } from '../mod/src/data/tables.js';
 import { createEngine } from '../mod/src/game/engine.js';
 import { buildLevelObjects } from '../mod/src/game/level.js';
-import { lostCityTrapCooldowns, mirrorLostCityTraps, nightStormFrame } from '../mod/src/game/lostCity.js';
+import { lostCityTrapCooldowns, mirrorLostCityTraps, nightStormFrame, stormLight } from '../mod/src/game/lostCity.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { FLIGHT_SECONDS, pickDropCells, planFlight, readFlights } from '../mod/src/game/rainforestDrop.js';
 import { Hud } from '../mod/src/ui/hud.js';
-import { showNightStorm, stormLight } from '../mod/src/ui/nightStormOverlay.js';
 import { M } from '../shared/protocol.js';
 import { fakeGame } from './fakeGame.js';
 import { LocalMatch } from './localMatch.js';
@@ -137,7 +136,7 @@ test('Lost City shows both skills with their own transparent icons and energy co
   } });
   const bar = hud.barHtml({ energy: 2, t: 0 });
   assert.match(bar, /电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒/);
-  assert.match(bar, /第 2 秒和第 4 秒各有一次闪光从屏幕中心向四周扩散，半秒后重新变黑/);
+  assert.match(bar, /战场入夜 10 秒。第 3 秒和第 7 秒各闪电一轮/);
   assert.match(bar, /⚡2/);
   assert.match(bar, /雨林空降 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒/);
   assert.match(bar, /⚡1/);
@@ -202,7 +201,7 @@ test('multiple flights share the storm clock and cancel any remaining drops on e
   lawn.pause.setDisconnected(false);
   assert.deepEqual(spawned, []);
   game.tick(3);
-  assert.equal(lawn.items.nightStorm.frame.flash, 0);
+  assert.equal(lawn.items.nightStorm.frame.flash, 1);
   assert.equal(spawned.length, 8);
   lawn.econ.t += 20;
   await cast(4, airdrop);
@@ -255,72 +254,45 @@ test('airdrop snapshots cannot invent duplicate or off-board targets, or revive 
   assert.deepEqual(readFlights([valid], NaN), []);
 });
 
-test('two half-second flashes start at 2s and 4s, then the screen stays dark until 6s', () => {
-  for (const [age, expected] of [[-.1, null], [0, 0], [1, 0], [1.999, 0],
-    [2, 1], [2.499, 1], [2.5, 0], [3.999, 0], [4, 2], [4.499, 2], [4.5, 0], [5.999, 0],
-    [6, null], [8, null]]) {
+test('ten seconds of night have exactly two lightning bursts at 3 and 7 seconds', () => {
+  for (const [age, expected] of [[-.1, null], [0, 0], [2.999, 0], [3, 1], [4.33, 1],
+    [4 + 1/3, 0], [6.999, 0], [7, 2], [8.33, 2], [8 + 1/3, 0], [9.999, 0], [10, null]]) {
     assert.equal(nightStormFrame(age)?.flash ?? null, expected, 'age ' + age);
   }
-  assert.equal(nightStormFrame(2.25).progress, .5);
-  assert.equal(nightStormFrame(4.25).progress, .5);
 });
 
-test('light spreads from the centre to the farthest corner and fades before each blackout', () => {
-  const light = age => stormLight(nightStormFrame(age));
-  const radius = age => Number(light(age).mask.match(/transparent ([.0-9]+)%/)[1]);
-  const brightness = age => Number(light(age).filter.match(/brightness\(([^)]+)\)/)[1]);
-  for (const age of [0, 1.99, 2.5, 3, 4.5, 5.99]) {
-    assert.deepEqual(light(age), { filter: 'brightness(0)', mask: 'none', glow: 'none' });
-  }
-  for (const start of [2, 4]) {
-    for (const gradient of [light(start).glow, light(start).mask]) {
-      assert.match(gradient, /^radial-gradient\(circle farthest-corner at 50% 50%/);
+test('the sky flashes over darkness, reveals the rainy scene and fades as in the 24 fps clip', () => {
+  for (const start of [3, 7]) {
+    const at = (i, reduced) => stormLight(nightStormFrame(start + i / 24), reduced);
+    assert.ok(at(-1).black);
+    assert.ok(at(0).tone > 230 && at(0).alpha === 255);
+    assert.ok(at(3).black && at(4).tone > 240 && at(7).black);
+    for (let i = 0; i < 8; i++) {
+      assert.equal(at(i).visible, false);
+      assert.equal(at(i, true).black, true);
     }
-    assert.ok(radius(start) < 20);
-    assert.ok(radius(start) < radius(start + .06));
-    assert.ok(radius(start + .06) < 100 && radius(start + .12) > 100);
-    assert.equal(light(start + .22).mask, 'none');
-    assert.ok(brightness(start + .22) > 1);
-    assert.ok(brightness(start + .45) < .2);
+    assert.ok(at(8).visible && at(8).alpha > 150);
+    assert.equal(at(10).alpha, 9);
+    assert.ok(at(11).alpha > 240);
+    assert.equal(at(11, true).alpha, 0);
+    assert.equal(at(18).alpha, 0);
+    assert.equal(at(27).tone, 0);
+    assert.equal(at(27).alpha, 98);
+    assert.equal(at(31).alpha, 224);
+    assert.equal(at(32).black, true);
+    for (const fps of [30, 60, 144]) {
+      for (let i = 0; i < fps * 1.5; i++) {
+        const light = at(i * 24 / fps);
+        assert.ok(light.alpha >= 0 && light.alpha <= 255);
+        assert.ok(light.tone >= 0 && light.tone <= 255);
+      }
+    }
   }
-});
-
-function surface() {
-  const children = new Set();
-  const ownerDocument = { createElement: () => ({
-    style: {}, setAttribute() {}, remove() { children.delete(this); },
-  }) };
-  const stage = {
-    style: { filter: 'contrast(1.1)', maskImage: 'none' },
-    parentElement: { style: { backgroundColor: 'navy' } }, ownerDocument,
-    appendChild: child => children.add(child),
-  };
-  ownerDocument.body = stage;
-  return { stage, children };
-}
-
-test('the live surface owns a single non-interactive glow and restores existing styles', () => {
-  const { stage, children } = surface();
-  const view = showNightStorm(null, nightStormFrame(0), stage);
-  assert.equal(stage.style.filter, 'brightness(0)');
-  assert.equal(stage.parentElement.style.backgroundColor, '#000');
-  assert.match(view.glow.style.cssText, /pointer-events:none/);
-  assert.equal(view.glow.style.backgroundImage, 'none');
-  for (const age of [2.03, 2.24, 2.5, 4.1, 4.5]) {
-    assert.equal(showNightStorm(view, nightStormFrame(age), stage), view);
-    assert.equal(children.size, 1);
-    assert.equal(stage.style.maskImage, stormLight(nightStormFrame(age)).mask);
-  }
-  assert.equal(showNightStorm(view, nightStormFrame(6), stage), null);
-  assert.equal(children.size, 0);
-  assert.deepEqual(stage.style, { filter: 'contrast(1.1)', maskImage: 'none' });
-  assert.equal(stage.parentElement.style.backgroundColor, 'navy');
 });
 
 test('the plant lawn alone goes dark, freezes on pause and reconnect, and plays thunder once per flash', async t => {
   const sounds = [];
   const { game, packets, lawn, cast } = match(t, {
-    blackoutLawn() { assert.fail('no pause projection during play'); },
     playThunderSound() { sounds.push(lawn.time); },
   });
   assert.equal(await cast(1), 'locked');
@@ -340,20 +312,20 @@ test('the plant lawn alone goes dark, freezes on pause and reconnect, and plays 
   game.tick(3);
   lawn.onMessage({ k: M.PAUSE, paused: false });
   assert.equal(lawn.items.nightStorm.frame.age, .5);
-  game.tick(1.5);
+  game.tick(2.5);
   assert.equal(lawn.items.nightStorm.frame.flash, 1);
   lawn.pause.setDisconnected(true);
   game.tick(9);
   lawn.pause.setDisconnected(false);
   lawn.onMessage({ k: M.RESYNC });
-  assert.equal(lawn.items.nightStorm.frame.age, 2);
-  for (let i = 1; i <= 40; i++) {
+  assert.equal(lawn.items.nightStorm.frame.age, 3);
+  for (let i = 1; i <= 70; i++) {
     game.tick(.1);
     game.interval();
-    assert.equal(!!lawn.items.nightStorm?.frame.flash, i < 5 || (i >= 20 && i < 25), 'tick ' + i);
+    assert.equal(!!lawn.items.nightStorm?.frame.flash, i < 14 || (i >= 40 && i < 54), 'tick ' + i);
   }
   assert.equal(lawn.items.nightStorm, null);
-  assert.deepEqual(sounds.map(time => Math.round(time)), [32, 34]);
+  assert.deepEqual(sounds.map(time => Math.round(time)), [33, 37]);
   assert.equal(plant.getHealth().totalCurrent, 100);
   assert.equal(packets.some(p => p.k === M.ITEM), false);
   for (const p of packets.filter(p => p.k === M.SNAP)) {
@@ -362,53 +334,52 @@ test('the plant lawn alone goes dark, freezes on pause and reconnect, and plays 
   }
 });
 
-test('whole-screen night leaves the pause menu usable and resumes without exposing the field', async t => {
+test('the fallback follows the live canvas, preserves the pause menu and cleans up on exit', async t => {
   const previous = globalThis.document;
   t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
-  const { stage, children } = surface();
-  globalThis.document = stage.ownerDocument;
-  let left = 210;
-  const gridRects = () => Array.from({ length: 5 }, (_, lane) => Array.from({ length: 11 }, (_, col) => ({
-    left: left + col * 80, right: left + (col + 1) * 80, top: 90 + lane * 96, bottom: 90 + (lane + 1) * 96,
-  })));
-  const engine = { gridRects };
+  const children = new Set();
+  const ctx = { clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} };
+  globalThis.document = { createElement: () => ({
+    style: {}, setAttribute() {}, remove() { children.delete(this); },
+    getContext() { ctx.canvas = this; return ctx; },
+  }) };
+  const bounds = { left: 8.5, top: 26, width: 1280, height: 720 };
+  const engine = { canvas: () => ({ getBoundingClientRect: () => bounds }),
+    gridRects: () => Array.from({ length: 5 }, (_, row) => Array.from({ length: 9 }, (_, col) => ({
+      left: 210 + col * 80, right: 290 + col * 80, top: 90 + row * 96, bottom: 186 + row * 96,
+    }))),
+  };
   const { lawn, cast } = match(t, engine);
   const hud = Object.assign(Object.create(Hud.prototype), {
-    overlay: { layers: { board: {}, effects: stage } }, engine,
+    overlay: { layers: { board: {}, effects: { appendChild: child => children.add(child) } } }, engine,
     match: { state: { phase: 'running', world: world.id, side: 'plant' }, lawn },
   });
   lawn.econ.t = 20;
   lawn.econ.energy = 2;
   await cast(1);
   hud.tickBoard();
-  assert.equal(stage.style.filter, 'brightness(0)');
-  assert.equal(hud.pausedBoard, null);
+  const view = hud.stormView;
+  assert.match(view.style.cssText, /pointer-events:none;left:8.5px;top:26px;width:1280px;height:720px/);
+  assert.equal(ctx.fillStyle, 'rgba(0,0,0,1)');
   lawn.tick({ paused: true, deltaSeconds: 3 });
   hud.tickBoard();
-  assert.equal(lawn.pause.local, true);
   assert.equal(lawn.items.nightStorm.frame.age, 0);
-  assert.equal(hud.stormView, null);
-  assert.equal(stage.style.filter, 'contrast(1.1)');
-  assert.match(hud.pausedBoard.style.cssText, /left:210px;top:90px;width:720px;height:480px/);
-  left = 240;
+  assert.match(view.style.cssText, /left:210px;top:90px;width:720px;height:480px/);
+  Object.assign(bounds, { width: 3440, height: 1440 });
+  lawn.tick({ paused: false, deltaSeconds: 3.8 });
   hud.tickBoard();
-  assert.match(hud.pausedBoard.style.cssText, /left:240px/);
-  lawn.tick({ paused: false, deltaSeconds: 2.06 });
-  hud.tickBoard();
-  assert.equal(hud.pausedBoard, null);
-  assert.match(stage.style.maskImage, /radial-gradient/);
+  assert.equal(ctx.fillStyle, 'rgba(255,255,255,0)');
+  assert.match(view.style.cssText, /width:3440px;height:1440px/);
+  assert.ok(view.width <= 1920 && Math.abs(view.width / view.height - 3440 / 1440) < .01);
+  assert.equal(children.size, 1);
   hud.match.state.peerLost = true;
   hud.tickBoard();
-  assert.equal(hud.stormView, null);
-  assert.ok(hud.pausedBoard);
+  assert.equal(ctx.fillStyle, 'rgba(0,0,0,1)');
   hud.match.state.peerLost = false;
-  hud.tickBoard();
-  assert.match(stage.style.maskImage, /radial-gradient/);
-  lawn.tick({ paused: false, deltaSeconds: 4 });
+  lawn.tick({ paused: false, deltaSeconds: 6.2 });
   hud.tickBoard();
   assert.equal(children.size, 0);
   assert.equal(hud.stormView, null);
-  assert.equal(stage.style.filter, 'contrast(1.1)');
 });
 
 class Color {
@@ -435,80 +406,115 @@ async function directLawn() {
   const lower = { activeInHierarchy: true, layer: 4 };
   const upper = { activeInHierarchy: true, layer: 256 };
   const menu = { name: 'PauseScreen', layer: upper.layer }, children = [lower, menu, upper];
-  const square = {
-    getSquareWorldPosition: (row, col, x, y) => ({ x: 100 + 40 * (col + x), y: 350 - 48 * (row + 1 - y) }),
-  };
   cc.Vec3 = class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } };
-  cc.js.getClassByName = name => name === 'Square' ? square : { component: ui };
-  ui.CameraLawn.worldToScreen = p => new cc.Vec3(2 * p.x + 10, 2 * p.y + 12, 0);
-  ui.CameraUILower = { visibility: lower.layer };
-  ui.CameraUIUpper = { visibility: upper.layer, screenToWorld: p => new cc.Vec3(p.x + 4, p.y - 2, 0) };
+  ui.CameraUIUpper = {
+    enabledInHierarchy: true, camera: { width: 1280, height: 720 }, visibility: upper.layer,
+    screenToWorld: p => new cc.Vec3(p.x / 2, p.y / 2, 0),
+  };
+  ui.setCardsSibling = (value, save) => {
+    assert.equal(save, false);
+    ui.CurrentCardsLayer = value;
+    ui.CameraUIUpper.visibility = value === 2 ? 260 : 256;
+  };
   lower.parent = upper.parent = {
-    getComponent: () => ({ convertToNodeSpaceAR: p => ({ x: p.x - 614, y: p.y - 360 }) }),
+    getComponent: () => ({ convertToNodeSpaceAR: p => ({ x: p.x - 320, y: p.y - 180 }) }),
     insertChild(node, index) { children.splice(index, 0, node); },
   };
-  cc.find = path => ({ 'Canvas/UIInGame': lower, 'Canvas/UIInGameUpper': upper })[path];
-  const mask = { enabledInHierarchy: true, fills: 0, rect(...args) { this.bounds = args; },
-    clear() { this.bounds = null; }, fill() { this.fills++; } };
+  const pickup = { ...ui.CameraUIUpper, visibility: 64 };
+  cc.find = path => ({ 'Canvas/UIInGameUpper': upper,
+    'Canvas/CameraDroppings': { getComponent: () => pickup } })[path];
+  const mask = { enabledInHierarchy: true, fills: 0, lines: 0,
+    rect(...args) { this.bounds = args; }, clear() { this.bounds = null; this.lines = 0; },
+    fill() { this.fills++; }, moveTo() {}, lineTo() { this.lines++; }, stroke() {} };
   cc.Graphics = cc.UITransform = class {};
   cc.Node = class {
     addComponent(name) { if (name === 'cc.Graphics') return mask; }
     destroy() { children.splice(children.indexOf(this), 1); }
   };
-  return { engine, ui, mask, children, lower, upper, menu };
+  return { engine, ui, mask, children, lower, upper, menu, pickup };
 }
 
-test('the upper camera draws the 45-cell blackout after characters and before the controls and pause menu', async () => {
+test('weather covers both render paths beneath cards, pickups and pause controls', async () => {
   const { engine, ui, mask, children, lower, upper, menu } = await directLawn();
-  for (const cardsLayer of [0, 1, 2]) {
-    ui.CameraUILower.visibility = cardsLayer === 2 ? 0 : lower.layer;
-    ui.CameraUIUpper.visibility = cardsLayer === 2 ? upper.layer | lower.layer : upper.layer;
-    const restore = engine.blackoutLawn();
-    assert.equal(children[0].layer, upper.layer);
-    assert.equal(children[0].layer & ui.CameraUILower.visibility, 0);
-    assert.deepEqual(children.slice(1), [lower, menu, upper]);
-    assert.deepEqual(mask.bounds, [-400, -130, 720, 480]);
-    assert.deepEqual(mask.fillColor, new Color(0, 0, 0, 255));
-    restore();
-    assert.deepEqual(children, [lower, menu, upper]);
+  for (const texture of [null, {}]) {
+    ui.CameraLawn.targetTexture = ui.CameraCharacter.targetTexture = texture;
+    for (const layer of [0, 1, 2]) {
+      ui.setCardsSibling(layer, false);
+      const restore = engine.blackoutLawn();
+      assert.equal(children[0].layer, upper.layer);
+      assert.deepEqual(children.slice(1), [lower, menu, upper]);
+      assert.equal(ui.CurrentCardsLayer, 2);
+      assert.deepEqual(mask.bounds, [-321, -181, 642, 362]);
+      assert.deepEqual(mask.fillColor, new Color(0, 0, 0, 255));
+      restore.refresh(stormLight(nightStormFrame(3)));
+      assert.deepEqual(mask.fillColor, new Color(243, 243, 243, 255));
+      restore.refresh(stormLight(nightStormFrame(3.8)));
+      assert.ok(mask.lines > 0);
+      assert.equal(mask.bounds, null);
+      restore();
+      assert.equal(ui.CurrentCardsLayer, layer);
+      assert.deepEqual(children, [lower, menu, upper]);
+    }
   }
   mask.enabledInHierarchy = false;
   assert.equal(engine.blackoutLawn(), undefined);
   assert.deepEqual(children, [lower, menu, upper]);
 });
 
-test('paused native blackout follows projection changes and falls back immediately when hideUI disables it', async t => {
-  const { engine, ui, mask, children } = await directLawn();
-  const { lawn, cast } = match(t, { blackoutLawn: engine.blackoutLawn });
+test('the camera projection tracks fullscreen, DPI and aspect changes even while paused', async t => {
+  const { engine, ui, mask, children, pickup } = await directLawn();
+  const { lawn, cast } = match(t, engine);
   lawn.econ.t = 20;
   lawn.econ.energy = 2;
   await cast(1);
   const storm = lawn.items.nightStorm;
   lawn.tick({ paused: true, deltaSeconds: 4 });
-  assert.equal(storm.hidePausedLawn(engine), true);
+  const render = () => storm.render(engine, stormLight(null));
+  assert.ok(render());
   assert.equal(mask.fills, 1);
-  ui.CameraUIUpper.screenToWorld = p => ({ x: p.x + 44, y: p.y - 2 });
-  assert.equal(storm.hidePausedLawn(engine), true);
-  assert.deepEqual(mask.bounds, [-360, -130, 720, 480]);
-  assert.equal(mask.fills, 2);
+  assert.ok(render());
+  assert.equal(mask.fills, 1);
+  for (const [width, height] of [[1024,768], [1152,720], [1920,1080], [3440,1440], [3840,2160], [975,1212.5]]) {
+    Object.assign(ui.CameraUIUpper.camera, { width, height });
+    assert.ok(render());
+    assert.deepEqual(mask.bounds, [-321, -181, Math.ceil(width / 2) + 2, Math.ceil(height / 2) + 2]);
+  }
   ui.uiHidden = true;
-  assert.equal(storm.hidePausedLawn(engine), false);
-  assert.equal(storm.frame.age, 0);
-  assert.equal(engine.blackoutLawn(), undefined);
+  assert.ok(render());
+  assert.equal(children[0].layer, pickup.visibility);
+  pickup.enabledInHierarchy = false;
+  assert.equal(render(), false);
+  assert.equal(children.length, 3);
   ui.uiHidden = false;
-  assert.equal(storm.hidePausedLawn(engine), true);
-  ui.CameraUIUpper.visibility = 4;
-  assert.equal(storm.hidePausedLawn(engine), false);
-  assert.equal(engine.blackoutLawn(), undefined);
-  ui.CameraUIUpper.visibility = 256;
-  ui.CameraUIUpper.enabled = false;
-  assert.equal(storm.hidePausedLawn(engine), false);
-  assert.equal(engine.blackoutLawn(), undefined);
-  ui.CameraUIUpper.enabled = true;
-  assert.equal(storm.hidePausedLawn(engine), true);
-  lawn.tick({ paused: false, deltaSeconds: 2 });
-  storm.restore();
-  assert.equal(storm.frame.flash, 1);
+  assert.ok(render());
+  ui.CameraUIUpper.camera.width = 0;
+  assert.equal(render(), false);
+  assert.equal(storm.frame.age, 0);
+  assert.equal(children.length, 3);
+});
+
+test('changing side or ending a match removes the native layer without waiting for a game tick', async t => {
+  const { engine, ui, children } = await directLawn();
+  ui.setCardsSibling(1, false);
+  const { lawn, cast } = match(t, engine);
+  const state = { phase: 'running', side: 'plant', world: world.id };
+  const hud = Object.assign(Object.create(Hud.prototype), {
+    overlay: { layers: { board: {}, effects: {} } }, engine: { blackoutLawn: engine.blackoutLawn, isPaused: () => true },
+    match: { state, lawn },
+  });
+  lawn.econ.t = 20;
+  lawn.econ.energy = 2;
+  await cast(1);
+  hud.tickBoard();
+  assert.equal(children.length, 4);
+  state.side = 'zombie';
+  hud.tickBoard();
+  assert.equal(children.length, 3);
+  assert.equal(ui.CurrentCardsLayer, 1);
+  state.side = 'plant';
+  hud.tickBoard();
+  state.phase = 'ended';
+  hud.tickBoard();
   assert.equal(children.length, 3);
 });
 
@@ -519,22 +525,27 @@ test('recasting and leaving a dark lawn restore both camera tints and preserve e
   lawn.econ.t = 20;
   lawn.econ.energy = 4;
   await cast(1);
-  assert.equal(lawn.items.nightStorm.hidePausedLawn(engine), true);
+  assert.equal(lawn.items.nightStorm.render(engine, stormLight(null)), true);
   assert.deepEqual(ground.color, new Color(0, 0, 0, 230));
   assert.deepEqual(characters.color, new Color(0, 0, 0, 255));
   lawn.items.nightStorm.restore();
-  game.tick(2.4);
+  for (let i = 0; i < 3; i++) game.tick(1);
+  game.tick(.4);
   assert.deepEqual([ground.color, characters.color], originals);
   assert.equal(lawn.items.nightStorm.frame.flash, 1);
-  assert.equal(lawn.items.nightStorm.hidePausedLawn(engine), true);
-  lawn.econ.t += 20;
-  game.tick(17.6);
-  await cast(2);
+  assert.equal(lawn.items.nightStorm.render(engine, stormLight(null)), true);
+  game.tick(.6);
+  for (let i = 0; i < 6; i++) game.tick(1);
+  assert.equal(lawn.items.nightStorm, null);
+  assert.equal(lawn.econ.cooldownLeft(card.id), 10);
+  assert.deepEqual([ground.color, characters.color], originals);
+  for (let i = 0; i < 10; i++) game.tick(1);
+  assert.equal(await cast(2), null);
   assert.deepEqual([ground.color, characters.color], originals);
   assert.equal(lawn.econ.energy, 0);
   assert.equal(lawn.items.nightStorm.frame.age, 0);
   game.tick(5.7);
-  assert.equal(lawn.items.nightStorm.hidePausedLawn(engine), true);
+  assert.equal(lawn.items.nightStorm.render(engine, stormLight(null)), true);
   assert.deepEqual([ground.color.b, characters.color.b], [0, 0]);
   lawn.stop();
   assert.equal(lawn.items.nightStorm, null);
