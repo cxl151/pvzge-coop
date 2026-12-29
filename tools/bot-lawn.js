@@ -1,10 +1,12 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
 import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { TRANSPORT, TRANSPORT_HP, PARATROOPER, HOVER_COL, transportX } from '../mod/src/game/skyRaid.js';
 import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
 import { ICEBLOCK_TYPE, WIND_ROW_GAP, SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
+import { IDOL_HP } from '../shared/sunPlunder.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
 import { PARTY } from '../mod/src/game/eighties.js';
 import { BOOST_FACTOR } from '../mod/src/game/nativeBoost.js';
@@ -45,6 +47,7 @@ export function createBotLawn(world) {
   const racks = new Map(), bindings = new Map(), holes = [];
   const snowstorms = [], winds = [];
   const bound = p => bindings.has(key(p.lane, p.col));
+  let absorbSun;
   const canBindOctopus = (lane, col) => {
     const p = topPlant(key(lane, col));
     return onLawn(lane, col) && !!p && !bound(p) && !isPotion(p.type);
@@ -104,7 +107,7 @@ export function createBotLawn(world) {
     id: e.id, kind: e.kind, codename: e.type, laneIndex: e.lane, columnIndex: e.col,
     position: { x: e.x }, team: teamOf(e), alive: entities.has(e.id),
     // Simulated zombie health is for combat only. The client draws its native armor at native health.
-    health: e.kind === 'zombie' ? null : { totalCurrent: e.hp, totalMax: e.maxHp },
+    health: e.kind === 'zombie' && e.type !== TRANSPORT ? null : { totalCurrent: e.hp, totalMax: e.maxHp },
   });
   const handle = e => ({
     id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
@@ -139,7 +142,7 @@ export function createBotLawn(world) {
     entities.set(e.id, e);
     if (kind === 'plant') (type === 'lilypad' ? pads : plants).set(key(lane, col), e);
     if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
-    if (kind === 'tomb' && (type === OCTOPUS_TYPE || type === ICEBLOCK_TYPE)) bindings.set(key(lane, col), e);
+    if (kind === 'tomb' && (type === OCTOPUS_TYPE || type === ICEBLOCK_TYPE || type === 'sun_plunder')) bindings.set(key(lane, col), e);
     for (const w of watches) {
       if (w.kind === kind) w.fn({ type: 'added', handle: handle(e), current: snapshot(e) });
     }
@@ -308,10 +311,12 @@ export function createBotLawn(world) {
     if (front && entities.has(front.id)) lose();
   }
 
-  function dropSun(col, lane, fromSky) {
+  function dropSun(col, lane, fromSky, value = DEFAULT_SUN_VALUE) {
+    absorbSun?.(value, col, lane - (fromSky ? 7 : .4), remainder => { value = remainder; });
+    if (!value) return;
     const airTime = fromSky ? 2.7 : .55;
     const collectAt = fromSky ? skyAt + .8 : t + .8;
-    drops.push({ id: ++sunSeq, col, lane, fromSky, value: DEFAULT_SUN_VALUE, start: t, airTime, collectAt });
+    drops.push({ id: ++sunSeq, col, lane, fromSky, value, start: t, airTime, collectAt });
   }
 
   function sunSnapshot() {
@@ -435,7 +440,13 @@ export function createBotLawn(world) {
     }
     for (const [lane, row] of rows.entries()) {
       for (const z of row) {
-        if (!entities.has(z.id)) continue;
+        if (!entities.has(z.id) || z.type === TRANSPORT) continue;
+        if (z.descent) {
+          const age = t - z.descent.start;
+          z.x = z.col + (HOVER_COL - z.col) * Math.max(0, 1 - age);
+          if (age < 1) continue;
+          delete z.descent;
+        }
         if (z.storm) {
           const age = t - z.storm.at;
           z.x = z.storm.target + (LAST_LAWN_COL - z.storm.target) * Math.max(0, 1 - age / 3) ** 2;
@@ -495,6 +506,40 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    spawnSunIdol(lane, col, absorb) {
+      if (!freeCell(lane, col)) return;
+      const idol = add('tomb', 'sun_plunder', lane, col);
+      idol.hp = idol.maxHp = IDOL_HP;
+      absorbSun = absorb;
+      return {
+        health: () => entities.has(idol.id) ? idol.hp : 0,
+        close() { absorbSun = null; remove(idol); },
+        scatter(value) {
+          for (let left = value; left > 0; left -= DEFAULT_SUN_VALUE) {
+            dropSun(col, lane, false, Math.min(left, DEFAULT_SUN_VALUE));
+          }
+        },
+      };
+    },
+    spawnSkyTransport(lane) {
+      const ship = add('zombie', TRANSPORT, lane, HOVER_COL);
+      ship.hp = ship.maxHp = TRANSPORT_HP;
+      ship.x = transportX(0);
+      ship.opened = -Infinity;
+      return {
+        id: ship.id,
+        health: () => entities.has(ship.id) ? ship.hp : 0,
+        move(x) { ship.x = x; },
+        open() { ship.opened = t; },
+        drop(col) {
+          const imp = add('zombie', PARATROOPER, lane, col);
+          imp.x = HOVER_COL;
+          imp.descent = { start: t };
+          return imp.id;
+        },
+        close: () => remove(ship),
+      };
+    },
     createFrostArmor: () => ({
       cast() {
         let equipped = false;
@@ -634,6 +679,15 @@ export function createBotLawn(world) {
     },
     zombieFrame(id, _lane, x) {
       const zombie = entities.get(id);
+      if (zombie?.type === TRANSPORT) {
+        const age = t - zombie.opened;
+        return { boardX: x, elevation: .85, animation: age < .8
+          ? ['Jump', Math.round(zombie.opened * 1000), 1, age / .8, 1] : ['Waiting', 0, 0, t % 1, 1] };
+      }
+      if (zombie?.descent) {
+        const age = t - zombie.descent.start;
+        return { boardX: x, elevation: .85 * (1 - age ** 2), animation: ['Parachute_Open', 0, 0, age, 1] };
+      }
       const attack = zombie?.smash;
       return {
         boardX: x,

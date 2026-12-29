@@ -2,6 +2,7 @@
 // Everything here is best effort and guarded: a missing class or method returns null/false instead of throwing.
 // Names marked PROBE are still unconfirmed; the rest were checked against the probe dumps in log/.
 import { mirrorSunDrops, watchSunDrops } from './nativeSun.js';
+import { spawnSunIdol } from './nativeSunIdol.js';
 import { interceptFlatShots, mirrorProjectiles, watchProjectiles } from './nativeProjectiles.js';
 import { mirrorBattleSounds, playThunderSound, watchBattleSounds } from './nativeSounds.js';
 import { createPlantReplica } from './nativePlants.js';
@@ -16,6 +17,7 @@ import { ICEBLOCK_TYPE, mirrorFrostWind, mirrorIceBlock, mirrorSnowstorm, plantI
   snowstormPrefab, snowstormWave, startSnowstorm, supportsFrostWind } from './iceage.js';
 import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
+import { spawnSkyTransport } from './nativeSkyRaid.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, isKongfuSkillKill, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
@@ -1092,6 +1094,7 @@ export function createEngine(ctx, log = () => {}) {
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
     blackoutLawn, playThunderSound,
+    spawnSkyTransport: (lane, signal) => spawnSkyTransport(findClass('Square'), lane, signal),
     skyCharges() {
       try { return skyCharges(findClass('Square')); }
       catch (e) { log('sky charge snapshot: ' + e.message); }
@@ -1126,6 +1129,7 @@ export function createEngine(ctx, log = () => {}) {
     cannonTargetAvailable, playCannonImpact,
     playCannonFlight: (cells, elapsed) => playCannonFlight(cc, findClass('Square'), cells, elapsed, log),
     watchSunDrops: () => watchSunDrops(cc, findClass('Square'), findClass('sun')),
+    spawnSunIdol: (lane, col, absorb, signal) => spawnSunIdol(cc, findClass('Square'), lane, col, absorb, signal, log),
     mirrorSunDrops: () => mirrorSunDrops(cc, findClass('Square'), findClass('sun')),
   };
 }

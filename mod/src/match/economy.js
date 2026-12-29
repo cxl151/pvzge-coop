@@ -217,6 +217,8 @@ export const REASON_TEXT = {
   locked: '尚未解锁',
   cooldown: '冷却中',
   'party-active': '音乐派对进行中，结束后才能再次使用',
+  'idol-active': '太阳神像已在场上',
+  'idol-cell': '请选择第 5–9 列没有植物或墓碑的空格',
   brains: '脑子不足',
   energy: '场景资源不足',
   'spawn-failed': '游戏拒绝了这次放置',

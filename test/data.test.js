@@ -28,6 +28,9 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.deepEqual(t.world('dino').items.map(i => i.handler), ['dino']);
   assert.deepEqual(dark.items.map(i => i.handler), ['fog', 'potion']);
   assert.equal(t.world('egypt').resource.name, '绷带');
+  const idol = t.world('egypt').items[2];
+  assert.deepEqual([idol.id, idol.handler, idol.target, idol.minCol, idol.cost, idol.unlock, idol.cooldown],
+    ['sun_plunder', 'sunPlunder', 'cell', 4, 2, 75, 40]);
   assert.equal(t.world('pirate').resource.name, '火药');
   assert.deepEqual(t.world('pirate').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['pirate_cannon', 'bombardment', 'none', 2, 40, 20],
@@ -73,6 +76,7 @@ test('tables: shipped CSVs load without warnings', () => {
   ]);
   assert.deepEqual(t.world('sky').items.map(i => [i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['thunder', 'none', 1, 15, 12], ['turbulence', 'none', 2, 15, 20],
+    ['skyRaid', 'lane', 2, 15, 30],
   ]);
   assert.equal(dark.items[0].cooldown, 10);
   assert.equal(dark.items[0].unlock, 0);
@@ -92,7 +96,7 @@ test('tables: shipped CSVs load without warnings', () => {
       else if (i.handler === 'potion') assert.deepEqual(i.options.map(o => o.type).sort(), game.plants.filter(p => p.startsWith('zombiepotion_')).sort());
       else if (i.handler === 'fog') assert.deepEqual(i.options.map(o => [o.param, o.cost]), [1, 2, 3, 4, 5].map(n => [n, n]));
       else if (i.handler === 'musicParty') assert.deepEqual(i.options.map(o => o.id), ['jam_punk', 'jam_pop', 'jam_rap', 'jam_8bit', 'jam_metal']);
-      else assert.ok(['sandstorm', 'necromancy', 'bombardment', 'pirateLanding', 'rift', 'portal', 'chiHole', 'weaponRack', 'goldRush', 'desertTravel', 'snowstorm', 'frostArmor', 'nightStorm', 'rainforestDrop', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'thunder', 'turbulence'].includes(i.handler), i.handler);
+      else assert.ok(['sandstorm', 'necromancy', 'sunPlunder', 'bombardment', 'pirateLanding', 'rift', 'portal', 'chiHole', 'weaponRack', 'goldRush', 'desertTravel', 'snowstorm', 'frostArmor', 'nightStorm', 'rainforestDrop', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'thunder', 'turbulence', 'skyRaid'].includes(i.handler), i.handler);
       for (const choice of [i, ...i.options]) assert.ok(choice.cost >= 1 && choice.cost <= w.resource.max, i.id);
     }
     if (w.resource) assert.ok(w.resource.max <= 5, w.id);

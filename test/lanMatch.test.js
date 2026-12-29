@@ -247,6 +247,58 @@ test('modern skills cross the helper sockets, including both portal clicks and t
   assert.equal(host.match.state.result.stats.itemsUsed, 7);
 });
 
+test('Egypt idol survives a socket reconnect, mirrors damage and pays once without exposing the brain balance', async t => {
+  let referee, capture, hp;
+  const clock = Referee.prototype.startClock;
+  t.mock.method(Referee.prototype, 'startClock', function () {
+    referee = this;
+    return clock.call(this);
+  });
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.match.engine.spawnSunIdol = (lane, col, absorb) => {
+    hp = 600;
+    capture = absorb;
+    return { health: () => hp, close() { hp = 0; }, scatter: assert.fail };
+  };
+  host.session.hostRoom('egypt');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Egypt levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Egypt begin');
+  const card = tables.world('egypt').items[2];
+  referee.econ.t = 75;
+  referee.econ.energy = 2;
+  assert.equal((await guest.match.place(card, 3, 6)).ok, true);
+  assert.equal(mirror.econ.energy, 0);
+  host.game.tick(4);
+  hp = 120;
+  capture(50, 1, 1, left => assert.equal(left, 0));
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'idol baseline');
+  assert.deepEqual([mirror.idol.lane, mirror.idol.col, mirror.idol.hp, mirror.idol.stored], [3, 6, 120, 50]);
+  assert.ok(Math.abs(mirror.playTime - mirror.idol.start - 4) < 1e-8);
+  referee.econ.t = 90;
+  const before = referee.econ.brains;
+  host.game.tick(8);
+  host.game.interval();
+  host.game.interval();
+  await until(() => mirror.econ.brains >= before + 49 && host.match.lawn.items.sunPlunder.confirmed, 'idol settlement');
+  assert.ok(mirror.econ.brains < before + 100);
+  assert.equal(host.match.state.econ.brains, undefined);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Egypt verdict');
+  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+});
+
 test('Eighties peers retain the jam and the lock through reconnect, with no second cast or song restart', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
@@ -439,7 +491,7 @@ test('Beach peers resume a wave after reconnect and roll once for each pad occup
   host.game.add('zombie', 'beach_snorkel', 1, 6);
   host.game.interval();
   let rolls = 0;
-  host.match.lawn.items.random = () => ++rolls === 2 ? .09 : .5;
+  host.match.lawn.items.random = () => ++rolls === 2 ? .29 : .3;
   await until(() => guest.match.state.econ.energy === 2, 'energy from ordinary kill');
   assert.ok((await guest.match.place(tables.world('beach').items[0], null, null)).ok);
   host.game.tick(.6);
@@ -530,7 +582,7 @@ test('Beach peers restore the four octopus timers, damage and early release acro
   assert.equal(guest.match.state.result.stats.plantsKilled, 0);
 });
 
-test('Sky City relays the native lightning path and resumes in the one-second wind recovery', async t => {
+test('Sky City resumes wind and transport after the first pair without replaying lightning or drops', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('sky');
@@ -551,6 +603,16 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
     return { ok: true, visual: { handler: 'thunder', cells, sign: -1 }, snapshot: true };
   };
   host.match.engine.skyCharges = () => charges;
+  let transport;
+  host.match.engine.spawnSkyTransport = lane => {
+    transport = host.game.add('zombie', 'sky_dropship', lane, 6, 2000);
+    return {
+      id: transport.id, move() {}, open() {},
+      health: () => transport.isAlive() ? transport.snapshot().health.totalCurrent : 0,
+      drop: col => host.game.add('zombie', 'sky_imp', lane, col).id,
+      close: () => transport.eliminate(),
+    };
+  };
   host.match.engine.startTurbulence = () => ({
     update(active) { boosted = active; return cells; }, close() { boosted = false; },
   });
@@ -560,9 +622,10 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   host.game.setState({ running: true });
   const mirror = guest.match.replica;
   await until(() => mirror.running && host.match.lawn.ready, 'Sky City begin');
-  const [thunder, wind] = tables.world('sky').items;
+  const [thunder, wind, raid] = tables.world('sky').items;
   assert.ok((await guest.match.place(thunder, null, null)).ok);
   assert.ok((await guest.match.place(wind, null, null)).ok);
+  assert.ok((await guest.match.place(raid, 2, null)).ok);
   await until(() => { guest.game.tick(.1); return mirror.wind && mirrored?.length; }, 'wind and charges');
   assert.deepEqual(bolts, [[cells, -1]]);
   assert.deepEqual(mirrored, charges);
@@ -574,13 +637,29 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'recovery baseline');
   assert.ok(Math.abs(mirror.playTime - mirror.wind.start - 3.5) < 1e-8);
+  assert.equal(mirror.skyRaids[0].lane, 2);
+  assert.ok(Math.abs(mirror.playTime - mirror.skyRaids[0].start - 3.5) < 1e-8);
+  const passengers = () => guest.game.find('zombie', 'sky_imp');
+  await until(() => passengers().length === 2, 'first pair survives reconnect');
   assert.equal(bolts.length, 1);
   host.game.tick(.5);
   host.game.interval();
   await until(() => { guest.game.tick(.1); return !mirror.wind; }, 'recovered plants');
+  host.game.tick(1);
+  host.game.interval();
+  await until(() => { guest.game.tick(.1); return passengers().length === 4; }, 'second pair');
+  transport.damage(2000);
+  host.game.tick(.1);
+  host.game.interval();
+  await until(() => { guest.game.tick(.1); return mirror.skyRaids[0]?.hp === 0; }, 'crash');
+  host.game.tick(5);
+  host.game.interval();
+  await until(() => { guest.game.tick(.1); return !mirror.skyRaids.length; }, 'cleared transport');
+  assert.equal(passengers().length, 4);
+  assert.equal(host.game.find('zombie', 'sky_imp').length, 4);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Sky City verdict');
-  assert.equal(host.match.state.result.stats.itemsUsed, 2);
+  assert.equal(host.match.state.result.stats.itemsUsed, 3);
 });
 
 test('Iceage peers retain plant ice, both snowstorm entrances and independent frost armor across reconnect', async t => {

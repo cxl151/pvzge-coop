@@ -18,6 +18,8 @@ import { JAMS, PARTY, partyDuration } from './eighties.js';
 import { SNOWSTORM_DELAY } from './iceage.js';
 import { NightStorm } from './lostCity.js';
 import { RainforestDrop } from './rainforestDrop.js';
+import { SkyRaid } from './skyRaid.js';
+import { SunPlunder } from './sunPlunder.js';
 import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
 
 export const SANDSTORM_MAX = 3;
@@ -99,6 +101,7 @@ const EFFECTS = new Map([
     visual: (engine, event) => engine.playThunder?.(event) ?? false,
   }],
   ['turbulence', { use: items => items.turbulence() }],
+  ['skyRaid', { use: (items, card, lane) => items.skyRaid.cast(lane) }],
   ['mechCrisis', { use: items => items.mechCrisis() }],
   ['musicParty', { use: (items, card) => items.musicParty(card.option) }],
   ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE, PIRATE_LANDING_PLACEMENTS) }],
@@ -126,6 +129,7 @@ const EFFECTS = new Map([
     visual: (engine, v, textures, elapsed) => engine.playSandstorm?.(v.lane, v.from, v.to, textures?.items?.sandstorm, v.seconds, elapsed) ?? false,
   }],
   ['necromancy', { use: (items, card) => items.necromancy(card) }],
+  ['sunPlunder', { use: (items, card, lane, col, seq) => items.sunPlunder.cast(lane, col, seq) }],
   ['bombardment', {
     use: (items, card) => items.bombardment(card.param),
     visual: (engine, v, textures, elapsed) => {
@@ -195,6 +199,8 @@ export class SceneItems {
     this.handlers = new Set(world?.items?.map(item => item.handler));
     if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
     if (this.handlers.has('rainforestDrop')) this.airdrop = new RainforestDrop(this);
+    if (this.handlers.has('skyRaid')) this.skyRaid = new SkyRaid(this);
+    if (this.handlers.has('sunPlunder')) this.sunPlunder = new SunPlunder(this);
     if (this.handlers.has('mechCrisis')) {
       try { this.crisis = engine?.createMechCrisis?.(); }
       catch (e) { this.log('mech crisis init: ' + e.message); }
@@ -202,8 +208,8 @@ export class SceneItems {
     if (this.handlers.has('rift') || this.handlers.has('portal')) this.modern = new ModernSkills(this);
   }
 
-  async use(card, lane, col) {
-    return EFFECTS.get(card.handler)?.use(this, card, lane, col) ?? { ok: false, reason: 'unsupported' };
+  async use(card, lane, col, seq) {
+    return EFFECTS.get(card.handler)?.use(this, card, lane, col, seq) ?? { ok: false, reason: 'unsupported' };
   }
 
   snapshot() {
@@ -217,6 +223,8 @@ export class SceneItems {
     if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
     if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
     if (this.airdrop?.flights.length) scene.rainforestDrop = this.airdrop.snapshot();
+    if (this.skyRaid?.raids.length) scene.skyRaid = this.skyRaid.snapshot();
+    if (this.sunPlunder?.idol) scene.sunPlunder = this.sunPlunder.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
     if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
@@ -248,6 +256,8 @@ export class SceneItems {
     this.nightStorm?.restore();
     this.nightStorm = null;
     if (this.airdrop) this.airdrop.flights.length = 0;
+    this.skyRaid?.close();
+    this.sunPlunder?.close();
     this.endWind();
     this.endParty();
     this.crisisUntil = null;
@@ -268,6 +278,8 @@ export class SceneItems {
   tick() {
     this.frostArmor?.tick();
     if (this.airdrop?.flights.length) this.airdrop.tick();
+    if (this.skyRaid?.raids.length) this.skyRaid.tick();
+    this.sunPlunder?.tick();
     if (this.nightStorm) {
       this.nightStorm.update(this);
       if (!this.nightStorm.frame) this.nightStorm = null;
@@ -629,7 +641,8 @@ export class SceneItems {
       for (let col = minCol; col <= BACK_LINE; col++) {
         let busy = [];
         try { busy = this.ctx.entities.listInCell(lane, col, { kinds: ['plant', 'tomb'], alive: true }); } catch {}
-        if (!busy.length && !tombs.some(t => t.laneIndex === lane && t.columnIndex === col)) cells.push({ lane, col });
+        if (!busy.length && !this.sunPlunder?.occupies(lane, col) &&
+            !tombs.some(t => t.laneIndex === lane && t.columnIndex === col)) cells.push({ lane, col });
       }
     }
     return cells;

@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.24**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.27**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **8**，联机助手 **0.4.3**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -18,7 +18,7 @@
 
 | `t` | 方向 | 主要字段与行为 |
 | --- | --- | --- |
-| `hello` | 模组 → 助手 | `name, protocol`。协议 7 支持局域网 TCP、UDP 直连和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
+| `hello` | 模组 → 助手 | `name, protocol`。协议 8 支持局域网 TCP、UDP 直连和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
 | `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。协议匹配时 `transports` 为 `{lan: true, steam: false}`。协议不符时模组提示更新，忽略旧助手发送的房间和对局消息。 |
 | `host` / `hosting` | 请求 / 响应 | 请求携带 `transport` 与 `room: {name, hostName, meta}`。局域网 `lan` 返回 `port, addresses, roomId`。 |
 | `discover` / `rooms` | 请求 / 响应或自动推送 | 模组发送 `{transport: 'lan', on: true}` 立即主动搜房，`on: false` 停止轮询。助手返回 `rooms`，每项为 `{id, name, hostName, address, port, players, meta}`。 |
@@ -129,6 +129,7 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.sunPlunder` | `{seq, lane, col, hp, stored, age, ended, flights, settled?}` | 神像的施放编号、格子、剩余生命、储存量与已经过的秒数。`ended` 在生效期间为 `null`，结束后为距结束的秒数。生命归零时返还阳光，存活满 12 秒时助手发放等量脑子。`flights` 为光束起点和经过秒数的数组 `[x,y,elapsed][]`。助手确认 `settled` 前保留结算信息以供重连。 |
 | `sceneItems.lostCityTraps` | `number[8]` | 各机关剩余冷却毫秒数。前 5 项为第 9 列从上到下的火焰，后 3 项依次为左上、左下和第 3 行第 3 列的滚石。0 表示就绪。重复快照不重播，冷却再次增加时重新触发。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
 | `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`，独奏期间仍按 `jam` 保留朋克、流行或重金属的移速倍率。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
@@ -137,6 +138,7 @@ type EntityTuple = [
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
 | `sceneItems.octopusParty` | `[lane, col, slot, age, boundAge, endAge][]` | 四只章鱼的 `slot` 从 0 到 3，每隔 0.14 秒抛出一只，飞行 0.84 秒。`col=9` 表示落回海里。三个时间分别从施放、成功捆绑和消失算起，单位为草坪秒。尚未发生的事件填 `null`。消失特效持续 0.55 秒，字段省略时清除。 |
 | `sceneItems.thunder` | `[lane, col, charge][]` | 场上有效电荷，取值为 -2、-1、0、1、2。零代表正负电荷组合，空数组清除全部电荷。 |
+| `sceneItems.skyRaid` | `{lane, age, hp, hitAt?}[]` | 每架运输机的行号（0–4）、施放后草坪秒数、剩余生命值（0–2000）和被击落时的相对秒数。正常飞行 10 秒，击落后保留 1.2 秒用于表现。省略时清空。实体、动作与位移通过通常的僵尸同步路径传输。 |
 | `sceneItems.turbulence` | `{age, cells: [lane, col][]}` | `age` 为施放后经过的草坪秒数。前 3 秒显示全场风带，前 4 秒在受影响格显示星环。字段省略时撤去特效。 |
 | `sceneItems.modern.rifts` | `{lane, col, left}[]` | 最多 4 条。每条记录独立的行、列（从 0 开始）和剩余秒数。空数组表示全部关闭。 |
 | `sceneItems.modern.portals` | `{group, a, b, left}[]` | 最多 3 组，组号为 1–3。每个端点是 `[lane,col]`，列索引限 4–8（第 5–9 列）。等待配对时 `b` 和 `left` 均为 `null`。配对后 `left` 为该组剩余秒数。 |
@@ -189,6 +191,7 @@ type EntityTuple = [
 | `playSnowstormWarning(age)` | 僵尸端以空的 `Zombies` 数组播放预警，依据对局时间调用 `Lane.chillWind(false)` 的粒子效果，跳过冻结回调。 |
 | `spawnIceBlock(lane, col)` | 僵尸端调用 `LnC.iceblockSpawn(true)`，按快照更新耐久和破冰表现。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
+| `spawnSkyTransport(lane, signal)` | 调用 `SpawnZombieByZombieType` 生成 `sky_dropship`，返回 `id`、`health()`、`move(col)`、`open()`、`drop(col, signal)` 和 `close()`。投放使用 `sky_imp` 的 `leapTo` 和 `onThrownByDropShip`。不可用时施放失败并退费。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
 | `lostCityTrapCooldowns()` | 植物端按 §3 的 `sceneItems.lostCityTraps` 顺序读取 8 个原生陷阱的剩余冷却，单位为毫秒。缺少 `Square.getLnC` 时返回 `undefined`。 |

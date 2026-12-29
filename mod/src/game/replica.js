@@ -13,7 +13,9 @@ import { readTumbleweeds } from './desert.js';
 import { readCrisisEnd } from './future.js';
 import { readParty } from './eighties.js';
 import { readFlights } from './rainforestDrop.js';
+import { readSkyRaids, HOVER_COL, TRANSPORT } from './skyRaid.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
+import { readIdol } from '../../../shared/sunPlunder.js';
 import { RACK_TYPES } from './kongfu.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -45,8 +47,10 @@ export class Replica {
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
+    this.hasSkyRaid = world?.items?.some(item => item.handler === 'skyRaid');
     this.hasLostCityTraps = world?.id === 'lostcity';
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
+    this.hasSunPlunder = world?.items?.some(item => item.handler === 'sunPlunder');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
     this.send = send;
@@ -123,6 +127,8 @@ export class Replica {
     this.loadingPads?.clear();
     this.octopusShots = [];
     this.flights = [];
+    this.skyRaids = [];
+    this.idol = null;
     this.tumbleweeds = [];
     this.crisisUntil = null;
     this.syncParty(null);
@@ -199,7 +205,9 @@ export class Replica {
     }
     this.pending.set(e.id, e);
     try {
-      const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
+      // The transport can be off-board during entry and exit. Spawn it on
+      // a valid cell, then apply the authoritative continuous coordinates.
+      const col = e.type === TRANSPORT ? HOVER_COL : Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
       let r;
       const bind = e.type === ICEBLOCK_TYPE ? this.engine?.spawnIceBlock : this.engine?.spawnOctopus;
       if (isBinding(e) && bind) {
@@ -518,6 +526,8 @@ export class Replica {
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
     if (this.hasOctopusParty) this.octopusShots = readOctopusParty(msg.sceneItems?.octopusParty, msg.at);
     if (this.hasAirdrop) this.flights = readFlights(msg.sceneItems?.rainforestDrop, msg.at);
+    if (this.hasSkyRaid) this.skyRaids = readSkyRaids(msg.sceneItems?.skyRaid, msg.at);
+    if (this.hasSunPlunder) this.idol = readIdol(msg.sceneItems?.sunPlunder, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasParty) this.syncParty(readParty(msg.sceneItems?.musicParty, msg.at));

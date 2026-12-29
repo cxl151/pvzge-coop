@@ -3,6 +3,7 @@
 import { M, SIDES, otherSide, isForfeit, isZombieLife, isPlantLife, matchClock, plantResult, RECONNECT_WINDOW_MS, PAUSE_REFRESH_MS, PEER_TIMEOUT_MS, SNAPSHOT_MS } from '../../shared/protocol.js';
 import { MatchEconomy } from '../../mod/src/match/economy.js';
 import { DecaySuns } from '../../shared/decaySun.js';
+import { IDOL_SECONDS, validIdol } from '../../shared/sunPlunder.js';
 
 const { PLANT, ZOMBIE } = SIDES;
 const BOARD = new Set([M.SPAWNED, M.ANIMATION, M.MOVED, M.IMPACT, M.ITEM, M.SNAP]);
@@ -181,7 +182,7 @@ export class Referee {
     if (!Number.isSafeInteger(seq) || seq < 0 || typeof id !== 'string') return;
     const previous = this.commands.get(seq);
     if (previous) {
-      if (previous.result) this.ack(seq, previous.result);
+      if (previous.result) this.ack(seq, previous.result, previous.idol);
       return;
     }
     const reject = reason => this.ack(seq, { ok: false, reason });
@@ -208,7 +209,7 @@ export class Referee {
     if (card.kind === 'item') this.pendingItems.add(id);
     this.econ.commit(card);
     const execute = { k: M.EXECUTE, seq, id, lane, col, option };
-    this.commands.set(seq, { card, execute });
+    this.commands.set(seq, { card, execute, at: this.econ.t });
     return this.deliver(PLANT, execute);
   }
 
@@ -224,11 +225,29 @@ export class Referee {
       this.suns.drops.set(pending.drop.id, pending.drop);
       this.expireSuns();
     }
-    this.ack(seq, { ok: ok === true, reason: ok === true ? null : String(reason || 'spawn-failed') });
+    let idol;
+    if (ok === true && pending.card?.handler === 'sunPlunder') {
+      const { lane, col } = pending.execute;
+      idol = { lane, col, due: pending.at + IDOL_SECONDS };
+    }
+    this.ack(seq, { ok: ok === true, reason: ok === true ? null : String(reason || 'spawn-failed') }, idol);
   }
 
-  ack(seq, result) {
-    this.commands.set(seq, { result });
+  settleIdol(frame) {
+    if (!validIdol(frame) || frame.ended == null) return false;
+    const cast = this.commands.get(frame.seq)?.idol;
+    if (!cast || cast.lane !== frame.lane || cast.col !== frame.col) return false;
+    if (cast.settled) return true;
+    if (frame.hp > 0) {
+      if (this.econ.t + 1e-8 < cast.due) return false;
+      this.econ.brains += frame.stored;
+    }
+    cast.settled = true;
+    return true;
+  }
+
+  ack(seq, result, idol) {
+    this.commands.set(seq, { result, idol });
     this.deliver(ZOMBIE, { k: M.ACK, seq, ...result, econ: this.econ.state() });
   }
 
@@ -301,12 +320,13 @@ export class Referee {
         this.mowers = msg.mowers;
       }
       packet.ready = this.ready;
+      const scene = packet.sceneItems = { ...msg.sceneItems };
+      if (scene.sunPlunder) scene.sunPlunder = { ...scene.sunPlunder, settled: this.settleIdol(scene.sunPlunder) };
       packet.econ = this.econ.state();
       packet.botLawn = this.botLawn;
       this.recentDeaths = this.recentDeaths.filter(d => at - d.at <= 1);
       packet.deaths = this.recentDeaths.slice();
       // References inside snapshots must use the same frame numbers as the accepted events.
-      const scene = packet.sceneItems = { ...msg.sceneItems };
       if (this.suns?.drops.size) scene.decaySun = this.suns.snapshot(at);
       else delete scene.decaySun;
       for (const key of ['storms', 'recentVisuals']) {

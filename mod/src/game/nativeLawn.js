@@ -112,6 +112,7 @@ export class NativeLawn {
       this.pause.start(this.ctx);
     }
     if (msg.k === M.RESYNC) this.sendSnapshot(true);
+    if (msg.k === M.SNAP) this.items.sunPlunder?.confirm(msg.sceneItems?.sunPlunder);
     if (msg.k === M.SNAP && this.items.handlers.has('decaySun')) {
       this.decaySuns = readDecaySuns(msg.sceneItems?.decaySun, this.time);
     }
@@ -253,6 +254,7 @@ export class NativeLawn {
       if (kind !== 'plant' && previous) return;
       let tuple;
       try { tuple = packEntity(this.describeHandle(ev.handle, kind)); } catch { return; }
+      if (kind === 'tomb' && this.items.sunPlunder?.occupies(tuple[3], tuple[4])) return;
       if (previous?.id === tuple[0]) return;
       if (kind !== 'plant') this.known.set(ev.current.id, { id: tuple[0], kind });
       this.publish({ k: M.SPAWNED, e: tuple });
@@ -356,7 +358,7 @@ export class NativeLawn {
     if (this.running) this.send({ k: M.EXECUTED, seq: msg.seq, ...result });
   }
 
-  async executeCommand({ id, lane, col, option, op }) {
+  async executeCommand({ id, lane, col, option, op, seq }) {
     if (op === 'detonateSun' && this.running) {
       let result;
       try { result = this.items.detonateSun(id, lane, col); }
@@ -378,7 +380,7 @@ export class NativeLawn {
     }
     let result;
     try {
-      result = card.kind === 'zombie' ? await this.spawnZombie(card.type, lane, col) : await this.items.use(card, lane, col);
+      result = card.kind === 'zombie' ? await this.spawnZombie(card.type, lane, col) : await this.items.use(card, lane, col, seq);
     } catch (e) {
       this.log('command failed: ' + e.message);
       result = { ok: false, reason: 'spawn-failed' };
@@ -492,6 +494,8 @@ export class NativeLawn {
           try {
             const snap = h.snapshot();
             if (!snap.alive) continue;
+            // The idol has its own scene sprite. Never mirror its invisible hitbox as a second tomb.
+            if (kind === 'tomb' && this.items.sunPlunder?.occupies(snap.laneIndex, snap.columnIndex)) continue;
             if (kind === 'plant') {
               if (seenPlants.has(snap.id) || h.signal?.aborted) continue;
               if (!snap.codename) { scannedPlants = false; continue; }
@@ -550,6 +554,8 @@ export class NativeLawn {
         }
       } catch (e) { this.log('list native tombs failed: ' + e.message); }
     }
+    // A fresh hit can release stored sunlight while sampling the idol.
+    const sceneItems = this.items.snapshot();
     let sunDrops;
     try {
       this.sunDrops ??= this.engine.watchSunDrops?.();
@@ -563,7 +569,7 @@ export class NativeLawn {
     let sounds;
     try { sounds = this.sounds?.snapshot(baseline || !this.ready || this.pause.held); }
     catch (e) { this.log('sound snapshot: ' + e.message); }
-    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems: this.items.snapshot(), projectiles, sounds,
+    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems, projectiles, sounds,
       ...(this.world.rules.lawnmower ? { mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot() } : {}),
       ...(sunDrops ? { sunDrops } : {}) });
   }

@@ -9,6 +9,9 @@ import { showSkyWind } from './skyOverlay.js';
 import { stormLight } from '../game/lostCity.js';
 import { fallbackStorm } from './nightStormOverlay.js';
 import { showAirdrops } from './rainforestOverlay.js';
+import { showSkyRaids } from './skyRaidOverlay.js';
+import { showSunIdol } from './sunPlunderOverlay.js';
+import { TSUNAMI_PROTECTED_DEATH_CHANCE } from '../game/beach.js';
 import { showTsunamis } from './tsunamiOverlay.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
@@ -20,19 +23,21 @@ import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  sunPlunder: '太阳神的掠夺 · 开局 75 秒解锁，消耗 2 格绷带，冷却 40 秒。在第 5–9 列空格放置 600 生命的神像。12 秒内吸收最多 100 点新阳光。存活到期转为等量脑子，提前击破则掉落全部阳光。',
   musicParty: '音乐派对 · 开局 20 秒解锁，消耗 2 点能量，冷却 40 秒。任选一种原版曲风，持续 25–30 秒。全体己方僵尸（含僵王和新入场单位）血量、攻速、攻击力各提高 50%，另有曲风加成。',
   snowstorm: '暴风雪 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。双股寒风从右向左扫过五行，冻结可被冰封的植物。3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列。',
   frostArmor: `冰霜铠甲 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
   nightStorm: '电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。植物方战场入夜 10 秒。第 3 秒和第 7 秒各闪电一轮，短暂照亮战场。卡槽和阳光仍可见，僵尸方视野不变。',
   rainforestDrop: '雨林空降 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。探险飞机从右向左飞过，在左起第 3–6 列随机选择 4 个不同格子，每格空投 1 只探宝僵尸。落地后开始进攻。',
   desertTravel: '沙漠旅行 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
-  tsunami: '海啸来袭 · 消耗 2 点能量，独立冷却 15 秒。五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。普通植物在不能种莲叶的岸上或莲叶上有 10% 概率被冲走，在可种莲叶的列失去莲叶保护则必死。海啸击杀不回能量。',
+  tsunami: `海啸来袭 · 消耗 2 点能量，独立冷却 15 秒。五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。在不能种莲叶的岸上或莲叶上，每株普通植物每道浪有 ${TSUNAMI_PROTECTED_DEATH_CHANCE * 100}% 概率被冲走。在可种莲叶的列，失去莲叶保护的普通植物必死。海啸击杀不回能量。`,
   octopusParty: '章鱼派对 · 消耗 2 点能量，独立冷却 15 秒。从海里抛出 4 只章鱼，随机捆住不同格的植物。每只章鱼有 400 点生命，被击破或捆绑满 20 秒后解除。保护伞可以拦截。',
   decaySun: '腐朽阳光 · 开局 30 秒解锁，消耗 2 点能量，冷却 25 秒。左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害（击杀不回能量）。未点击的每颗落地时获得 50 脑子。',
   bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
   pirateLanding: '海盗大登陆 · 开局 45 秒解锁，消耗 2 格火药，冷却 35 秒。每行 2 只荡索僵尸荡到半场，最右列出现 1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
   mechCrisis: `智械危机 · 开局 20 秒解锁，消耗 2 点能量，无冷却。己方机械单位（含僵王）的血量、攻速、移速、攻击力和防御力均提高 50%，免疫脉冲黄桃。每次持续 ${CRISIS_SECONDS} 秒，连用可延长时间`,
   thunder: '电闪雷鸣 · 开局 15 秒解锁，消耗 1 点能量，冷却 12 秒。随机落雷，向相邻植物传导同极电荷',
+  skyRaid: '空降奇袭 · 开局 15 秒解锁，消耗 2 点能量，冷却 30 秒。选择一行，运输机在第 2、5、8 秒各空投两只伞兵小鬼。击落运输机可中止后续空降',
   turbulence: '气流紊乱 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。僵尸移速提高 30% 持续 3 秒。飞行植物和飞天花盆上的植物无法攻击或阻挡，风停 1 秒后恢复',
   goldRush: `金矿热潮 · 开局 40 秒解锁，消耗 3 点能量，冷却 45 秒。每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
   chiHole: '时空黑洞 · 开局 20 秒解锁，消耗 1 点能量，冷却 20 秒。五行植物向右最多移动两列，撞上武器架会弹飞，越界会被吞噬（击杀不回能量）',
@@ -357,6 +362,17 @@ export class Hud {
         rects, flights, now, this.match.textures?.items?.rainforest_drop);
       if (this.airdropCanvas) this.airdropCanvas.style.opacity = storm ? 1 - light.alpha / 255 : 1;
     }
+    const idol = s?.phase === 'running' && (this.match.lawn?.items?.sunPlunder?.idol ?? this.match.replica?.idol);
+    if (idol || this.idolCanvas) {
+      if (idol) rects ??= this.rects();
+      this.idolCanvas = showSunIdol(this.overlay.layers.effects, this.idolCanvas, rects, idol, now,
+        this.match.textures?.items?.sun_plunder);
+    }
+    const raids = s?.phase === 'running' && (this.match.lawn?.items?.skyRaid?.raids ?? this.match.replica?.skyRaids);
+    if (raids?.length || this.raidCanvas) {
+      if (raids?.length) rects ??= this.rects();
+      this.raidCanvas = showSkyRaids(this.overlay.layers.effects, this.raidCanvas, rects, raids, now);
+    }
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {
       if (balls?.length) rects = this.rects();
@@ -454,7 +470,10 @@ export class Hud {
     const zone = this.zoneFor(card);
     let col = cell.columnIndex;
     if (zone.rowOnly) col = null;
-    else if (card.handler === 'portal' && (col < zone.min || col > zone.max)) {
+    else if (card.handler === 'sunPlunder' && (col < zone.min || col > zone.max)) {
+      this.overlay.toast(REASON_TEXT['idol-cell'], 'warning', 1500);
+      return;
+    } else if (card.handler === 'portal' && (col < zone.min || col > zone.max)) {
       this.overlay.toast('传送门只能放在第 5–9 列', 'warning', 1500);
       return;
     } else if (col < zone.min) { this.overlay.toast(REASON_TEXT['outside-zone'], 'warning', 1500); return; }
@@ -542,6 +561,8 @@ export class Hud {
     this.activeStorm?.restore();
     this.stormView?.remove();
     this.airdropCanvas?.remove();
+    this.raidCanvas?.remove();
+    this.idolCanvas?.remove();
     this.tsunamiCanvas?.remove();
     this.octopusCanvas?.remove();
     this.desertCanvas?.remove();
