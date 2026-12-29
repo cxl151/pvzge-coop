@@ -31,28 +31,30 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.equal(t.world('pirate').resource.name, '火药');
   assert.deepEqual(t.world('pirate').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['pirate_cannon', 'bombardment', 'none', 2, 40, 20],
-    ['pirate_landing', 'pirateLanding', 'none', 2, 0, 0],
+    ['pirate_landing', 'pirateLanding', 'none', 2, 45, 35],
   ]);
   assert.equal(t.world('kongfu').resource.name, '能量');
-  assert.deepEqual(t.world('kongfu').items.map(i => [i.id, i.handler, i.target, i.cost, i.minCol]), [
-    ['black_hole', 'chiHole', 'none', 1, 0], ['weapon_rack', 'weaponRack', 'none', 1, 4],
+  assert.deepEqual(t.world('kongfu').items.map(i => [i.id, i.handler, i.target, i.cost, i.minCol, i.unlock, i.cooldown]), [
+    ['black_hole', 'chiHole', 'none', 1, 0, 20, 20], ['weapon_rack', 'weaponRack', 'none', 1, 4, 20, 20],
   ]);
   assert.equal(t.world('modern').resource.name, '时空能量');
-  assert.deepEqual(t.world('modern').items.map(i => [i.handler, i.cost, i.placements]), [['rift', 1, 1], ['portal', 1, 2]]);
+  assert.deepEqual(t.world('modern').items.map(i => [i.handler, i.cost, i.placements, i.unlock, i.cooldown]), [
+    ['rift', 1, 1, 20, 15], ['portal', 1, 2, 15, 12],
+  ]);
   assert.equal(t.world('cowboy').resource.name, '能量');
   assert.deepEqual(t.world('cowboy').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['gold_rush', 'goldRush', 'none', 3, 40, 0],
-    ['desert_travel', 'desertTravel', 'none', 2, 0, 0],
+    ['gold_rush', 'goldRush', 'none', 3, 40, 45],
+    ['desert_travel', 'desertTravel', 'none', 2, 15, 20],
   ]);
   assert.equal(t.world('iceage').resource.name, '能量');
   assert.deepEqual(t.world('iceage').items.map(i => [i.id, i.handler, i.type, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['snowstorm', 'snowstorm', 'iceage_armor1', 'none', 1, 0, 0],
-    ['frost_armor', 'frostArmor', '', 'none', 2, 0, 0],
+    ['snowstorm', 'snowstorm', 'iceage_armor1', 'none', 1, 25, 20],
+    ['frost_armor', 'frostArmor', '', 'none', 2, 20, 25],
   ]);
   assert.equal(t.world('lostcity').resource.name, '能量');
   assert.deepEqual(t.world('lostcity').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['night_storm', 'nightStorm', 'none', 2, 0, 0],
-    ['rainforest_drop', 'rainforestDrop', 'none', 1, 0, 0],
+    ['night_storm', 'nightStorm', 'none', 2, 20, 20],
+    ['rainforest_drop', 'rainforestDrop', 'none', 1, 25, 20],
   ]);
   assert.equal(t.world('beach').resource.name, '能量');
   assert.deepEqual(t.world('beach').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
@@ -61,17 +63,19 @@ test('tables: shipped CSVs load without warnings', () => {
   ]);
   assert.equal(t.world('future').resource.name, '能量');
   assert.deepEqual(t.world('future').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['mech_crisis', 'mechCrisis', 'none', 2, 0, 0],
-    ['decay_sun', 'decaySun', 'none', 2, 0, 0],
+    ['mech_crisis', 'mechCrisis', 'none', 2, 20, 0],
+    ['decay_sun', 'decaySun', 'none', 2, 30, 25],
   ]);
   assert.equal(t.world('sky').resource.name, '能量');
   assert.equal(t.world('eighties').resource.name, '能量');
   assert.deepEqual(t.world('eighties').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['music_party', 'musicParty', 'none', 2, 0, 0],
+    ['music_party', 'musicParty', 'none', 2, 20, 40],
   ]);
   assert.deepEqual(t.world('sky').items.map(i => [i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
-    ['thunder', 'none', 1, 0, 0], ['turbulence', 'none', 2, 0, 0],
+    ['thunder', 'none', 1, 15, 12], ['turbulence', 'none', 2, 15, 20],
   ]);
+  assert.equal(dark.items[0].cooldown, 10);
+  assert.equal(dark.items[0].unlock, 0);
   for (const w of t.worlds) assert.ok(w.zombies.length >= 5, w.id + ' has zombies');
   // every shipped zombie id must exist in the game (list exported by the probe)
   const game = JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.meta.url), 'utf8'));

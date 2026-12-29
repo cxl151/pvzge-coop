@@ -38,10 +38,16 @@ test('chi hole spends one starting energy and plays once across retries, snapsho
   const game = fakeGame();
   const { lawn, packets, local, use, econ } = match(t, game, { placeChiHole() { casts++; return true; } });
   assert.equal(econ.energy, 1);
+  assert.equal(await use('black_hole'), 'locked');
+  lawn.econ.t = 20;
+  econ.energy = 1;
   assert.equal(await use('black_hole'), null);
   assert.equal(econ.energy, 0);
-  assert.equal(await use('black_hole', 1), null);
-  assert.equal(await use('black_hole'), 'energy');
+  assert.equal(econ.cooldownLeft('black_hole'), 20);
+  assert.equal(await use('black_hole', 2), null);
+  econ.energy = 1;
+  assert.equal(await use('black_hole'), 'cooldown');
+  econ.energy = 0;
   assert.equal(casts, 1);
   assert.equal(econ.energy, 0);
   assert.equal(local.length, 0);
@@ -333,6 +339,7 @@ test('four distinct rear cells get independent native weapons, synchronized even
     listTombs: type => live.filter(rack => rack.codename === type),
   };
   const { lawn, use, econ, packets } = match(t, fakeGame(), engine);
+  econ.t = 20;
   const rolls = [0, 0, .999, .999, 0, .25, 0, .5];
   lawn.items.random = () => rolls.shift();
   assert.equal(await use('weapon_rack'), null);
@@ -383,6 +390,7 @@ test('a pooled rack UUID reused on a different square replaces both loaded and p
 test('refuse a crowded lawn, roll back incomplete placements and refund unavailable native skills', async t => {
   const engine = { canPlaceWeaponRack: (lane, col) => !lane && col < 7, spawnWeaponRack: assert.fail };
   const { use, econ } = match(t, fakeGame(), engine);
+  econ.t = 20;
   assert.equal(await use('weapon_rack'), 'rack-space');
   assert.equal(econ.energy, 1);
   let spawned = 0, removed = 0;
@@ -409,6 +417,7 @@ test('rack asset failure or lost space during loading leaves all plants untouche
     spawnWeaponRack: assert.fail,
   };
   const { use, econ } = match(t, fakeGame(), engine);
+  econ.t = 20;
   assert.equal(await use('weapon_rack'), 'spawn-failed');
   assert.equal(await use('weapon_rack'), 'rack-space');
   assert.equal(econ.energy, 1);
@@ -622,4 +631,32 @@ test('plant bot moves, absorbs and keeps occupied cells in sync, and zombies tak
   assert.equal(racks().length, 3);
   assert.equal(bot.ctx.entities.list({ kind: 'zombie' })[0].codename, 'kongfu_torch');
   items.close();
+});
+
+test('weapon rack throws and black hole kills credit plantsKilled without refunding energy', async t => {
+  const bot = createBotLawn(world);
+  const { lawn, use, econ } = match(t, bot);
+  econ.t = 20;
+  const spawn = async (type, laneIndex, columnIndex) =>
+    (await bot.ctx.spawns.spawn({ kind: 'plant', type, at: { laneIndex, columnIndex } })).entities[0];
+  await spawn('sunflower', 0, 4);
+  await spawn('wallnut', 0, 5);
+  await spawn('sunflower', 0, 6);
+  const absorbed = await spawn('sunflower', 1, 8);
+  const victim = await spawn('sunflower', 2, 0);
+  lawn.items.random = () => 0;
+  assert.equal(await use('weapon_rack'), null);
+  assert.equal(econ.energy, 0);
+  assert.equal(econ.cooldownLeft('weapon_rack'), 20);
+  assert.equal(econ.stats.plantsKilled, 3);
+  econ.energy = 1;
+  assert.equal(await use('black_hole'), null);
+  assert.equal(econ.energy, 0);
+  assert.equal(econ.cooldownLeft('black_hole'), 20);
+  bot.step(CHI_START + .1);
+  assert.equal(absorbed.isAlive(), false);
+  assert.equal(econ.stats.plantsKilled, 4);
+  assert.equal(econ.energy, 0);
+  victim.damage(300, { team: 'zombie' });
+  assert.equal(econ.energy, 1, 'ordinary zombie kill still grants energy');
 });

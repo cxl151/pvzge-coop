@@ -67,13 +67,16 @@ test('four suns in one column keep at least one row between their centers while 
 
 test('a 2-energy cast grants 50 brains per unclicked sun once, on the unpaused referee clock', async t => {
   const { lawn, packets, cast, advance } = match(t);
-  assert.equal((await cast()).reason, 'energy');
-  assert.equal(lawn.referee.suns.drops.size, 0);
-  advance(30);
+  assert.equal((await cast()).reason, 'locked');
+  advance(29);
+  assert.equal((await cast()).reason, 'locked');
+  advance(1);
   const ack = await cast();
   assert.equal(ack.econ.energy, 0);
+  assert.equal(lawn.econ.cooldownLeft(card.id), 25);
   assert.equal((await cast({ seq: ack.seq })).ok, true);
   assert.equal(lawn.econ.stats.itemsUsed, 1);
+  assert.equal((await cast()).reason, 'cooldown');
   advance(2);
   assert.equal(lawn.decaySuns.size, 4);
   const active = packets.at(-1).sceneItems.decaySun;
@@ -100,6 +103,7 @@ test('a 2-energy cast grants 50 brains per unclicked sun once, on the unpaused r
 
 test('only a zombie click can consume a sun, every live layer in its cell takes 700 once and nothing splashes', async t => {
   const { lawn, game, cast, click, advance, visuals } = match(t);
+  lawn.econ.t = 30;
   lawn.econ.energy = 2;
   await cast();
   advance(1);
@@ -128,10 +132,13 @@ test('only a zombie click can consume a sun, every live layer in its cell takes 
   assert.equal(base.getHealth().current, 300);
   assert.equal(weak.isAlive(), false);
   assert.equal(lawn.econ.stats.plantsKilled, 1);
+  assert.equal(lawn.econ.energy, 0, 'decay sun kill must not refund energy');
   assert.equal(lawn.econ.stats.itemsUsed, 1);
   assert.equal(visuals.length, 1);
   assert.deepEqual([visuals[0].lane, visuals[0].col], [lane, col]);
   for (const handle of ignored) assert.equal(handle.getHealth().current, 300);
+  base.damage(300, { team: 'zombie' });
+  assert.equal(lawn.econ.energy, 1, 'surviving plant killed later still grants energy');
   advance(8);
   assert.equal((await click(other.id)).reason, 'sun-gone');
   assert.equal(lawn.econ.brains, before + 9 * 8 + 150);
@@ -148,6 +155,7 @@ function failNextPlantScan(game) {
 
 test('failed decay scan restores the same cell and deadline and pays all four landings once', async t => {
   const { lawn, game, cast, click, advance, packets } = match(t);
+  lawn.econ.t = 30;
   lawn.econ.energy = 2;
   await cast();
   advance(1);
@@ -168,6 +176,7 @@ test('failed decay scan restores the same cell and deadline and pays all four la
 
 test('a fresh click can detonate a restored sun, a replay of the failed click cannot restore it twice', async t => {
   const { lawn, game, cast, click, advance } = match(t);
+  lawn.econ.t = 30;
   lawn.econ.energy = 2;
   await cast();
   advance(1);
@@ -187,6 +196,7 @@ test('a fresh click can detonate a restored sun, a replay of the failed click ca
 
 test('a late failed scan credits the reserved sun once even if the lawn resends the result', async t => {
   const { lawn, game, cast, advance, packets } = match(t);
+  lawn.econ.t = 30;
   lawn.econ.energy = 2;
   await cast();
   advance(1);
@@ -211,6 +221,7 @@ test('a late failed scan credits the reserved sun once even if the lawn resends 
 
 test('an ambiguous failure after damage never restores a sun or grants a landing reward', async t => {
   const { lawn, game, cast, click, advance } = match(t);
+  lawn.econ.t = 30;
   lawn.econ.energy = 2;
   await cast();
   advance(1);
@@ -231,6 +242,7 @@ test('an ambiguous failure after damage never restores a sun or grants a landing
 for (const hook of ['onVisual', 'sendSnapshot']) {
   test(`decay damage stays committed if ${hook} fails after the hit`, async t => {
     const { lawn, game, cast, click, advance } = match(t);
+    lawn.econ.t = 30;
     lawn.econ.energy = 2;
     await cast();
     advance(1);
@@ -252,9 +264,11 @@ for (const hook of ['onVisual', 'sendSnapshot']) {
 
 test('overlapping casts and clicks in empty cells remain independent, including a pending click at match end', async t => {
   const { lawn, cast, click, advance } = match(t);
+  lawn.econ.t = 30;
   lawn.econ.energy = 4;
   await cast();
   advance(3);
+  lawn.econ.readyAt.clear();
   await cast();
   advance(1);
   const drops = [...lawn.decaySuns.values()];

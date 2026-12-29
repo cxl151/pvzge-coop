@@ -64,16 +64,19 @@ async function native(t, testMode = true) {
   return { ...match(t, game, engine, testMode), game, Shot, fire };
 }
 
-test('desert travel costs 2, rolls from column 9 to 2 in four lawn seconds and pushes once per lifetime', async t => {
+test('desert travel unlocks at 15s, costs 2, rolls to column 2 in four lawn seconds and has a 20s cooldown', async t => {
   const { lawn, cast, packets, game } = await native(t, false);
-  assert.equal(await cast(), 'energy');
+  assert.equal(await cast(1), 'locked');
+  for (let n = 0; n < 15; n++) game.tick(1);
+  assert.equal(await cast(2), 'energy');
   assert.equal(lawn.items.desert, undefined);
-  for (let n = 0; n < 30; n++) game.tick(1);
+  for (let n = 0; n < 15; n++) game.tick(1);
   const add = (lane, x) => game.ents.get(game.add('zombie', 'cowboy', lane, x).id);
   const first = add(0, 8), mid = add(1, 4.125), last = add(4, 1), outside = add(3, 0);
-  assert.equal(await cast(2), null);
-  assert.equal(await cast(2), null);
+  assert.equal(await cast(3), null);
+  assert.equal(await cast(3), null);
   assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.econ.cooldownLeft('desert_travel'), 20);
   assert.equal(lawn.econ.stats.itemsUsed, 1);
   const desert = lawn.items.desert;
   assert.deepEqual(desert.balls.map(b => [b.lane, b.x, b.hp]), [0, 1, 2, 3, 4].map(i => [i, 8, 700]));
@@ -211,6 +214,7 @@ test('overlapping casts absorb one shot at a time and baseline recreates the cur
 test('unsupported collision adapter refunds energy, bot lawn supports the skill and blocks peas', async t => {
   const game = fakeGame();
   const failed = match(t, game, {});
+  failed.lawn.econ.t = 15;
   failed.lawn.econ.onPlantKilled(100);
   assert.equal(await failed.cast(), 'unsupported');
   assert.equal(failed.lawn.econ.energy, 2);

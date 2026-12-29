@@ -16,7 +16,7 @@ import { ICEBLOCK_TYPE, mirrorFrostWind, mirrorIceBlock, mirrorSnowstorm, plantI
   snowstormPrefab, snowstormWave, startSnowstorm, supportsFrostWind } from './iceage.js';
 import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
-import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, watchRackCollisions,
+import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, isKongfuSkillKill, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
@@ -1123,7 +1123,7 @@ export function createEngine(ctx, log = () => {}) {
     prepareOctopus: () => prepareTombs([OCTOPUS_TYPE]),
     canBindOctopus: (lane, col) => canBindOctopus(findClass('Square')?.getLnC?.(lane, col)),
     spawnOctopus: (lane, col, replica) => spawnOctopus(findClass('Square')?.getLnC?.(lane, col), replica),
-    prepareWeaponRacks: prepareTombs, watchRackCollisions,
+    prepareWeaponRacks: prepareTombs, watchRackCollisions, isSkillPlantKill: isKongfuSkillKill,
     spawnWeaponRack: (lane, col, type, replica) => spawnWeaponRack(findClass('Square'), lane, col, type, replica),
     showRift: (lane, col) => showRift(cc, findClass('Square'), lane, col, log),
     async castSnowstorm(type, signal, announce) {

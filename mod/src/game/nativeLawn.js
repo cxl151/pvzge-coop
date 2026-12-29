@@ -78,6 +78,9 @@ export class NativeLawn {
     }
     const stopPlantDefeats = this.engine.watchPlantDefeats?.((id, effect, source, position, before, direction) => {
       if (!this.running) return;
+      if (effect === 'chiHole' || (effect === 'throwAway' && this.items.handlers.has('weaponRack'))) {
+        this.items.noEnergyKills.add(id);
+      }
       if (!this.known.has(id) && before?.codename) {
         this.publish({ k: M.SPAWNED, e: packEntity(this.describeHandle(null, 'plant', before)) });
       }
@@ -289,7 +292,8 @@ export class NativeLawn {
     if (isPotion(before.codename) || this.items.cannonImpact.has(before.id)) return;
     const sourceTeam = ev.source && (ev.source.team || (typeof ev.source.snapshot === 'function' ? ev.source.snapshot().team : null));
     if (sourceTeam && sourceTeam !== 'zombie') return;
-    this.reportPlantKill(before);
+    const noEnergy = this.items.noEnergyKills.delete(before.id) || this.engine.isSkillPlantKill?.(before.id) === true;
+    this.reportPlantKill(before, noEnergy ? 0 : undefined);
   }
 
   reportPlantKill({ id, codename }, cost = plantSunCost(this.ctx.plants, codename)) {

@@ -1660,6 +1660,7 @@ test('repeat fog purchases add rightmost columns without charging above the limi
     width += added;
     assert.equal(sent.at(-1).ok, true);
     assert.equal(a.econ.energy, 5 - width);
+    a.econ.t += 10;
     const snapshot = sent.at(-2);
     const rows = snapshot.sceneItems.fog;
     assert.equal(rows.length, 5 * width);
@@ -1702,6 +1703,7 @@ test('the CLI plant bot sends fog coverage but refuses zombies whose native abil
   assert.equal(lawn.ctx.entities.list({ kind: 'zombie' }).length, 0);
   assert.equal(authority.econ.brains, brains);
   await authority.onCommand({ seq: 3, id: 'fog', option: '1' });
+  authority.econ.t += 10;
   await authority.onCommand({ seq: 4, id: 'fog', option: '1' });
   assert.equal(sent.at(-1).ok, true);
   assert.equal(authority.econ.energy, energy - 2);

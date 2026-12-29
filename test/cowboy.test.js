@@ -43,6 +43,7 @@ test('gold rush unlocks at 40s, charges once and mirrors both waves without sele
   assert.equal(await cast(), null);
   assert.equal(await cast(3), null); // Same sequence after a lost acknowledgement.
   assert.equal(econ.energy, 0);
+  assert.equal(econ.cooldownLeft('gold_rush'), 45);
   const allRows = [0, 1, 2, 3, 4];
   assert.deepEqual(lanes(game, 'chicken_farmer'), allRows);
   assert.deepEqual(lanes(game, 'west_bull'), allRows);

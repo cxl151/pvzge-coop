@@ -60,6 +60,7 @@ test('rift pool covers all worlds, skips bosses and disabled types, and weights 
 
 test('one rift costs one, rolls only columns 5–9, pauses, summons on all five boundaries and replicates', async t => {
   const { game, peer, packets, lawn, replica, use, econ, scene } = modern(t);
+  econ.t = 20;
   econ.energy = 2;
   lawn.items.random = () => 0;
   assert.equal(await use('time_rift'), null);
@@ -92,6 +93,7 @@ test('one rift costs one, rolls only columns 5–9, pauses, summons on all five 
   await flush();
   assert.equal(peer.find('zombie').length, 9);
   assert.deepEqual(replica.modern, scene());
+  econ.t += 15;
   assert.equal(await use('time_rift'), null);
   assert.deepEqual(scene().rifts, [{ lane: 4, col: 8, left: 30 }]);
   lawn.stop();
@@ -102,6 +104,7 @@ test('one rift costs one, rolls only columns 5–9, pauses, summons on all five 
 
 test('four staggered rifts summon independently, refund the fifth and free one slot at a time', async t => {
   const { game, lawn, replica, use, econ, scene } = modern(t);
+  econ.t = 20;
   econ.energy = 5;
   lawn.items.random = () => 0;
   const bar = () => Hud.prototype.barHtml.call({
@@ -110,13 +113,19 @@ test('four staggered rifts summon independently, refund the fifth and free one s
   const counts = () => [4, 5, 6, 7].map(col => game.find('zombie').filter(z => z.col === col).length);
   assert.equal(await use('time_rift'), null);
   game.tick(2);
+  assert.equal(await use('time_rift'), 'cooldown');
+  econ.t += 14;
   assert.equal(await use('time_rift'), null);
   game.tick(2);
+  econ.t += 14;
   assert.equal(await use('time_rift'), null);
   lawn.sendSnapshot(true);
-  assert.doesNotMatch(bar(), /disabled/);
+  assert.match(bar(), /disabled/);
   game.tick(1);
+  econ.t += 14;
+  assert.doesNotMatch(bar(), /disabled/);
   assert.equal(await use('time_rift'), null);
+  econ.t += 15;
   assert.equal(await use('time_rift'), 'rift-limit');
   assert.equal(econ.energy, 1);
   assert.equal(econ.stats.itemsUsed, 4);
@@ -150,7 +159,8 @@ test('four staggered rifts summon independently, refund the fifth and free one s
 });
 
 test('a rift uses native spawn with the original type and retries an unsupported summon', async t => {
-  const { game, lawn, packets, use } = modern(t);
+  const { game, lawn, packets, use, econ } = modern(t);
+  econ.t = 20;
   lawn.items.random = () => 0;
   const attempts = [];
   lawn.engine.spawnZombieAt = async (type, lane, col, entrance) => {
@@ -167,6 +177,7 @@ test('a rift uses native spawn with the original type and retries an unsupported
 
 test('portals activate after both clicks, move living zombies both ways, and ignore plants and shots', async t => {
   const { game, peer, packets, lawn, replica, use, econ, scene } = modern(t);
+  econ.t = 15;
   assert.equal(await use('portal', 0, 9), 'outside-zone');
   for (let col = 0; col < 4; col++) assert.equal(await use('portal', 0, col), 'outside-zone');
   assert.equal(econ.energy, 1);
@@ -218,11 +229,13 @@ test('portals activate after both clicks, move living zombies both ways, and ign
   assert.deepEqual(scene().portals, []);
   lawn.sendSnapshot(true);
   assert.deepEqual(replica.modern.portals, []);
+  econ.t += 12;
   assert.equal(await use('portal', 2, 8), 'energy');
 });
 
 test('neither portal moves bosses, including those reported under a base codename', async t => {
-  const { game, use, lawn } = modern(t);
+  const { game, use, lawn, econ } = modern(t);
+  econ.t = 15;
   assert.equal(await use('portal', 0, 4), null);
   assert.equal(await use('portal', 4, 8), null);
   const boss = game.add('zombie', 'zombossmech_modern1', 0, 4);
@@ -254,6 +267,7 @@ test('invalid portal endpoints and groups are rejected by the lawn and replica',
 
 test('a pending third pair can be completed and a fourth pair costs nothing when refused', async t => {
   const { game, use, econ, lawn, replica } = modern(t);
+  econ.t = 15;
   econ.energy = 4;
   const bar = () => Hud.prototype.barHtml.call({
     world: lawn.world, state: { nativeCards: true }, match: { replica }, cards: () => [lawn.world.items[1]],
@@ -265,6 +279,7 @@ test('a pending third pair can be completed and a fourth pair costs nothing when
     assert.doesNotMatch(bar(), /disabled/);
     assert.equal(await use('portal', lane, 8), null);
     game.tick(1);
+    econ.t += 11;
   }
   lawn.sendSnapshot(true);
   assert.match(bar(), /disabled.*27 秒/s);

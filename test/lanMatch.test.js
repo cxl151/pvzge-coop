@@ -132,6 +132,12 @@ test('a discovered room falls back to reliable UDP when TCP is blocked, includin
 });
 
 test('pirate landing charges once and mirrors all 25 zombies across a reconnect', async t => {
+  let referee;
+  const startClock = Referee.prototype.startClock;
+  t.mock.method(Referee.prototype, 'startClock', function () {
+    referee = this;
+    return startClock.call(this);
+  });
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('pirate');
@@ -153,6 +159,8 @@ test('pirate landing charges once and mirrors all 25 zombies across a reconnect'
   host.game.interval(); // Fake lawn timers only run when advanced explicitly.
   await until(() => guest.match.state.econ.energy === 2, 'gunpowder from a normal kill');
   assert.equal((await guest.match.place(cannon)).reason, 'locked');
+  assert.equal((await guest.match.place(landing)).reason, 'locked');
+  referee.econ.t = 45;
   guest.match.useItem(landing);
   await until(() => {
     guest.game.tick(.2);
@@ -348,6 +356,12 @@ test('Future peers share the mech boost and remaining green suns across a reconn
 });
 
 test('Wild West peers keep tumbleweed health and contact history through a reconnect', async t => {
+  let referee;
+  const startClock = Referee.prototype.startClock;
+  t.mock.method(Referee.prototype, 'startClock', function () {
+    referee = this;
+    return startClock.call(this);
+  });
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   let shoot;
@@ -374,6 +388,7 @@ test('Wild West peers keep tumbleweed health and contact history through a recon
   const zombie = host.game.add('zombie', 'cowboy', 2, 8);
   host.game.interval();
   await until(() => guest.match.state.econ.energy === 2, 'West energy');
+  referee.econ.t = 15;
   const card = tables.world('cowboy').items.find(i => i.id === 'desert_travel');
   assert.ok((await guest.match.place(card, null, null)).ok);
   assert.equal(zombie.snapshot().position.x, 7.5 * 80);
@@ -569,6 +584,12 @@ test('Sky City relays the native lightning path and resumes in the one-second wi
 });
 
 test('Iceage peers retain plant ice, both snowstorm entrances and independent frost armor across reconnect', async t => {
+  let referee;
+  const startClock = Referee.prototype.startClock;
+  t.mock.method(Referee.prototype, 'startClock', function () {
+    referee = this;
+    return startClock.call(this);
+  });
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('iceage');
@@ -615,10 +636,11 @@ test('Iceage peers retain plant ice, both snowstorm entrances and independent fr
   const waitFor = (predicate, name) => until(() => { guest.game.tick(.1); return predicate(); }, name);
   await until(() => mirror.running && host.match.lawn.ready, 'Iceage begin');
   host.game.add('plant', 'wallnut', 4, 5);
+  referee.econ.t = 25;
   assert.ok((await guest.match.place(card)).ok);
   await waitFor(() => warnings === 1, 'warning');
   assert.equal(guest.match.state.econ.energy, 0);
-  assert.equal((await guest.match.place(card)).reason, 'energy');
+  assert.equal((await guest.match.place(card)).reason, 'cooldown');
   host.game.tick(3);
   const block = host.game.add('tomb', ICEBLOCK_TYPE, 4, 5, 600);
   spawn();
@@ -656,6 +678,12 @@ test('Iceage peers retain plant ice, both snowstorm entrances and independent fr
 });
 
 test('Lost City zombie host can place zombies in darkness and sees the same four drops as the guest', async t => {
+  let referee;
+  const startClock = Referee.prototype.startClock;
+  t.mock.method(Referee.prototype, 'startClock', function () {
+    referee = this;
+    return startClock.call(this);
+  });
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('lostcity');
@@ -678,10 +706,11 @@ test('Lost City zombie host can place zombies in darkness and sees the same four
   guest.game.setState({ running: true });
   await until(() => host.match.replica.running && guest.match.lawn.ready, 'Lost City begin');
   const { items: [card, airdrop], zombies: [zombie] } = tables.world('lostcity');
-  assert.equal((await host.match.place(card)).reason, 'energy');
+  assert.equal((await host.match.place(card)).reason, 'locked');
   guest.game.kill(guest.game.add('plant', 'wallnut', 2, 1).id);
   guest.game.interval();
   await until(() => host.match.state.econ.energy === 2, 'energy from a kill');
+  referee.econ.t = 25;
   host.match.useItem(card);
   await until(() => host.match.state.econ.energy === 0, 'storm paid');
   assert.equal(guest.match.lawn.items.nightStorm.frame.flash, 0);

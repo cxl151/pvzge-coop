@@ -191,6 +191,7 @@ export class SceneItems {
     this.storms = new Map();
     this.recentVisuals = new Map();
     this.cannonImpact = new Set();
+    this.noEnergyKills = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
     if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
     if (this.handlers.has('rainforestDrop')) this.airdrop = new RainforestDrop(this);
@@ -261,6 +262,7 @@ export class SceneItems {
     this.storms.clear();
     this.recentVisuals.clear();
     this.cannonImpact.clear();
+    this.noEnergyKills.clear();
   }
 
   tick() {
@@ -325,6 +327,7 @@ export class SceneItems {
       return { ok: false, reason: 'unsupported', sunUnspent: true };
     }
     const seen = new Set();
+    const hit = [];
     for (const plant of targets) {
       try {
         if (seen.has(plant.id) || plant.signal?.aborted || !plant.isAlive()) continue;
@@ -332,8 +335,21 @@ export class SceneItems {
         if (snap.laneIndex !== lane || snap.columnIndex !== col || isPotion(snap.codename) ||
             snap.team === 'zombie' || snap.team === 'neutral') continue;
         seen.add(plant.id);
-        if (!this.engine.damagePlantLayer?.(plant.id, lane, col, DECAY_DAMAGE)) plant.damage(DECAY_DAMAGE);
+        hit.push(plant);
       } catch (e) { this.log(`decay sun ${plant.id}: ${e.message}`); }
+    }
+    // Mark all target layers before damage so synchronous watchDeath callbacks withhold energy.
+    for (const plant of hit) this.noEnergyKills.add(plant.id);
+    for (const plant of hit) {
+      try {
+        if (!plant.signal?.aborted && plant.isAlive() && !this.engine.damagePlantLayer?.(plant.id, lane, col, DECAY_DAMAGE)) {
+          plant.damage(DECAY_DAMAGE);
+        }
+      } catch (e) { this.log(`decay sun ${plant.id}: ${e.message}`); }
+    }
+    for (const plant of hit) {
+      try { if (!plant.signal?.aborted && plant.isAlive()) this.noEnergyKills.delete(plant.id); }
+      catch {}
     }
     try { this.visual({ handler: 'decaySun', id, lane, col }); }
     catch (e) { this.log('decay sun visual: ' + e.message); }
@@ -693,6 +709,7 @@ export class SceneItems {
 
     const cells = [], eliminated = [];
     this.cannonImpact.clear();
+    this.noEnergyKills.clear();
     let reason = 'no-target';
     for (const { cell, plants } of shots) {
       // Check every lifetime before the first elimination can remove a dependent plant.

@@ -74,11 +74,14 @@ test('wind costs two, affects deck fliers and pot stacks, pauses, stops speed at
   const list = [ground, flying, pot, top];
   const z = new Zombie(), speed = z.walkPixelPerSecond;
   const { game, cast, lawn, packets } = match(t, windEngine(list));
+  assert.equal(await cast(wind.id), 'locked');
+  for (let i = 0; i < 15; i++) game.tick(1);
   assert.equal(await cast(wind.id), 'energy');
   assert.equal(z.walkPixelPerSecond(), 100);
-  for (let i = 0; i < 30; i++) game.tick(1);
+  for (let i = 0; i < 15; i++) game.tick(1);
   assert.equal(await cast(wind.id), null);
   assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.econ.cooldownLeft(wind.id), 20);
   const scene = packets.findLast(p => p.k === M.SNAP).sceneItems;
   assert.deepEqual(scene.turbulence, { age: 0, cells: [[3, 0], [0, 7]] });
   assert.equal(z.walkPixelPerSecond(.5), 65);
@@ -127,10 +130,13 @@ test('wind costs two, affects deck fliers and pot stacks, pauses, stops speed at
 test('recast refreshes without stacking, recycling and closing undo all hooks', async t => {
   const plant = new Plant(0, 5, { flyingPlant: true });
   const { game, lawn, cast } = match(t, windEngine([plant]));
+  lawn.econ.t = 15;
   lawn.econ.energy = 5;
   await cast(wind.id);
   game.tick(2);
-  await cast(wind.id);
+  assert.equal(await cast(wind.id), 'cooldown');
+  lawn.econ.t += 19;
+  assert.equal(await cast(wind.id), null);
   game.tick(1.5);
   assert.equal(new Zombie().walkPixelPerSecond(), 130);
   plant.characterOnDisable();
@@ -151,6 +157,7 @@ test('wind rolls back earlier plants and zombie movement if a native controller 
   const flyer = new Plant(0, 4, { flyingPlant: true });
   const broken = new Plant(1, 5, { flyingPlant: true, anmControl: { fixTimeScale() { throw new Error('disposed'); } } });
   const { lawn, cast } = match(t, windEngine([flyer, broken]));
+  lawn.econ.t = 15;
   lawn.econ.energy = 2;
   assert.equal(await cast(wind.id), 'unsupported');
   assert.equal(lawn.econ.energy, 2);
@@ -343,13 +350,16 @@ test('native thunder picks its own chain once, refunds empty casts and mirrors p
   const { lawn, cast, local, packets } = match(t, {
     castThunder: (...args) => castThunder(controller, ...args), skyCharges: () => skyCharges(square),
   });
+  assert.equal(await cast(thunder.id), 'locked');
+  lawn.econ.t = 15;
   assert.equal(await cast(thunder.id), 'no-target');
   assert.equal(lawn.econ.energy, 1);
   plants.push({ plantInLnC: cells[0] });
   assert.equal(await cast(thunder.id), null);
-  assert.equal(await cast(thunder.id, 2), null);
+  assert.equal(await cast(thunder.id, 3), null);
   assert.equal(calls, 1);
   assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.econ.cooldownLeft(thunder.id), 12);
   assert.equal(LnC.prototype.addSkyCharge, original);
   assert.equal(local.length, 0);
   const [event] = packets.filter(p => p.k === M.ITEM);

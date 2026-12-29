@@ -161,21 +161,31 @@ export function absorbChiPlant(square, plant, position) {
     if (!Number.isFinite(center?.x) || !Number.isFinite(center.y)) return false;
     position = { x: center.x + .45 * square.SquareWidth, y: center.y };
   }
-  plant.absorbedByChiHole(position, CHI_STEP);
+  const id = plant.uuid;
+  if (id) activeSkillKills.add(id);
+  try { plant.absorbedByChiHole(position, CHI_STEP); }
+  finally { if (id) activeSkillKills.delete(id); }
   return !plant.isAlive();
 }
 
 // Scope the defeat notification to rack placement and rack collisions.
 const rackThrows = new WeakSet();
+const activeSkillKills = new Set();
 export const isRackThrow = plant => rackThrows.has(plant);
+export const isKongfuSkillKill = id => activeSkillKills.has(id);
 
 function throwFromRack(plants, direction) {
   if (plants.some(p => typeof p.throwAway !== 'function' || typeof p.isAlive !== 'function')) return false;
   for (const plant of plants) {
     if (!plant.isAlive()) continue;
     rackThrows.add(plant);
+    const id = plant.uuid;
+    if (id) activeSkillKills.add(id);
     try { plant.throwAway(direction < 0); }
-    finally { rackThrows.delete(plant); }
+    finally {
+      rackThrows.delete(plant);
+      if (id) activeSkillKills.delete(id);
+    }
   }
   return true;
 }

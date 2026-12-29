@@ -86,13 +86,16 @@ test('music party charges 2 once, uses one wave timeout, locks all options and r
   boss.health = 800;
   hypno.hypnotized = true;
   units.push(z, boss, hypno);
+  assert.equal(await cast('jam_punk'), 'locked');
+  for (let i = 0; i < 20; i++) game.tick(1);
   assert.equal(await cast('jam_punk'), 'energy');
   lawn.econ.energy = 5;
   assert.equal(await cast('jam_clear'), 'bad-option');
   assert.equal(await cast('jam_punk'), null);
-  assert.equal(await cast('jam_punk', 3), null);
-  assert.equal(await cast('jam_metal'), 'party-active');
+  assert.equal(await cast('jam_punk', 4), null);
+  assert.equal(await cast('jam_metal'), 'cooldown');
   assert.equal(lawn.econ.energy, 3);
+  assert.equal(lawn.econ.cooldownLeft(card.id), 40);
   assert.equal(lawn.econ.stats.itemsUsed, 1);
   assert.deepEqual(packets.findLast(p => p.k === M.SNAP).sceneItems.musicParty,
     { jam: 'jam_punk', playing: 'jam_punk', left: 27.5 });
@@ -107,17 +110,25 @@ test('music party charges 2 once, uses one wave timeout, locks all options and r
   boss.health -= 150;
   late.hypnotized = true;
   game.tick(24);
+  lawn.econ.t += 23;
   assert.equal(late.health, 1000);
   assert.deepEqual(late.defaultDetectPlant(1), [1, 100]);
   lawn.pause.setPeer(true);
+  lawn.referee.setPause('zombie', true);
   game.tick(12);
   assert.equal(lawn.items.snapshot().musicParty.left, 3);
+  lawn.referee.setPause('zombie', false);
   lawn.pause.setPeer(false);
   game.tick(3);
+  lawn.econ.t += 2;
   assert.deepEqual(events, [0, 6]);
   assert.equal(lawn.items.snapshot().musicParty, undefined);
   assert.deepEqual([z.health, z.armors[0].health, boss.health], [100, 60, 700]);
   assert.equal(boss.hitPointHealths, stages);
+  assert.equal(await cast('jam_pop'), 'cooldown');
+  assert.ok(Math.abs(lawn.econ.cooldownLeft(card.id) - 12.5) < 1e-6);
+  for (let i = 0; i < 12; i++) game.tick(1);
+  game.tick(.5);
   assert.equal(await cast('jam_pop'), null);
 });
 
@@ -279,6 +290,7 @@ test('unavailable stage rolls back native hooks and refunds energy', async t => 
   const { cast, lawn, FrontYard, Zombie } = setup(t);
   const before = Zombie.prototype.defaultDetectPlant;
   FrontYard.setJamEffect = () => { throw new Error('stage unavailable'); };
+  lawn.econ.t = 20;
   lawn.econ.energy = 2;
   assert.equal(await cast('jam_rap'), 'unsupported');
   assert.equal(lawn.econ.energy, 2);
@@ -305,6 +317,7 @@ test('replica resumes native music and disabled card from snapshots, rejects inv
   replica.onMessage({ ...frame, frame: 3, sceneItems: { musicParty: { jam: 'jam_clear', left: 5 } } });
   assert.equal(replica.party, null);
   assert.doesNotMatch(hud.barHtml({ testMode: true }), / disabled/);
+  assert.match(hud.barHtml({ t: 48, energy: 2, cd: { music_party: 12 } }), / disabled[^>]*>[^]*?12 秒/);
   replica.onMessage({ ...frame, frame: 4 });
   replica.stop();
   assert.deepEqual(events, [4, 6, 4, 6]);

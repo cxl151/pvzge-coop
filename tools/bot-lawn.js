@@ -152,10 +152,10 @@ export function createBotLawn(world) {
     entities.delete(e.id);
     if (e.kind === 'plant') (e.type === 'lilypad' ? pads : plants).delete(key(e.lane, e.col));
     if (e.kind === 'tomb') (RACK_TYPES.includes(e.type) ? racks : bindings).delete(key(e.lane, e.col));
-    for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     if (effect && e.kind === 'plant') {
       for (const fn of plantDefeats) fn(e.id, effect, source?.id, source && [source.lane, source.x], undefined, direction);
     }
+    for (const fn of deathWatches) fn({ before, target: handle(e), source: source?.kind ? { team: source.kind } : source });
     for (const w of watches) {
       if (w.kind === e.kind) w.fn({ type: 'removed', handle: handle(e), previous: before });
     }

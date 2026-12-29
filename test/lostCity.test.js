@@ -136,10 +136,10 @@ test('Lost City shows both skills with their own transparent icons and energy co
     state: { world: world.id, side: 'zombie', nativeCards: true, loadout: { items: [card.id, airdrop.id], zombies: [] } },
   } });
   const bar = hud.barHtml({ energy: 2, t: 0 });
-  assert.match(bar, /电闪雷鸣 · 消耗 2 点能量/);
+  assert.match(bar, /电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒/);
   assert.match(bar, /第 2 秒和第 4 秒各有一次闪光从屏幕中心向四周扩散，半秒后重新变黑/);
   assert.match(bar, /⚡2/);
-  assert.match(bar, /雨林空降 · 消耗 1 点能量/);
+  assert.match(bar, /雨林空降 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒/);
   assert.match(bar, /⚡1/);
   const plane = fs.readFileSync(new URL('../mod/' + airdrop.texture, import.meta.url));
   assert.equal(plane[25], 6);
@@ -149,16 +149,19 @@ test('one energy sends an expedition to four distinct interior cells, even on a 
   const { game, packets, lawn, cast } = match(t, {});
   for (let row = 0; row < 5; row++) for (let col = 0; col < 9; col++) game.add('plant', 'wallnut', row, col);
   const brains = lawn.econ.brains;
-  assert.equal(await cast(1, airdrop), null);
+  assert.equal(await cast(1, airdrop), 'locked');
+  lawn.econ.t = 25;
+  assert.equal(await cast(2, airdrop), null);
   const [flight] = lawn.items.airdrop.flights;
   const cells = flight.drops.map(d => [d.lane, d.col]);
   assert.equal(new Set(cells.map(String)).size, 4);
   assert.ok(cells.every(([lane, col]) => lane >= 0 && lane < 5 && col >= 2 && col <= 5));
   assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.econ.cooldownLeft(airdrop.id), 20);
   assert.equal(lawn.econ.brains, brains);
   assert.deepEqual(packets.findLast(p => p.k === M.SNAP).sceneItems.rainforestDrop, [{ age: 0, cells }]);
-  assert.equal(await cast(1, airdrop), null);
-  assert.equal(await cast(2, airdrop), 'energy');
+  assert.equal(await cast(2, airdrop), null);
+  assert.equal(await cast(3, airdrop), 'cooldown');
   assert.equal(lawn.items.airdrop.flights.length, 1);
   game.tick(1.5);
   assert.equal(game.find('zombie').length, 0);
@@ -186,9 +189,11 @@ test('multiple flights share the storm clock and cancel any remaining drops on e
   const { lawn, cast, game } = match(t, {
     spawnZombieAt(type, lane, col) { spawned.push([type, lane, col]); return null; },
   });
+  lawn.econ.t = 25;
   lawn.econ.energy = 5;
   await cast(1);
   await cast(2, airdrop);
+  lawn.econ.t += 20;
   await cast(3, airdrop);
   assert.equal(lawn.items.airdrop.flights.length, 2);
   assert.equal(lawn.econ.energy, 1);
@@ -199,6 +204,7 @@ test('multiple flights share the storm clock and cancel any remaining drops on e
   game.tick(3);
   assert.equal(lawn.items.nightStorm.frame.flash, 0);
   assert.equal(spawned.length, 8);
+  lawn.econ.t += 20;
   await cast(4, airdrop);
   lawn.stop();
   game.tick(5);
@@ -209,6 +215,7 @@ test('multiple flights share the storm clock and cancel any remaining drops on e
 test('failed capability check refunds the energy and a fresh command can retry', async t => {
   const engine = { supportsZombie: () => false };
   const { cast, lawn } = match(t, engine);
+  lawn.econ.t = 25;
   assert.equal(await cast(1, airdrop), 'unsupported');
   assert.equal(lawn.econ.energy, 1);
   assert.equal(lawn.items.airdrop.flights.length, 0);
@@ -219,6 +226,7 @@ test('failed capability check refunds the energy and a fresh command can retry',
 test('full-screen darkness removes an active plane and all its landing markers from the plant HUD', async t => {
   const engine = { gridRects: () => assert.fail('no visible flight') };
   const { lawn, game, cast } = match(t, engine);
+  lawn.econ.t = 25;
   lawn.econ.energy = 3;
   await cast(1, airdrop);
   game.tick(1.2);
@@ -315,15 +323,18 @@ test('the plant lawn alone goes dark, freezes on pause and reconnect, and plays 
     blackoutLawn() { assert.fail('no pause projection during play'); },
     playThunderSound() { sounds.push(lawn.time); },
   });
-  assert.equal(await cast(1), 'energy');
+  assert.equal(await cast(1), 'locked');
+  for (let i = 0; i < 20; i++) game.tick(1);
+  assert.equal(await cast(2), 'energy');
   assert.ok(!lawn.items.nightStorm);
-  for (let i = 0; i < 30; i++) game.tick(1);
-  assert.equal(await cast(2), null); // An empty lawn is a valid target.
+  for (let i = 0; i < 10; i++) game.tick(1);
+  assert.equal(await cast(3), null); // An empty lawn is a valid target.
   assert.equal(lawn.items.nightStorm.frame.flash, 0);
   assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.econ.cooldownLeft(card.id), 20);
   const plant = game.add('plant', 'wallnut', 2, 3);
   game.tick(.5);
-  await cast(2);
+  await cast(3);
   assert.equal(lawn.econ.stats.itemsUsed, 1);
   lawn.onMessage({ k: M.PAUSE, paused: true });
   game.tick(3);
@@ -366,6 +377,7 @@ test('whole-screen night leaves the pause menu usable and resumes without exposi
     overlay: { layers: { board: {}, effects: stage } }, engine,
     match: { state: { phase: 'running', world: world.id, side: 'plant' }, lawn },
   });
+  lawn.econ.t = 20;
   lawn.econ.energy = 2;
   await cast(1);
   hud.tickBoard();
@@ -468,6 +480,7 @@ test('the upper camera draws the 45-cell blackout after characters and before th
 test('paused native blackout follows projection changes and falls back immediately when hideUI disables it', async t => {
   const { engine, ui, mask, children } = await directLawn();
   const { lawn, cast } = match(t, { blackoutLawn: engine.blackoutLawn });
+  lawn.econ.t = 20;
   lawn.econ.energy = 2;
   await cast(1);
   const storm = lawn.items.nightStorm;
@@ -503,6 +516,7 @@ test('recasting and leaving a dark lawn restore both camera tints and preserve e
   const { engine, ground, characters } = await renderTargets();
   const originals = [ground.color, characters.color];
   const { game, lawn, cast } = match(t, { blackoutLawn: engine.blackoutLawn });
+  lawn.econ.t = 20;
   lawn.econ.energy = 4;
   await cast(1);
   assert.equal(lawn.items.nightStorm.hidePausedLawn(engine), true);
@@ -513,6 +527,8 @@ test('recasting and leaving a dark lawn restore both camera tints and preserve e
   assert.deepEqual([ground.color, characters.color], originals);
   assert.equal(lawn.items.nightStorm.frame.flash, 1);
   assert.equal(lawn.items.nightStorm.hidePausedLawn(engine), true);
+  lawn.econ.t += 20;
+  game.tick(17.6);
   await cast(2);
   assert.deepEqual([ground.color, characters.color], originals);
   assert.equal(lawn.econ.energy, 0);

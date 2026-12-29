@@ -35,26 +35,31 @@ test('generic summon waves keep the default entrance even for swashbucklers', as
   assert.deepEqual(calls, Array.from({ length: 5 }, (_, lane) => ['swashbuckler', lane, 8, 'appear']));
 });
 
-test('pirate landing charges two at time zero, spawns five per lane and can be repeated immediately', async t => {
+test('pirate landing unlocks at 45s, charges two, spawns five per lane and enforces a 35s cooldown', async t => {
   const knownTypes = new Set(JSON.parse(fs.readFileSync(new URL('../docs/game-ids.json', import.meta.url), 'utf8')).zombies);
   const game = fakeGame({ knownTypes });
   const { cast, packets, econ } = landing(t, game);
-  assert.equal(await cast(1), 'energy');
+  assert.equal(await cast(1), 'locked');
+  econ.t = 45;
+  assert.equal(await cast(2), 'energy');
   assert.equal(game.spawned.length, 0);
   econ.addEnergy(3);
-  assert.equal(await cast(2), null);
-  assert.equal(await cast(2), null); // Retransmission of the same command.
+  assert.equal(await cast(3), null);
+  assert.equal(await cast(3), null); // Retransmission of the same command.
   assert.equal(econ.energy, 2);
-  assert.equal(econ.cooldownLeft('pirate_landing'), 0);
+  assert.equal(econ.cooldownLeft('pirate_landing'), 35);
   assert.equal(game.spawned.length, 25);
   const zombies = game.find('zombie');
   assert.ok(zombies.every(z => z.col === (z.codename === 'swashbuckler' ? 4 : 8)));
   for (let lane = 0; lane < 5; lane++) {
     assert.deepEqual(zombies.filter(z => z.lane === lane).map(z => z.codename).sort(), row);
   }
-  assert.equal(await cast(3), null);
-  assert.equal(econ.energy, 0);
-  assert.equal(await cast(4), 'energy');
+  assert.equal(await cast(4), 'cooldown');
+  for (let i = 0; i < 34; i++) game.tick(1);
+  assert.equal(await cast(5), 'cooldown');
+  game.tick(1);
+  assert.equal(await cast(6), null);
+  assert.equal(econ.energy, 1);
   assert.equal(econ.stats.itemsUsed, 2);
   assert.equal(econ.stats.brainsSpent, 0);
   assert.equal(econ.stats.zombiesPlaced, 0);
@@ -96,6 +101,7 @@ test('only the ten landing swashbucklers enter from the lane and publish native 
   const engine = createEngine({ unsafe: { engine: { getCc: () => cc } } });
   await engine.init();
   const { cast, packets, econ } = landing(t, game, engine);
+  econ.t = 45;
   econ.addEnergy(1);
   assert.equal(await cast(1), null);
   assert.equal(calls.length, 25);
@@ -124,6 +130,7 @@ test('a failed landing refunds the cast and a refused type does not block the re
   const game = fakeGame();
   const engine = { spawnZombieAt: async () => [] };
   const { cast, econ } = landing(t, game, engine);
+  econ.t = 45;
   econ.addEnergy(1);
   assert.equal(await cast(1), 'spawn-failed');
   assert.equal(econ.energy, 2);
@@ -142,6 +149,7 @@ test('the plant bot supports the landing without enabling unsupported individual
   const game = createBotLawn(world);
   const { cast, packets, econ } = landing(t, game);
   assert.equal(game.engine.supportsZombie('swashbuckler'), false);
+  econ.t = 45;
   econ.addEnergy(1);
   assert.equal(await cast(1), null);
   const types = packets.filter(p => p.k === M.SPAWNED && p.e[1] === 'zombie').map(p => p.e[2]);

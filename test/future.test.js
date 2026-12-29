@@ -103,9 +103,11 @@ test('two energy buys five playing seconds for current and later machines, exclu
   const units = [mech, imp, walker, shield];
   const { lawn, game, cast, packets } = match(t, units);
   const speed = mech.shouldSpeedScale, damage = mech.damageScale;
+  assert.equal(await cast(), 'locked');
+  for (let i = 0; i < 20; i++) game.tick(1);
   assert.equal(await cast(), 'energy');
   assert.equal(mech.shouldSpeedScale, speed);
-  for (let i = 0; i < 30; i++) game.tick(1);
+  for (let i = 0; i < 10; i++) game.tick(1);
   mech.empStun(10);
   imp.empStun(6);
   assert.equal(await cast(), null);
@@ -160,6 +162,7 @@ test('recasts add five seconds without compounding stats, moving boss stage boun
   boss.health = 800;
   const original = boss.empStun;
   const { lawn, game, cast } = match(t, [boss, stage, charge]);
+  lawn.econ.t = 20;
   lawn.econ.energy = 5;
   boss.empStun();
   stage.stunAction(7);
@@ -227,6 +230,7 @@ test('health and armor retain the damaged fraction on extension, death, pooling 
   const { lawn, game, cast } = match(t, [mech, imp]);
   const hud = Object.assign(Object.create(Hud.prototype), { tables, match: { lawn,
     state: { world: 'future', phase: 'running', side: 'plant' } } });
+  lawn.econ.t = 20;
   lawn.econ.energy = 5;
   await cast();
   assert.match(hud.hudHtml(), /智械危机 · 5 秒/);
@@ -269,6 +273,7 @@ test('laser delay, smash and push scale independently of shared props and restor
   const garg = new FutureGargantuarZombie(), football = new FutureMechFootballZombie();
   const own = football._objdataOwn, shared = football.objdata, smash = garg._smash;
   const { lawn, cast } = match(t, [garg, football]);
+  lawn.econ.t = 20;
   lawn.econ.energy = 2;
   assert.equal(await cast(), null);
   assert.deepEqual(garg.specialMechUpdate(.5, 1), [750, 1.5]);
@@ -288,6 +293,7 @@ test('laser delay, smash and push scale independently of shared props and restor
 test('an unsupported native attack rolls back partial hooks and the referee refunds the cast', async t => {
   const imp = new FutureImpZombie(), emp = imp.empStun;
   const { lawn, cast } = match(t, [imp], { FutureMechFootballZombie: null });
+  lawn.econ.t = 20;
   lawn.econ.energy = 2;
   assert.equal(await cast(), 'unsupported');
   assert.equal(lawn.econ.energy, 2);
