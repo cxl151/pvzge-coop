@@ -43,7 +43,8 @@ export async function spawnSunIdol(cc, square, lane, col, absorb, signal, log = 
     if (remove) tomb.die(false);
   }
   try {
-    opacity = tomb.node.getComponent(cc.UIOpacity) ?? tomb.node.addComponent(cc.UIOpacity);
+    opacity = tomb.node.getComponent(cc.UIOpacity) ?? tomb.node.addComponent('cc.UIOpacity');
+    if (!opacity || opacity.isValid === false) { close(); return; }
     previous = opacity.opacity;
     undo = patchMethods(patch => {
       // Restore before the pool can lend this component to another grid item.

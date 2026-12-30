@@ -16,7 +16,8 @@ const nuts = new Set(['wallnut', 'tallnut', 'primalwallnut', 'holonut', 'mirrorn
 // act as bait. Removing a support can kill its occupants synchronously.
 function bite(items, lane, col) {
   const { ctx, engine } = items;
-  let nut, plant, pad;
+  const plants = [];
+  let nut, pad;
   for (const h of ctx.entities.list({ kind: 'plant', alive: true })) {
     if (h.signal?.aborted) continue;
     try {
@@ -28,24 +29,26 @@ function bite(items, lane, col) {
       if (unit?.flyingPlant || tags.includes('fly') || type === 'skyshooter') continue;
       if (nuts.has(type)) nut ??= h;
       else if (type === 'lilypad' || tags.includes('lilypad') || (unit && unit.plantInLnC?.lilypad === unit)) pad ??= h;
-      else plant ??= h;
+      else plants.push(h);
     } catch (e) { items.log('shark target: ' + e.message); }
   }
   if (nut) {
     items.damagePlantLayers([nut], lane, col, 0, SHARK_DAMAGE);
     return true;
   }
-  if (!plant && !pad) return false;
-  const victims = [plant, pad].filter(Boolean);
-  for (const h of victims) items.noEnergyKills.add(h.id);
-  for (const h of victims) {
+  // Mark the entire stack before the first removal, then take the support last.
+  if (pad) plants.push(pad);
+  if (!plants.length) return false;
+  for (const h of plants) items.noEnergyKills.add(h.id);
+  for (const h of plants) {
     try {
       if (!h.signal?.aborted && h.isAlive()) h.eliminate();
-      if (!h.signal?.aborted && h.isAlive()) items.noEnergyKills.delete(h.id);
-    } catch (e) {
-      items.noEnergyKills.delete(h.id);
-      items.log('shark bite: ' + e.message);
-    }
+    } catch (e) { items.log('shark bite: ' + e.message); }
+  }
+  // A failed direct removal can still be followed by a death when the pad goes.
+  for (const h of plants) {
+    try { if (!h.signal?.aborted && h.isAlive()) items.noEnergyKills.delete(h.id); }
+    catch { items.noEnergyKills.delete(h.id); }
   }
   return true;
 }

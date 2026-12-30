@@ -6,6 +6,7 @@ import { cartX, readMinecarts } from '../mod/src/game/minecart.js';
 import { boardMinecart, spawnMinecart } from '../mod/src/game/nativeMinecart.js';
 import { Replica } from '../mod/src/game/replica.js';
 import { CartCues } from '../mod/src/ui/minecartOverlay.js';
+import { Hud } from '../mod/src/ui/hud.js';
 import { M } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
 import { fakeGame } from './fakeGame.js';
@@ -246,12 +247,14 @@ test('native target, passenger invulnerability and pooled component methods rest
     playDie() { this.dead = true; this.characterOnDisable(); }
     dealDamage(amount) { this.health -= amount; }
   }
-  const z = new Zombie();
+  let z = new Zombie();
   const square = { SquareWidth: 80, SquareHeight: 100, getSquareWorldPosition: () => ({ x: 56 }),
     getLnC: () => ({ isInLawn: () => true, SpawnZombieByZombieType: () => [z] }) };
   globalThis.System = { get: () => ({ LnCSpawnZombieStyleEnum: { appear: 0 },
     Rectangle: { createRectangleCenter: (pos, w, h) => ({ pos, w, h }) } }) };
-  const cart = await spawnMinecart({ UIOpacity: class {} }, square, 2, new AbortController().signal);
+  const cc = { UIOpacity: class {} };
+  const spawn = () => spawnMinecart(cc, square, 2, new AbortController().signal);
+  const cart = await spawn();
   assert.equal(cart.walkSpeed, .3);
   cart.move(6);
   assert.equal(z.rec.pos.x, 536);
@@ -264,6 +267,21 @@ test('native target, passenger invulnerability and pooled component methods rest
   assert.ok(z.disabled);
   assert.equal(opacity.opacity, 210);
   assert.equal(z.dealDamage, Zombie.prototype.dealDamage);
+
+  for (const added of [{ opacity: 255 }, null]) {
+    z = new Zombie();
+    z.node.getComponent = type => { assert.equal(type, cc.UIOpacity); return null; };
+    z.node.addComponent = name => { assert.equal(name, 'cc.UIOpacity'); return added; };
+    const body = await spawn();
+    if (added) {
+      assert.equal(added.opacity, 0);
+      body.close();
+      assert.equal(added.opacity, 255);
+    } else assert.equal(body, undefined);
+    assert.ok(z.dead && z.disabled);
+    assert.equal(z.dealDamage, Zombie.prototype.dealDamage);
+  }
+
   const rider = new Zombie();
   listeners.add(rider.animationListener);
   const ride = boardMinecart(square, rider, 2);
@@ -300,4 +318,43 @@ test('cue playback skips stale baselines and does not shake twice for the same i
   cues.sync([{ ...frame[0], id: 2 }], 2.7, null, false, canvas);
   assert.equal(count, 1);
   cues.close();
+});
+
+test('a reused HUD releases cart audio and shake on exit and plays cart 1 again next match', () => {
+  let shakes = 0, cancelled = 0, closed = 0;
+  const canvas = { animate() { shakes++; return { cancel() { cancelled++; } }; } };
+  const match = { state: { phase: 'running', world: 'cowboy', side: 'plant' } };
+  const hud = Object.assign(Object.create(Hud.prototype), {
+    match, engine: { canvas: () => canvas }, rects: () => null,
+    overlay: { layers: { board: {}, hud: {}, hudCards: { querySelectorAll: () => [] }, itemMenu: {} } },
+  });
+  for (let round = 1; round <= 2; round++) {
+    match.state.phase = 'running';
+    const cart = { id: 1, start: 0 };
+    match.lawn = { time: 0, items: { minecart: { carts: [cart] } } };
+    hud.tickBoard();
+    const cues = hud.cartCues;
+    assert.ok(cues.seen.has('whistle1'));
+    Object.assign(cart, { finish: 'impact', ended: 2 });
+    match.lawn.time = 2;
+    hud.tickBoard();
+    // A reconnect can briefly clear the carts and then replay the same snapshot.
+    match.lawn.items.minecart.carts = [];
+    hud.tickBoard();
+    match.lawn.items.minecart.carts = [cart];
+    hud.tickBoard();
+    assert.equal(shakes, round);
+    assert.equal(hud.cartCues, cues);
+    cues.audio = { async close() { closed++; } };
+    match.lawn = null;
+    match.state.phase = 'ended';
+    if (round === 1) hud.update();
+    else hud.tickBoard();
+    assert.equal(hud.cartCues, null);
+    hud.tickBoard();
+    assert.equal(hud.cartCues, null);
+    assert.equal(cues.seen.size, 0);
+    assert.equal(closed, round);
+    assert.equal(cancelled, round);
+  }
 });

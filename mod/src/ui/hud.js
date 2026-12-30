@@ -155,6 +155,8 @@ export class Hud {
   }
 
   update() {
+    // A match can end while animation frames are suspended in the background.
+    if (this.state?.phase !== 'running' && this.cartCues) this.clearMinecarts();
     this.lastCrisisSeconds = this.crisisSeconds;
     this.lastPartySeconds = this.partySeconds;
     const { hud, hudCards, itemMenu, board } = this.overlay.layers;
@@ -328,6 +330,13 @@ export class Hud {
     return { min, max, rowOnly: card.kind === 'item' && card.target === 'lane' };
   }
 
+  clearMinecarts() {
+    this.cartCanvas?.remove();
+    this.cartCanvas = null;
+    this.cartCues?.close();
+    this.cartCues = null;
+  }
+
   tickBoard() {
     // Playback can cross a second boundary after the last network change event.
     if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0) || this.partySeconds !== (this.lastPartySeconds ?? 0)) this.update();
@@ -399,7 +408,9 @@ export class Hud {
         this.match.textures?.items?.desert_travel);
     }
     const carts = s?.phase === 'running' && (this.match.lawn?.items?.minecart?.carts ?? this.match.replica?.minecarts);
-    if (carts?.length || this.cartCanvas || this.cartCues) {
+    if (s?.phase !== 'running') {
+      if (this.cartCues || this.cartCanvas) this.clearMinecarts();
+    } else if (carts?.length || this.cartCanvas || this.cartCues) {
       if (carts?.length) rects ??= this.rects();
       this.cartCanvas = showMinecarts(this.overlay.layers.effects, this.cartCanvas, rects, carts, now,
         this.match.textures?.items?.minecart_heist);
@@ -610,8 +621,7 @@ export class Hud {
     this.sharkView?.close();
     this.octopusCanvas?.remove();
     this.desertCanvas?.remove();
-    this.cartCanvas?.remove();
-    this.cartCues?.close();
+    this.clearMinecarts();
     this.windCanvas?.remove();
     this.decayView?.clear();
     this.modernView?.clear();

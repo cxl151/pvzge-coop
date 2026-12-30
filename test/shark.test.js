@@ -99,6 +99,44 @@ test('a long frame eats just the first stack, ignoring flying plants, neutral la
   assert.equal(lawn.econ.stats.plantsKilled, 2);
 });
 
+test('a shark removes all aquatic layers without a pad and earns no energy', async t => {
+  const { game, lawn, cast } = beach(t, {}, false);
+  for (let i = 0; i < 30; i++) game.tick(1);
+  const vine = game.add('plant', 'aquavine', 2, 5);
+  const plant = game.add('plant', 'peashooter', 2, 5);
+  const other = game.add('plant', 'tanglekelp', 2, 4);
+  assert.equal(await cast(1), null);
+  game.tick(4);
+  assert.ok(!vine.isAlive() && !plant.isAlive());
+  assert.ok(other.isAlive());
+  assert.equal(lawn.econ.stats.plantsKilled, 2);
+  assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.items.noEnergyKills.size, 0);
+});
+
+test('a synchronous stack collapse cannot refund shark kills on the pad or any upper layer', async t => {
+  const { game, lawn, cast } = beach(t, {}, false);
+  for (let i = 0; i < 30; i++) game.tick(1);
+  const pad = game.add('plant', 'lilypad', 2, 5);
+  const pea = game.add('plant', 'peashooter', 2, 5);
+  const vine = game.add('plant', 'aquavine', 2, 5);
+  const shell = game.add('plant', 'pumpkin', 2, 5);
+  // The shell resists direct removal but dies when its support is removed.
+  const list = game.ctx.entities.list;
+  game.ctx.entities.list = q => list(q).map(h =>
+    h.id === shell.id ? { ...h, eliminate: () => ({ ok: false }) } : h);
+  game.ctx.entities.watchDeath(({ before }) => {
+    if (before.id === pea.id) game.kill(vine.id);
+    if (before.id === pad.id) game.kill(shell.id);
+  });
+  assert.equal(await cast(1), null);
+  game.tick(sharkArrival(5));
+  assert.ok([pad, pea, vine, shell].every(h => !h.isAlive()));
+  assert.equal(lawn.econ.stats.plantsKilled, 4);
+  assert.equal(lawn.econ.energy, 0);
+  assert.equal(lawn.items.noEnergyKills.size, 0);
+});
+
 test('nuts take one 1500 hit without losing their pad, including lethal bites', async t => {
   const { game, lawn, cast } = beach(t);
   const pad = game.add('plant', 'lilypad', 2, 5);

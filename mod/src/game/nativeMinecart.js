@@ -45,7 +45,8 @@ export async function spawnMinecart(cc, square, lane, signal) {
   try {
     const walkSpeed = Math.abs(typeof z.walkPixelPerSecond === 'function'
       ? z.walkPixelPerSecond() : z.walkPixelPerSecond) / w;
-    opacity = z.node.getComponent(cc.UIOpacity) ?? z.node.addComponent(cc.UIOpacity);
+    opacity = z.node.getComponent(cc.UIOpacity) ?? z.node.addComponent('cc.UIOpacity');
+    if (!opacity || opacity.isValid === false) { close(); return; }
     previous = opacity.opacity;
     opacity.opacity = 0;
     restore = patchMethods(patch => {

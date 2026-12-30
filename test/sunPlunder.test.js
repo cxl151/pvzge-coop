@@ -202,8 +202,9 @@ test('native interception leaves old drops alone, splits a large drop and restor
     SpawnGridItem(type) { assert.notEqual(type, 'gravestone_egypt'); return this.tombstone = tomb; } };
   const square = { getLnC: () => cell, SquareHeight: 100, SquareWidth: 100,
     getSquareWorldPosition: (l, c) => ({ x: c * 100, y: -l * 100 }) };
+  const cc = { UIOpacity: class {} };
   const items = new SceneItems({ world, ctx: fakeGame().ctx, engine: {
-    spawnSunIdol: (...args) => spawnSunIdol({ UIOpacity: class {} }, square, ...args, assert.fail),
+    spawnSunIdol: (...args) => spawnSunIdol(cc, square, ...args, assert.fail),
   } });
   t.after(() => items.close());
   assert.equal((await items.use(card, 2, 4, 1)).ok, true);
@@ -228,6 +229,21 @@ test('native interception leaves old drops alone, splits a large drop and restor
   assert.ok(drops.slice(-4).every(d => !d.count && !d.collected));
   assert.equal(new Set(drops.slice(-4).map(d => d.linearVelocity.x)).size, 4);
   assert.equal(tomb.dead, false);
+
+  for (const added of [{ opacity: 255 }, null]) {
+    tomb.dead = false;
+    tomb.node.getComponent = type => { assert.equal(type, cc.UIOpacity); return null; };
+    tomb.node.addComponent = name => { assert.equal(name, 'cc.UIOpacity'); return added; };
+    const body = await spawnSunIdol(cc, square, 2, 4, assert.fail, new AbortController().signal);
+    if (added) {
+      assert.equal(added.opacity, 0);
+      body.close();
+      assert.equal(added.opacity, 255);
+    } else assert.equal(body, undefined);
+    assert.ok(tomb.dead);
+    assert.equal(tomb.toughness, 500);
+    assert.equal(source.produceSun, produceSun);
+  }
 });
 
 test('late spawn after teardown closes the body without paying out', async () => {
