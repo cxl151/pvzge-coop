@@ -35,10 +35,12 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.deepEqual(t.world('pirate').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['pirate_cannon', 'bombardment', 'none', 2, 40, 20],
     ['pirate_landing', 'pirateLanding', 'none', 2, 45, 35],
+    ['powder_keg', 'powderKeg', 'cell', 1, 0, 0],
   ]);
   assert.equal(t.world('kongfu').resource.name, '能量');
   assert.deepEqual(t.world('kongfu').items.map(i => [i.id, i.handler, i.target, i.cost, i.minCol, i.unlock, i.cooldown]), [
     ['black_hole', 'chiHole', 'none', 1, 0, 20, 20], ['weapon_rack', 'weaponRack', 'none', 1, 4, 20, 20],
+    ['bronze_formation', 'bronzeFormation', 'none', 4, 0, 60, 45],
   ]);
   assert.equal(t.world('modern').resource.name, '时空能量');
   assert.deepEqual(t.world('modern').items.map(i => [i.handler, i.cost, i.placements, i.unlock, i.cooldown]), [
@@ -48,6 +50,7 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.deepEqual(t.world('cowboy').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['gold_rush', 'goldRush', 'none', 3, 40, 45],
     ['desert_travel', 'desertTravel', 'none', 2, 15, 20],
+    ['minecart_heist', 'minecartHeist', 'lane', 2, 30, 20],
   ]);
   assert.equal(t.world('iceage').resource.name, '能量');
   assert.deepEqual(t.world('iceage').items.map(i => [i.id, i.handler, i.type, i.target, i.cost, i.unlock, i.cooldown]), [
@@ -63,6 +66,7 @@ test('tables: shipped CSVs load without warnings', () => {
   assert.deepEqual(t.world('beach').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
     ['tsunami', 'tsunami', 'none', 2, 0, 15],
     ['octopus_party', 'octopusParty', 'none', 2, 0, 15],
+    ['shark_attack', 'sharkAttack', 'lane', 2, 30, 25],
   ]);
   assert.equal(t.world('future').resource.name, '能量');
   assert.deepEqual(t.world('future').items.map(i => [i.id, i.handler, i.target, i.cost, i.unlock, i.cooldown]), [
@@ -96,7 +100,7 @@ test('tables: shipped CSVs load without warnings', () => {
       else if (i.handler === 'potion') assert.deepEqual(i.options.map(o => o.type).sort(), game.plants.filter(p => p.startsWith('zombiepotion_')).sort());
       else if (i.handler === 'fog') assert.deepEqual(i.options.map(o => [o.param, o.cost]), [1, 2, 3, 4, 5].map(n => [n, n]));
       else if (i.handler === 'musicParty') assert.deepEqual(i.options.map(o => o.id), ['jam_punk', 'jam_pop', 'jam_rap', 'jam_8bit', 'jam_metal']);
-      else assert.ok(['sandstorm', 'necromancy', 'sunPlunder', 'bombardment', 'pirateLanding', 'rift', 'portal', 'chiHole', 'weaponRack', 'goldRush', 'desertTravel', 'snowstorm', 'frostArmor', 'nightStorm', 'rainforestDrop', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'thunder', 'turbulence', 'skyRaid'].includes(i.handler), i.handler);
+      else assert.ok(['sandstorm', 'necromancy', 'sunPlunder', 'bombardment', 'pirateLanding', 'powderKeg', 'rift', 'portal', 'chiHole', 'weaponRack', 'bronzeFormation', 'goldRush', 'desertTravel', 'minecartHeist', 'snowstorm', 'frostArmor', 'nightStorm', 'rainforestDrop', 'mechCrisis', 'decaySun', 'tsunami', 'octopusParty', 'sharkAttack', 'thunder', 'turbulence', 'skyRaid'].includes(i.handler), i.handler);
       for (const choice of [i, ...i.options]) assert.ok(choice.cost >= 1 && choice.cost <= w.resource.max, i.id);
     }
     if (w.resource) assert.ok(w.resource.max <= 5, w.id);

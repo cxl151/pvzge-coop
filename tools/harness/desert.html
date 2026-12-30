@@ -37,18 +37,18 @@ p { margin:14px 2% 0; line-height:1.7; font-size:14px }
   </header>
   <section><div id="board"></div><canvas width="1560" height="930"></canvas></section>
   <footer><button id="toggle">暂停</button><input type="range" min="0" max="6" step=".01" value="0" aria-label="预览时间"><button id="reset">重播</button></footer>
-  <p>每团风滚草有 700 点生命，4 秒滚到左起第 2 列。拖动进度条可查看半格推撞、平射拦截、穿透与碎裂。图中的「僵」表示僵尸的位置。</p>
+  <p>每团风滚草有 700 点生命，4 秒滚到左起第 2 列。首次碰到僵尸时立即向左推 1 格。绿色为普通平射，蓝色为穿透弹和激光。</p>
 </main>
 <script type="module">
 import { drawTumbleweeds } from '../../mod/src/ui/desertOverlay.js';
-import { rollX } from '../../mod/src/game/desert.js';
+import { PUSH_CELLS, STRAW_RADIUS, rollX } from '../../mod/src/game/desert.js';
 
 const find = q => document.querySelector(q);
 const canvas = find('canvas'), ctx = canvas.getContext('2d'), art = find('img'), slider = find('input');
 const layer = document.createElement('canvas');
 layer.width = canvas.width;
 layer.height = canvas.height;
-const labels = ['滚动', '推撞', '平射', '穿透', '碎裂'];
+const labels = ['滚动', '推撞', '平射', '穿透弹', '激光'];
 for (let i = 0; i < 45; i++) {
   const tile = document.createElement('div');
   if (i < 9) tile.innerHTML = '<span class="' + (i === 1 ? 'end' : '') + '">' + (i + 1) + '</span>';
@@ -78,16 +78,31 @@ function show(t) {
   ctx.scale(1.5, 1.5);
   const contact = 2;
   if (time >= contact) balls[1].push = contact;
-  const x = rollX(contact) - .4 - (time >= contact ? .5 : 0);
+  const x = rollX(contact) - STRAW_RADIUS - (time >= contact ? PUSH_CELLS : 0);
   dot(x, 1, 24, '#50534a');
   ctx.fillStyle = '#ffffc7';
   ctx.font = 'bold 22px Microsoft YaHei';
   ctx.textAlign = 'center';
   ctx.fillText('僵', 120 + x * 100, 218);
   function shot(lane, at, damage) {
-    const pos = rollX(at) - .4 + (time - at) * 6;
-    if (pos >= 0 && pos <= 8.4 && (time < at || !damage)) dot(pos, lane, 9, damage ? '#acfc42' : '#46f1ff');
-    if (damage && time >= at) {
+    const pos = rollX(at) - STRAW_RADIUS + (time - at) * 6;
+    if (pos >= 0 && pos <= 8.4 && time < at && lane !== 4) {
+      if (lane === 3) {
+        ctx.fillStyle = '#157cac';
+        ctx.fillRect(120 + pos * 100 - 28, 107 + lane * 100, 28, 6);
+      }
+      dot(pos, lane, 9, lane === 2 ? '#acfc42' : '#46f1ff');
+    }
+    if (lane === 4 && time >= at && time < at + .23) {
+      const width = (rollX(at) - STRAW_RADIUS) * 100;
+      ctx.fillStyle = '#1989b8';
+      ctx.fillRect(120, 501, width, 18);
+      ctx.fillStyle = '#a1faff';
+      ctx.fillRect(120, 505, width, 10);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(120, 509, width, 2);
+    }
+    if (time >= at) {
       const b = balls[lane];
       b.hit = at;
       b.hp -= damage;
@@ -95,9 +110,10 @@ function show(t) {
     }
   }
   for (const at of [1, 2.05, 3.2, 4.7]) shot(2, at, 150);
-  for (const at of [1, 1.9, 3.4, 4.6]) shot(3, at, 0);
-  shot(4, 1, 350);
-  shot(4, 2, 350);
+  for (const at of [1, 1.9, 3.4, 4.6]) shot(3, at, 125);
+  shot(4, 1, 200);
+  shot(4, 2, 200);
+  shot(4, 3, 300);
   ctx.restore();
   drawTumbleweeds(layer.getContext('2d'), balls, time, art);
   ctx.drawImage(layer, 0, 0);

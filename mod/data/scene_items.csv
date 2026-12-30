@@ -5,12 +5,15 @@
 #          necromancy = 在 param 列右侧随机生成 3 块墓碑（entity_type 为墓碑类型），然后所有墓碑生成随机僵尸
 #          sunPlunder = 在第 5–9 列空格放置 600 生命的神像，12 秒内吸收最多 100 点新阳光，存活则转为脑子，被击破则掉落
 #          bombardment = 至少有一株非一次性植物的格子可选，按整格阳光总价（含一次性植物，最低 0）选最高、最低和中间价，随机补足 param 格（1-3），命中后整格清除
+#          powderKeg = 给一只友方僵尸绑火药桶，死亡时对周围 3×3 的植物逐株造成 param 点伤害
 #          pirateLanding = 每行立即召唤 2 只荡索僵尸、1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸
 #          rift = 后五列随机开启时空裂缝，最多 4 条；portal = 从第 5 列起放置两扇门，配对后开启，最多 3 组，僵王不能传送
 #          chiHole = 向右吸引最多两列，撞上武器架会弹飞，越界会被吞噬（击杀不回能量）
 #          weaponRack = 从 min_col 起随机选四格，四架就位时顶飞格内植物。左右推拉时撞架的植物沿移动方向弹飞（击杀不回能量）
+#          bronzeFormation = 每隔 5 秒召唤 6 个随机铜人，共三波。每波五行各一个，随机一行额外一个
 #          goldRush = 每行一只鸡贼僵尸和一只机械牛，8 秒后每行两只淘金僵尸、一只骑牛竞技传奇和一只斗篷僵尸
-#          desertTravel = 每行一团风滚草，向左推僵尸半格，在左起第 2 列停下并继续抵挡非穿透平射
+#          desertTravel = 每行一团风滚草，立即向左推僵尸 1 格，在左起第 2 列停下并继续抵挡普通平射、穿透弹和直线穿透攻击
+#          minecartHeist = 选择一行，矿车最多搭载 4 只普通体型僵尸，撞到首株植物造成 800 伤害
 #          snowstorm = 五行双股寒风冻结植物，预警 3 秒后由冰河第 5 关的原生雪卷送入两只 entity_type
 #          frostArmor = 给当前在场的己方僵尸补满一层冰甲，火焰攻击消耗双倍耐久
 #          nightStorm = 仅植物方战场入夜 10 秒，第 3 秒和第 7 秒各闪电一轮，卡槽和阳光可见
@@ -22,6 +25,7 @@
 #          skyRaid = 选中一行，运输机悬停于第 7 列，第 2、5、8 秒各投放两只伞兵小鬼
 #          tsunami = 第 1 列是沙滩，第 2–9 列是水域。海啸横扫全场，沙滩和莲叶上的普通植物每株每浪有 30% 概率死亡
 #          octopusParty = 随机向不同植物格抛出 4 只章鱼，落地捆绑，击破或满 20 秒解除
+#          sharkAttack = 选一行，预警 1.5 秒后每秒游 3 格，只咬水域首个目标，坚果类受 1500 伤害
 # texture: 道具槽贴图（模组内 png，留空则用 icon 列的 emoji）
 # fog 的 param 是每次增加的列数，从右向左扩展，最多覆盖五列；选项在 scene_item_options.csv，placements 是一次付费可放置的数量。
 # option_cooldowns=1 为每个选项保留独立冷却；留空表示整张道具共享冷却。
@@ -31,10 +35,13 @@ egypt,raise_dead,召唤亡灵,🪦,3,45,60,none,0,necromancy,gravestone_egypt,3,
 egypt,sun_plunder,太阳神的掠夺,☀️,2,40,75,cell,4,sunPlunder,,,3,assets/egypt/sun_plunder.png
 pirate,pirate_cannon,海盗炮,💣,2,20,40,none,0,bombardment,,3,1
 pirate,pirate_landing,海盗大登陆,⛵,2,35,45,none,0,pirateLanding,,,2,assets/pirate/pirate_landing.png
+pirate,powder_keg,火药桶狂欢,🧨,1,0,0,cell,0,powderKeg,,900,3,assets/pirate/powder_keg.png
 cowboy,gold_rush,金矿热潮,⛏️,3,45,40,none,0,goldRush,,,1
 cowboy,desert_travel,沙漠旅行,🌾,2,20,15,none,0,desertTravel,,,2,assets/cowboy/tumbleweed.png
+cowboy,minecart_heist,矿车大劫案,🛒,2,20,30,lane,0,minecartHeist,,,3,assets/cowboy/minecart_heist.png
 kongfu,black_hole,时空黑洞,🌌,1,20,20,none,0,chiHole,,,1
 kongfu,weapon_rack,武器架,⚔️,1,20,20,none,4,weaponRack,,,2
+kongfu,bronze_formation,十八铜人阵,🥋,4,45,60,none,0,bronzeFormation,,,3
 iceage,snowstorm,暴风雪,❄️,1,20,25,none,0,snowstorm,iceage_armor1,,1,assets/iceage/snowstorm.png
 iceage,frost_armor,冰霜铠甲,🛡️,2,25,20,none,0,frostArmor,,,2,assets/iceage/frost_armor.png
 lostcity,night_storm,电闪雷鸣,⛈️,2,20,20,none,0,nightStorm,,,1,assets/lostcity/night_storm.png
@@ -45,6 +52,7 @@ dark,fog,迷雾,🌫️,1,10,0,none,0,fog,,,1,assets/dark/fog.png
 dark,potions,僵尸药水,🧪,1,15,0,cell,0,potion,,,2,assets/dark/potions.png,3
 beach,tsunami,海啸来袭,🌊,2,15,0,none,0,tsunami,,,1,assets/beach/tsunami.png
 beach,octopus_party,章鱼派对,🐙,2,15,0,none,0,octopusParty,,,2,assets/beach/octopus_party.png
+beach,shark_attack,鲨鱼出没,🦈,2,25,30,lane,0,sharkAttack,,,3,assets/beach/shark_attack.png
 sky,thunder,电闪雷鸣,⛈️,1,12,15,none,0,thunder,,3,1,assets/sky/thunder.png
 sky,turbulence,气流紊乱,🌪️,2,20,15,none,0,turbulence,,,2,assets/sky/turbulence.png
 sky,sky_raid,空降奇袭,🪂,2,30,15,lane,0,skyRaid,sky_dropship,,3,assets/sky/sky_raid.png

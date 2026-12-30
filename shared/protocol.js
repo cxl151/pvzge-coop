@@ -53,7 +53,7 @@ export const M = Object.freeze({
   NATIVE: 'native',          // both clients -> host helper: native lifecycle observations
   LOADOUT: 'loadout',        // zombie chooser -> referee: { zombies: [id], items: [id] }
   BEGIN: 'begin',            // referee -> both: shared clock, private zombie economy
-  CMD: 'cmd',                // player -> referee: { seq, op, id, lane, col, option? }, detonateSun uses the drop id only
+  CMD: 'cmd',                // player -> referee: { seq, op, id, lane, col, option?, targetId? }, detonateSun uses the drop id only
   EXECUTE: 'execute',        // referee -> native lawn: approved command
   EXECUTED: 'executed',      // native lawn -> referee: { seq, ok, reason, sunUnspent? } (failed pre-damage scan only)
   RESYNC: 'resync',          // referee -> native lawn: request a fresh baseline

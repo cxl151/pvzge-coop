@@ -1,6 +1,7 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
-import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
+import { BRONZE_TYPES, fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { CART_HP, CART_START, WALK_SPEED } from '../mod/src/game/minecart.js';
 import { TRANSPORT, TRANSPORT_HP, PARATROOPER, HOVER_COL, transportX } from '../mod/src/game/skyRaid.js';
 import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
 import { ICEBLOCK_TYPE, WIND_ROW_GAP, SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
@@ -71,7 +72,7 @@ export function createBotLawn(world) {
     simulatedTypes.has(type) || (future && isMechanicalType(type));
   // Allow summoned waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
-  const summonTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : world.id === 'pirate' ? PIRATE_LANDING_WAVE : []);
+  const summonTypes = new Set({ cowboy: GOLD_RUSH_TYPES, pirate: PIRATE_LANDING_WAVE, kongfu: BRONZE_TYPES }[world.id]);
   const sky = world.id === 'sky';
   const shooter = sky ? 'skyshooter' : 'peashooter';
   let windy = false;
@@ -113,6 +114,7 @@ export function createBotLawn(world) {
     id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
     snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
     damage: (amount, options) => {
+      if (e.inCart) return { ok: true };
       const type = options?.damageType;
       const fire = type === 'fire' || type === 1;
       if (e.type === ICEBLOCK_TYPE && fire) amount *= 3;
@@ -332,8 +334,9 @@ export function createBotLawn(world) {
     for (let i = peas.length - 1; i >= 0; i--) {
       const pea = peas[i];
       const next = pea.x + dt * 7;
-      const target = rows[pea.lane].find(z => z.x >= pea.x - .25 && z.x <= next + .25 && entities.has(z.id));
-      const shield = intercept?.(pea.lane, pea.x, next, 25, edge => target && target.x - .25 < edge);
+      const target = rows[pea.lane].find(z => !z.inCart && z.x >= pea.x - (z.cart ? .55 : .25) &&
+        z.x <= next + (z.cart ? .55 : .25) && entities.has(z.id));
+      const shield = intercept?.(pea.lane, pea.x, next, 25, edge => target && target.x - (target.cart ? .55 : .25) < edge);
       if (shield != null) {
         pea.x = shield;
         hits.push([...peaFrame(pea), true]);
@@ -440,7 +443,7 @@ export function createBotLawn(world) {
     }
     for (const [lane, row] of rows.entries()) {
       for (const z of row) {
-        if (!entities.has(z.id) || z.type === TRANSPORT) continue;
+        if (!entities.has(z.id) || z.type === TRANSPORT || z.cart || z.riding) continue;
         if (z.descent) {
           const age = t - z.descent.start;
           z.x = z.col + (HOVER_COL - z.col) * Math.max(0, 1 - age);
@@ -458,7 +461,7 @@ export function createBotLawn(world) {
         const p = topPlant(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
-        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
+        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : WALK_SPEED) * dt * (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -506,6 +509,35 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    spawnMinecart(lane) {
+      const cart = add('zombie', 'minecart', lane, LAST_LAWN_COL);
+      cart.cart = true;
+      cart.x = CART_START;
+      cart.hp = cart.maxHp = CART_HP;
+      return {
+        id: cart.id, walkSpeed: WALK_SPEED,
+        health: () => entities.has(cart.id) ? cart.hp : 0,
+        move(x) { cart.x = x; cart.col = Math.round(x); },
+        close() { remove(cart); },
+      };
+    },
+    boardMinecart(id, lane) {
+      const z = entities.get(id);
+      if (!z || z.lane !== lane || z.cart || z.riding) return;
+      z.riding = z.inCart = true;
+      z.pose = 'idle';
+      return {
+        alive: () => entities.has(id),
+        move(x, lift) { z.x = x; z.col = Math.round(x); z.lift = lift; },
+        unload() { z.inCart = false; },
+        close() { z.riding = z.inCart = false; delete z.lift; },
+      };
+    },
+    minecartHit(_id, lane, col, damage) {
+      const plant = topPlant(key(lane, col));
+      if (plant) handle(plant).damage(damage);
+      return true;
+    },
     spawnSunIdol(lane, col, absorb) {
       if (!freeCell(lane, col)) return;
       const idol = add('tomb', 'sun_plunder', lane, col);
@@ -679,6 +711,7 @@ export function createBotLawn(world) {
     },
     zombieFrame(id, _lane, x) {
       const zombie = entities.get(id);
+      if (zombie?.lift != null) return { boardX: x, elevation: zombie.lift, pose: zombie.pose };
       if (zombie?.type === TRANSPORT) {
         const age = t - zombie.opened;
         return { boardX: x, elevation: .85, animation: age < .8

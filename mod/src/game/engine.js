@@ -18,9 +18,11 @@ import { ICEBLOCK_TYPE, mirrorFrostWind, mirrorIceBlock, mirrorSnowstorm, plantI
 import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { spawnSkyTransport } from './nativeSkyRaid.js';
+import { spawnMinecart, boardMinecart } from './nativeMinecart.js';
 import { placeChiHole, chiPlantFrame, moveChiPlant, absorbChiPlant, isRackThrow, isKongfuSkillKill, watchRackCollisions,
   rackCell, spawnWeaponRack } from './kongfu.js';
 import { canBindOctopus, spawnOctopus, OCTOPUS_TYPE } from './octopus.js';
+import { loadSharkModel } from './nativeShark.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { isBoulderHit, watchBossFriendlyFire } from './nativeBoss.js';
 import { stormBehindHud } from './nativeNightStorm.js';
@@ -168,17 +170,17 @@ export function createEngine(ctx, log = () => {}) {
     return { project, rect };
   }
 
-  // Project each local model after movement interpolation. Actual hit bounds
-  // keep the shield at chest height for both a weasel and a gargantuar.
-  function frostArmorView(readHp) {
-    const shields = [];
+  // Project attachments after interpolation, using the actual model's chest height.
+  function zombieBodyView(read) {
+    const markers = [];
     let camera;
     try {
       const width = findClass('Square')?.SquareWidth;
       if (!(width > 0)) return;
       for (const z of characterPool('zombie')) {
-        const hp = readHp(z.uuid);
-        if (!(hp > 0) || z.dead || z.node?.isValid === false) continue;
+        if (z.dead || z.node?.isValid === false) continue;
+        const data = read(z.uuid);
+        if (!data) continue;
         camera ??= projection();
         if (!camera) return;
         const { project, rect } = camera;
@@ -192,10 +194,18 @@ export function createEngine(ctx, log = () => {}) {
         const point = project(x, y);
         const pixels = Math.abs(project(x + size, y).x - point.x);
         if (![point.x, point.y, pixels].every(Number.isFinite) || !pixels) continue;
-        shields.push({ id: z.uuid, hp, size: pixels, x: point.x - rect.left - pixels * .35, y: point.y - rect.top });
+        markers.push({ id: z.uuid, ...data, size: pixels, x: point.x - rect.left, y: point.y - rect.top });
       }
-    } catch (e) { log('frost armor projection: ' + e.message); }
-    return { shields, rect: camera?.rect };
+    } catch (e) { log('zombie projection: ' + e.message); }
+    return { markers, rect: camera?.rect };
+  }
+
+  function frostArmorView(readHp) {
+    const view = zombieBodyView(id => {
+      const hp = readHp(id);
+      return hp > 0 && { hp };
+    });
+    if (view) return { rect: view.rect, shields: view.markers.map(m => ({ ...m, x: m.x - m.size * .35 })) };
   }
 
   // Client-pixel rectangles of the 5x9 grid. Columns 9 and 10 are extrapolated beyond the right edge.
@@ -670,6 +680,7 @@ export function createEngine(ctx, log = () => {}) {
       pose: snowstormTweens.has(z?.sandStormTween) ? 'snowstorm'
         : z?.isEating ? 'eat' : z?.isWalking ? 'walk' : z?.isIdling ? 'idle' : null,
       nativeType: type,
+      hypnotized: !!z?.hypnotized,
       animation: characterAnimation(z),
       ignited: typeof z?.ignited === 'boolean' ? z.ignited : undefined,
       haveImp: typeof z?.haveImp === 'boolean' ? z.haveImp : undefined,
@@ -1055,6 +1066,7 @@ export function createEngine(ctx, log = () => {}) {
     replicaMowers: () => mirrorMowers(findClass('Square')),
     diagnostics, spawnGravestones, raiseDead, listTombs, spawnZombieAt, moveZombieInLane, teleportZombie, zombieFrame, lilyPadColumn,
     zombieType: (id, lane) => findLaneZombie(findClass('Square'), lane, id)?.Zombie_Type,
+    loadSharkModel: () => loadSharkModel(cc, findClass('Square')),
     tsunamiTarget(kind, id, lane) {
       if (kind === 'plant') return { unit: findPlant(id) };
       const square = findClass('Square');
@@ -1090,7 +1102,7 @@ export function createEngine(ctx, log = () => {}) {
     },
     spawnIceBlock: (lane, col) => mirrorIceBlock(findClass('Square')?.getLnC?.(lane, col)),
     createFrostArmor: () => createFrostArmor(globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts'), log),
-    frostArmorView,
+    frostArmorView, zombieBodyView,
     castThunder: (count, signal) => castThunder(levelController(), count, signal),
     playThunder: event => playThunder(findClass('Square'), event),
     blackoutLawn, playThunderSound,
@@ -1120,7 +1132,18 @@ export function createEngine(ctx, log = () => {}) {
       displayOf, alignAnimation, log }),
     watchProjectiles: () => watchProjectiles(findClass('Square'), log),
     zombieBoardX, pushZombieLeft,
-    interceptFlatShots: callback => interceptFlatShots(findClass('Square'), callback, log),
+    spawnMinecart: (lane, signal) => spawnMinecart(cc, findClass('Square'), lane, signal),
+    boardMinecart(id, lane) {
+      const square = findClass('Square');
+      return boardMinecart(square, findLaneZombie(square, lane, id), lane);
+    },
+    minecartHit(id, lane, col, amount) {
+      const plant = findPlant(id);
+      if (!plant?.dealDamage || plant.dead || plant.plantInLnC?.lIndex !== lane || plant.plantInLnC.cIndex !== col) return false;
+      plant.dealDamage(amount, 3);
+      return true;
+    },
+    interceptFlatShots: (callback, firstShield) => interceptFlatShots(findClass('Square'), callback, log, firstShield),
     mirrorProjectiles: () => mirrorProjectiles(cc, findClass('Square'), log),
     watchBattleSounds: () => watchBattleSounds(findPlant, log),
     mirrorBattleSounds: () => mirrorBattleSounds(cc, log),

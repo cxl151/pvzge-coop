@@ -201,6 +201,8 @@ export class Referee {
     if (!check.ok) return reject(check.reason);
     const { card } = check;
     if (op !== (card.kind === 'zombie' ? 'placeZombie' : 'useItem')) return reject('unknown-card');
+    if (card.handler === 'powderKeg' && msg.targetId != null &&
+        (!isZombieLife(msg.targetId) || this.live.get(msg.targetId) !== 'zombie')) return reject('keg-target');
     if (card.handler === 'decaySun') {
       this.econ.commit(card);
       this.suns.cast(seq, this.econ.t);
@@ -209,6 +211,7 @@ export class Referee {
     if (card.kind === 'item') this.pendingItems.add(id);
     this.econ.commit(card);
     const execute = { k: M.EXECUTE, seq, id, lane, col, option };
+    if (card.handler === 'powderKeg' && msg.targetId != null) execute.targetId = msg.targetId;
     this.commands.set(seq, { card, execute, at: this.econ.t });
     return this.deliver(PLANT, execute);
   }

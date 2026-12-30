@@ -2,8 +2,9 @@ import { LANES, LAST_LAWN_COL } from '../match/economy.js';
 
 export const ROLL_SECONDS = 4;
 export const STRAW_HP = 700;
+export const PUSH_CELLS = 1;
+export const STRAW_RADIUS = .4;
 export const BURST_SECONDS = .5;
-const RADIUS = .4;
 const STOP = 1; // Board coordinates are zero-based from the left.
 
 export function rollX(age) {
@@ -22,7 +23,7 @@ export class DesertTravel {
 
   cast() {
     const { engine, now } = this.items;
-    this.restore ??= engine.interceptFlatShots?.(this.intercept.bind(this));
+    this.restore ??= engine.interceptFlatShots?.(this.intercept.bind(this), this.firstShield.bind(this));
     if (!this.restore) return { ok: false, reason: 'unsupported' };
     const start = now();
     for (let lane = 0; lane < LANES; lane++) {
@@ -34,33 +35,48 @@ export class DesertTravel {
 
   // The two endpoints run in shot order, in cells. Only the first shield
   // counts, even when successive casts have parked in the same square.
-  intercept(lane, from, to, damage, zombieFirst) {
-    const now = this.items.now();
+  firstShield(lane, from, to) {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) return;
     const dir = to >= from ? 1 : -1;
     let nearest, edge;
     for (const ball of this.balls) {
       if (ball.lane !== lane || !ball.hp) continue;
       const x = ball.x;
-      if ((x - from) * dir < -RADIUS || (x - to) * dir > RADIUS) continue;
-      const front = x - dir * RADIUS;
+      if ((x - from) * dir < -STRAW_RADIUS || (x - to) * dir > STRAW_RADIUS) continue;
+      const front = x - dir * STRAW_RADIUS;
       if (!nearest || (front - edge) * dir < 0) {
         nearest = ball;
         edge = front;
       }
     }
-    if (!nearest || zombieFirst?.(edge)) return;
-    nearest.hp = Math.max(0, nearest.hp - damage);
-    nearest.hit = now;
-    if (!nearest.hp) nearest.broken = now;
-    return edge;
+    if (!nearest) return;
+    let absorbed = false;
+    return { edge, x: nearest.x, absorb: damage => {
+      if (absorbed || !Number.isFinite(damage) || damage < 0) return;
+      absorbed = true;
+      nearest.hp = Math.max(0, nearest.hp - damage);
+      nearest.hit = this.items.now();
+      if (!nearest.hp) nearest.broken = nearest.hit;
+    } };
+  }
+
+  intercept(lane, from, to, damage, zombieFirst) {
+    const shield = this.firstShield(lane, from, to);
+    if (!shield || zombieFirst?.(shield.edge)) return;
+    shield.absorb(damage);
+    return shield.edge;
   }
 
   tick() {
-    if (!this.balls.length) return;
+    if (!this.restore) return;
     const { ctx, engine, now, moved, log } = this.items;
     const time = now();
     this.balls = this.balls.filter(b => b.hp || time - b.broken < BURST_SECONDS);
-    if (!this.balls.length) return this.close();
+    if (!this.balls.length) {
+      // A moving plant-food beam can outlive the last shield it shattered.
+      if (!this.restore.pendingWave?.()) this.close();
+      return;
+    }
     const rows = Array.from({ length: LANES }, () => []);
     for (const b of this.balls) {
       if (!b.hp) continue;
@@ -74,7 +90,7 @@ export class DesertTravel {
     try { zombies = ctx.entities.list({ kind: 'zombie', alive: true }); }
     catch (e) { log('tumbleweed scan: ' + e.message); return; }
     for (const h of zombies) {
-      if (h.signal?.aborted || positions.has(h.id)) continue;
+      if (h.signal?.aborted || positions.has(h.id) || this.items.minecart?.controls(h.id)) continue;
       try {
         const s = h.snapshot(), lane = s.laneIndex;
         if (!s.alive || !Number.isInteger(lane) || !rows[lane]?.length) continue;
@@ -90,9 +106,9 @@ export class DesertTravel {
           const after = x - b.x;
           // A newly cast wave cannot touch a zombie that passed before it appeared.
           const before = b.previousX == null ? after : from - b.previousX;
-          if (Math.min(before, after) > RADIUS || Math.max(before, after) < -RADIUS) continue;
-          if (!engine.pushZombieLeft(h.id, lane, .5)) continue;
-          x -= .5;
+          if (Math.min(before, after) > STRAW_RADIUS || Math.max(before, after) < -STRAW_RADIUS) continue;
+          if (!engine.pushZombieLeft(h.id, lane, PUSH_CELLS)) continue;
+          x -= PUSH_CELLS;
           b.touched.set(h.id, h.signal);
           b.push = time;
           changed = true;

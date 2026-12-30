@@ -131,7 +131,7 @@ test('a discovered room falls back to reliable UDP when TCP is blocked, includin
   await until(() => !host.helper.lan.room && !guest.helper.lan.peer, 'release room');
 });
 
-test('pirate landing charges once and mirrors all 25 zombies across a reconnect', async t => {
+test('pirate landing mirrors 25 zombies and an armed swashbuckler keeps its keg across a reconnect', async t => {
   let referee;
   const startClock = Referee.prototype.startClock;
   t.mock.method(Referee.prototype, 'startClock', function () {
@@ -153,7 +153,7 @@ test('pirate landing charges once and mirrors all 25 zombies across a reconnect'
   host.game.setState({ running: true });
   const mirror = guest.match.replica;
   await until(() => mirror.running && host.match.lawn.ready, 'pirate begin');
-  const [cannon, landing] = tables.world('pirate').items;
+  const [cannon, landing, keg] = tables.world('pirate').items;
   const plant = host.game.add('plant', 'peashooter', 2, 3);
   host.game.kill(plant.id);
   host.game.interval(); // Fake lawn timers only run when advanced explicitly.
@@ -172,6 +172,15 @@ test('pirate landing charges once and mirrors all 25 zombies across a reconnect'
     for (const z of zombies) assert.equal(z.col, z.codename === 'swashbuckler' ? 4 : 8, z.codename);
   };
   checkPositions(guest.game);
+  referee.econ.addEnergy(1);
+  const [other, carrier] = host.game.find('zombie', 'swashbuckler').filter(z => z.lane === 2);
+  const target = host.match.lawn.zombies.get(carrier.id).id;
+  assert.ok((await guest.match.place(keg, 2, 4, null, target)).ok);
+  await until(() => {
+    guest.game.tick(.2);
+    return mirror.powderKegs.has(target);
+  }, 'keg attached to the second swashbuckler');
+  assert.equal(host.match.lawn.zombies.get(other.id).keg, undefined);
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'pirate baseline');
@@ -183,9 +192,18 @@ test('pirate landing charges once and mirrors all 25 zombies across a reconnect'
         ['cannon', 'pirate_captain', 'seagull', 'swashbuckler', 'swashbuckler']);
     }
   }
+  assert.deepEqual([...mirror.powderKegs], [target]);
+  const victim = host.game.add('plant', 'wallnut', 1, 3, 1200);
+  host.game.kill(carrier.id);
+  await until(() => {
+    guest.game.tick(.2);
+    return !mirror.powderKegs.size && !mirror.byRemote.has(target);
+  }, 'keg detonated after reconnect');
+  assert.equal(victim.getHealth().current, 300);
+  assert.ok(other.alive);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'pirate verdict');
-  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+  assert.equal(guest.match.state.result.stats.itemsUsed, 2);
   assert.equal(guest.match.state.result.stats.brainsSpent, 0);
 });
 
@@ -407,7 +425,7 @@ test('Future peers share the mech boost and remaining green suns across a reconn
   assert.equal(host.match.state.result.stats.itemsUsed, 3);
 });
 
-test('Wild West peers keep tumbleweed health and contact history through a reconnect', async t => {
+test('Wild West peers keep tumbleweed hits and a loaded minecart through a reconnect', async t => {
   let referee;
   const startClock = Referee.prototype.startClock;
   t.mock.method(Referee.prototype, 'startClock', function () {
@@ -417,8 +435,15 @@ test('Wild West peers keep tumbleweed health and contact history through a recon
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   let shoot;
+  let parked = false;
   Object.assign(host.match.engine, {
     interceptFlatShots(fn) { shoot = fn; return () => { shoot = null; }; },
+    spawnMinecart() {
+      return { id: 'cart', walkSpeed: .3, health: () => 975, move() {}, close() { parked = true; } };
+    },
+    boardMinecart(id) {
+      return { alive: () => true, move(x) { host.game.ents.get(id).x = x * 80; }, unload() {}, close() {} };
+    },
     zombieBoardX: (_id, _lane, x) => x / 80,
     pushZombieLeft(id, _lane, distance) { host.game.ents.get(id).x -= distance * 80; return true; },
     zombieFrame: (_id, _lane, x) => ({ boardX: x / 80 }),
@@ -443,7 +468,12 @@ test('Wild West peers keep tumbleweed health and contact history through a recon
   referee.econ.t = 15;
   const card = tables.world('cowboy').items.find(i => i.id === 'desert_travel');
   assert.ok((await guest.match.place(card, null, null)).ok);
-  assert.equal(zombie.snapshot().position.x, 7.5 * 80);
+  assert.equal(zombie.snapshot().position.x, 7 * 80);
+  referee.econ.t = 30;
+  referee.econ.energy = 2;
+  host.game.add('zombie', 'cowboy', 3, 8);
+  const cart = tables.world('cowboy').items.find(i => i.id === 'minecart_heist');
+  assert.ok((await guest.match.place(cart, 3, 0)).ok);
   host.game.tick(.25);
   shoot(1, 6, 8, 200);
   shoot(4, 6, 8, 700);
@@ -453,15 +483,20 @@ test('Wild West peers keep tumbleweed health and contact history through a recon
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'West baseline');
   assert.deepEqual(mirror.tumbleweeds.map(b => b.hp), [700, 500, 700, 700, 0]);
+  assert.equal(mirror.minecarts.length, 1);
+  assert.equal(mirror.minecarts[0].count, 1);
+  assert.equal(mirror.minecarts[0].hp, 975);
+  assert.ok(Math.abs(mirror.playTime - mirror.minecarts[0].start - .25) < 1e-8);
   assert.ok(Math.abs(mirror.playTime - mirror.tumbleweeds[0].start - .25) < 1e-8);
   host.game.tick(4);
   host.game.interval();
   await until(() => { guest.game.tick(.1); return mirror.tumbleweeds.length === 4; }, 'finished burst');
-  assert.equal(zombie.snapshot().position.x, 7.5 * 80);
+  assert.equal(zombie.snapshot().position.x, 7 * 80);
   assert.equal(guest.match.state.econ.energy, 0);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'West verdict');
-  assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+  assert.equal(guest.match.state.result.stats.itemsUsed, 2);
+  assert.equal(parked, true);
   assert.equal(shoot, null);
 });
 
@@ -520,6 +555,50 @@ test('Beach peers resume a wave after reconnect and roll once for each pad occup
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Beach verdict');
   assert.equal(guest.match.state.result.stats.itemsUsed, 1);
+  assert.equal(guest.match.state.result.stats.plantsKilled, 2);
+});
+
+test('Beach peers reconnect mid-swim and confirm one shark bite without a second target or energy', async t => {
+  const host = await player(t, 47960, 47962);
+  const guest = await player(t, 47970, 47972);
+  host.session.hostRoom('beach');
+  await until(() => host.session.room.hosting, 'room');
+  guest.session.joinRoom({ address: '127.0.0.1', port: 47962 });
+  await until(() => host.session.room.hello && guest.session.room?.hello, 'hello');
+  host.session.setReady(true);
+  guest.session.setReady(true);
+  await until(() => host.session.canChooseWorld, 'world selection');
+  host.session.selectWorld('beach');
+  host.session.setTestMode(true);
+  host.session.confirmWorld();
+  await until(() => guest.match.replica && host.match.lawn, 'Beach levels');
+  host.game.setState({ running: true });
+  const mirror = guest.match.replica;
+  await until(() => mirror.running && host.match.lawn.ready, 'Beach begin');
+  host.game.add('plant', 'tanglekelp', 1, 1);
+  host.game.add('plant', 'lilypad', 1, 4);
+  host.game.add('plant', 'sunflower', 1, 4);
+  host.game.interval();
+  const card = tables.world('beach').items.find(i => i.id === 'shark_attack');
+  assert.ok((await guest.match.place(card, 1, 0)).ok);
+  host.game.tick(2);
+  host.game.interval();
+  const waitFor = (fn, label) => until(() => { guest.game.tick(.1); return fn(); }, label);
+  await waitFor(() => mirror.sharks?.length && guest.game.find('plant').length === 3, 'shark swimming');
+  const resets = mirror.stats.resets;
+  guest.helper.lan.peer.terminate();
+  await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'shark baseline');
+  assert.ok(Math.abs(mirror.playTime - mirror.sharks[0].start - 2) < 1e-8);
+  host.game.tick(1);
+  host.game.interval();
+  await waitFor(() => mirror.sharks?.[0]?.hit === 4 && guest.game.find('plant').length === 1, 'single bite');
+  host.game.tick(2);
+  host.game.interval();
+  await waitFor(() => !mirror.sharks.length, 'shark gone');
+  for (const { game } of [host, guest]) assert.deepEqual(game.find('plant').map(p => p.codename), ['tanglekelp']);
+  assert.equal(guest.match.state.econ.energy, 1);
+  guest.match.surrender();
+  await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Beach verdict');
   assert.equal(guest.match.state.result.stats.plantsKilled, 2);
 });
 
@@ -890,7 +969,7 @@ test('Lost City traps keep cooldowns across reconnect and replay only new sandba
   assert.equal(mirrorRock.trigger, damage);
 });
 
-test('Kongfu helper peers share four racks, a plant throw, pickup and a single hole', async t => {
+test('Kongfu helper peers share racks, throws, a single hole and three bronze waves', async t => {
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   host.session.hostRoom('kongfu');
@@ -929,7 +1008,7 @@ test('Kongfu helper peers share four racks, a plant throw, pickup and a single h
   });
   host.game.setState({ running: true });
   await until(() => guest.match.replica.running && host.match.lawn.ready, 'Kongfu begin');
-  const [hole, rack] = tables.world('kongfu').items;
+  const [hole, rack, formation] = tables.world('kongfu').items;
   const plant = host.game.add('plant', 'sunflower', 2, 1);
   const pushed = host.game.add('plant', 'sunflower', 0, 3);
   host.game.add('plant', 'wallnut', 0, 5);
@@ -954,9 +1033,18 @@ test('Kongfu helper peers share four racks, a plant throw, pickup and a single h
   assert.equal(guest.game.find('tomb').length, 3);
   assert.deepEqual(throws, [[5, 'throwAway', -1], [3, 'throwAway', 1]]);
   assert.deepEqual(casts, [false, true]);
+  let draw = 0;
+  host.match.lawn.items.random = () => (draw++ % 3) / 3;
+  guest.match.useItem(formation);
+  const lineup = game => game.find('zombie').map(z => [z.lane, z.codename]).sort();
+  for (const count of [6, 12, 18]) {
+    if (count > 6) host.game.tick(5);
+    await until(() => { guest.game.tick(.2); return guest.game.find('zombie').length === count; }, 'bronze wave ' + count);
+    assert.deepEqual(lineup(guest.game), lineup(host.game));
+  }
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Kongfu verdict');
-  assert.equal(host.match.state.result.stats.itemsUsed, 2);
+  assert.equal(host.match.state.result.stats.itemsUsed, 3);
 });
 
 test('a failed START creates no ticking referee and releases the failed match', async t => {

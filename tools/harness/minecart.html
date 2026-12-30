@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>狂野西部 · 矿车大劫案</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#603731 0%,#21181d 78%);font:16px/1.5 "Microsoft YaHei",sans-serif;color:#ffe3b3;display:grid;place-items:center}
+main{width:min(94vw,1040px);margin:30px auto}
+header,footer,nav,.timeline,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{gap:24px;margin:0 0 26px}
+header img{width:clamp(108px,18%,180px);transform:rotate(-6deg);filter:drop-shadow(0 8px 4px #16080d80)}
+h1{font-size:clamp(30px,5vw,54px);line-height:1.1;letter-spacing:.065em;color:#fff1b7;text-shadow:0 4px #a2471e,0 7px #2b1514;margin:6px 0}
+sup{font-size:14px;color:#ffbd68;letter-spacing:.18em;font-weight:bold}
+aside{margin-left:auto;display:flex;gap:clamp(13px,2.6vw,36px)}
+aside div{display:grid;color:#e9c497;font-size:14px;text-align:center}
+b{font:bold 32px Georgia;color:#ffd16a}
+article{border:2px solid #865036;border-radius:22px;padding:7px;background:#301d1c;box-shadow:0 20px 58px #10090b77,inset 0 0 0 2px #221011}
+.scene{position:relative;overflow:hidden;aspect-ratio:1040/350;border-radius:14px;background:linear-gradient(#f17c50,#fec365 45%,#ffde90 67%,#eaa650)}
+svg,canvas{position:absolute;width:100%;inset:0;pointer-events:none}
+canvas{top:-48.57143%}
+nav{justify-content:space-between;padding:17px 18px 5px}
+button{cursor:pointer;font:inherit;font-size:15px;color:#ebca9e;padding:8px 16px;background:#512e25;border:1px solid #844632;border-radius:11px;font-weight:bold}
+button:hover{filter:brightness(1.18)}
+button[aria-pressed=true],#toggle{background:linear-gradient(#ffe78a,#fbaa39);box-shadow:inset 0 -3px #cd6723,0 3px #21130f;color:#502216;border-color:#ffa240}
+output{color:#ffe197;font-weight:bold}
+.timeline{padding:10px 18px 17px}
+input{flex:1;min-width:100px;accent-color:#ffbc49;cursor:pointer}
+time{font-variant-numeric:tabular-nums;font-size:14px}
+footer{justify-content:space-between;padding:12px 7px 0;font-size:14px;color:#dbb594}
+@media(max-width:760px){aside{margin:0 auto}nav,.timeline{padding:12px 4px}button{padding:7px 10px}.actions{gap:6px}header{justify-content:center}}
+</style>
+<main>
+<header>
+  <img id="art" alt="装有金块和炸药的装甲木矿车" src="/mod/assets/cowboy/minecart_heist.png">
+  <section><sup>狂野西部　✦　僵尸技能 03</sup><h1>矿车大劫案</h1></section>
+  <aside><div><b>2</b>能量</div><div><b>1200</b>矿车生命</div><div><b>800</b>撞击伤害</div><div><b>4</b>乘客上限</div></aside>
+</header>
+<article>
+<div class="scene">
+<svg viewBox="0 0 1040 350" aria-hidden="true">
+<defs>
+  <linearGradient id="ridge" x2="0" y2="1"><stop stop-color="#e78047"/><stop offset="1" stop-color="#ae4c36"/></linearGradient>
+  <pattern id="sand" width="100" height="83" patternUnits="userSpaceOnUse" x="70" y="150">
+    <path fill="#ffd984" d="m5 7 24-2 18 5-28 1zm53 55 23-4 10 4-17 2z"/>
+    <path fill="#cc7d3d" d="m16 27 4-3 5 4-7 1zm44 12 3-2 3 3zM30 70l2-1 4 1-4 2z"/>
+    <path stroke="#8d5331" stroke-dasharray="6 8" stroke-width="2" opacity=".27" d="M0 0V83"/>
+  </pattern>
+  <g id="cactus" stroke="#503e2b" stroke-width="5" stroke-linejoin="round">
+    <path fill="#678341" d="M-10 0v-31q-24 1-24-20v-10q7-7 13 0v11q0 6 11 6v-33q10-15 19 0v42q11 3 11-6v-8q6-7 12 0v13q0 17-23 15V0Z"/>
+    <path stroke="#acc663" stroke-width="4" d="M-4-77V-4M-28-59v12m53 0v10"/>
+  </g>
+</defs>
+<circle cx="764" cy="100" r="84" fill="#ffc161"/><circle cx="764" cy="100" r="65" fill="#ffeb9a"/>
+<path fill="#ffe3a5" d="M73 52q11-14 39-9 12-24 58-5 35-1 52 11l-49 3zm427 16q12-12 48-11 12-17 39-4 19-3 44 12zm315-36q29-14 57-7 18-15 36 2l42 7z"/>
+<path fill="#ef9d55" d="M0 99 126 63l99 54 80-26 13-52 18-4 5 40 12-4 7-40h25l5 63 88 24 43-35 23 1 6 19 119 14 166-36 205 16v96H0Z"/>
+<path fill="url(#ridge)" d="M0 69 45 55l17-32 70 2 9 46 10-31 30 2 16 50 57 20 74 14 79-25 37 14 73 13 64-21 74 15 121-6 113-44 8-28 45-11 9-16h48l12 40 29 8v154H0Z"/>
+<path fill="#ffc15e" opacity=".63" d="m70 24 61 3 11 46-6 8-16-45-27-4-8 31zm90 20h19l14 45-15-12zm733 45 6-43 47-12 9-16h23l-18 12-10 13-41 12z"/>
+<path fill="#894134" d="m0 98 123 12 87 33 237-10 124 13 216-24 98-5 155-46v112H0Z"/>
+<path fill="#efad54" d="m0 146 201-8 86 6 222-4 169 8 204-14 158 7v209H0Z"/>
+<use href="#cactus" transform="translate(96 155) scale(.9)"/><use href="#cactus" transform="translate(902 146) scale(.66)"/>
+<path fill="#fbd077" d="M0 161 259 148l269 7 269-6 243 5v99H0Z"/>
+<path fill="url(#sand)" d="M70 151h900v82H70Z"/>
+<path fill="#cb703b" d="M0 269l232 4 233-13 331 15 244-13v88H0Z"/>
+<path fill="#8f4632" d="m0 284 97-5 88 41 169 4 30-8 109 10 304-19 68-18 69 20 106-13v54H0Z"/>
+<path fill="#502c29" d="m0 290 60 5 41 30 216 11 25-9 77 15 277-13 115-13 69 6 13-20 74-13 73-39v100H0Z"/>
+<use href="#cactus" transform="translate(27 316) scale(1.25)"/><use href="#cactus" transform="translate(992 324) scale(1.38)"/>
+<g id="target"><ellipse cx="520" cy="209" rx="40" ry="8" fill="#7c432b55"/><use href="#cactus" transform="translate(520 208) scale(.96)"/></g>
+</svg>
+<canvas width="2080" height="1240"></canvas>
+</div>
+<nav><div class="actions">
+<button data-mode="impact" aria-pressed="true">撞上植物</button><button data-mode="broken">中途击毁</button><button data-mode="stop">到时停车</button>
+</div><output aria-live="off"></output></nav>
+<div class="timeline"><button id="toggle">播放</button><input type="range" aria-label="时间" min="0" max="7" step=".01"><time></time><button id="audio">开启音效</button></div>
+</article>
+<footer><span>开局 30 秒解锁　·　冷却 20 秒　·　选择一行</span><span>特效预览　/　车身亮点表示乘客人数</span></footer>
+</main>
+<script type="module">
+import { drawMinecarts } from '../../mod/src/ui/minecartOverlay.js';
+import { cartX } from '../../mod/src/game/minecart.js';
+const $ = s => document.querySelector(s);
+const art = $('#art'), time = $('input'), g = $('canvas').getContext('2d');
+const whistle = new Audio('/mod/assets/cowboy/minecart_whistle.wav');
+const crash = new Audio('/mod/assets/cowboy/minecart_crash.wav');
+await art.decode();
+const [stamp, scene] = location.hash.slice(1).split(',');
+let mode = scene || 'impact', t = Number(stamp) || 0, playing = !stamp, sound = false;
+const speed = .78;
+const end = () => mode === 'impact' ? (8.35 - 4.55) / speed : mode === 'broken' ? 3.42 : 6;
+function play(clip) {
+  if (!sound) return;
+  clip.currentTime = 0;
+  clip.play().catch(() => {});
+}
+function render() {
+  const finish = t >= end() ? mode : undefined;
+  const hp = mode === 'broken' ? Math.max(0, 1200 - Math.floor(t / .57) * 200) : 1200 - Math.floor(t / 1.1) * 90;
+  const count = Math.min(4, 1 + Math.floor(t / 1.02));
+  const hit = mode === 'broken' ? Math.floor(t / .57) * .57 : Math.floor(t / 1.1) * 1.1;
+  const c = { id: 1, start: 0, speed, x: cartX(speed, Math.min(t, end())), lane: 2, hp, count, hit: hit || null, finish, ended: end() };
+  drawMinecarts(g, [c], t, art);
+  $('#target').style.opacity = mode === 'impact' && !finish ? 1 : 0;
+  const msg = mode === 'impact' ? '撞击！造成 800 点伤害' : mode === 'stop' ? '行驶满 6 秒，乘客下车' :
+    t < end() + 1 ? '车毁，乘客眩晕 1 秒' : '眩晕结束';
+  $('output').textContent = finish ? msg : hp + ' / 1200　·　乘客 ' + count + ' / 4';
+  $('time').textContent = t.toFixed(2) + ' s';
+  $('#toggle').textContent = playing ? '暂停' : '播放';
+  time.value = t;
+  for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === mode);
+}
+function pause() { playing = false; whistle.pause(); crash.pause(); }
+time.oninput = () => { pause(); t = Number(time.value); render(); };
+$('#toggle').onclick = () => { if (playing) pause(); else { if (t >= 7) t = 0; playing = true; if (!t) play(whistle); } render(); };
+$('#audio').onclick = () => {
+  sound = !sound;
+  $('#audio').textContent = sound ? '关闭音效' : '开启音效';
+  if (sound) { t = 0; playing = true; play(whistle); } else { whistle.pause(); crash.pause(); }
+};
+for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => {
+  pause(); mode = b.dataset.mode; t = 0; playing = true; play(whistle); render();
+};
+let last = performance.now();
+function step(now) {
+  if (playing) {
+    const prev = t;
+    t += Math.min(.1, (now - last) / 1000);
+    if (prev < end() && t >= end() && mode !== 'stop') {
+      play(crash);
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        $('.scene').animate([{translate:'0px'}, {translate:'-4px 2px'}, {translate:'3px -1px'}, {translate:'0px'}],155);
+    }
+    if (t >= end() + 1.4) { t = 0; play(whistle); }
+    render();
+  }
+  last = now;
+  requestAnimationFrame(step);
+}
+render();
+requestAnimationFrame(step);
+</script>
+</html>

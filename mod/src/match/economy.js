@@ -230,6 +230,7 @@ export const REASON_TEXT = {
   'portal-occupied': '这里已有传送门，请选另一个格子',
   'not-running': '对局尚未开始',
   'no-target': '没有可以作用的目标',
+  'keg-target': '请选择一只还没绑火药桶的友方僵尸',
   'sun-gone': '这颗腐朽阳光已消失',
   'rack-space': '后五列至少需要四个可放置武器架的格子',
   'bad-option': '请选择这个道具的一个选项',

@@ -27,7 +27,7 @@ const waterTags = new Set(['aquatic', 'deepAquatic', 'amphibious', 'aquavine', '
 const waterPlants = new Set(['tanglekelp', 'guacodile', 'seashroom', 'seashooter', 'seashooter_mgp',
   'lotorpedo', 'tallnut', 'aquavine', 'hollybarrierleaf', 'hollybarrierleafplantfood']);
 
-function plantTags(ctx, unit, type) {
+export function plantTags(ctx, unit, type) {
   if (unit?.TAGS) return unit.TAGS;
   try {
     const feature = ctx.plants?.getFeature?.(type);

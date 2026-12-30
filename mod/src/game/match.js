@@ -294,13 +294,13 @@ export class MatchController extends Emitter {
     return result;
   }
 
-  place(card, lane, col, option) {
+  place(card, lane, col, option, targetId) {
     if (this.state?.peerLost) return Promise.resolve({ ok: false, reason: 'disconnected' });
     if (!this.replica || this.state?.phase !== 'running') {
       this.log(`place ${card?.id} refused locally: phase ${this.state?.phase}`);
       return Promise.resolve({ ok: false, reason: 'not-running' });
     }
-    return this.replica.command(card.kind === 'zombie' ? 'placeZombie' : 'useItem', card.id, lane, col, option).then(r => {
+    return this.replica.command(card.kind === 'zombie' ? 'placeZombie' : 'useItem', card.id, lane, col, option, targetId).then(r => {
       this.log(`place ${card.id} @${lane},${col} -> ${r.ok ? 'ok' : r.reason}`);
       return r;
     });

@@ -9,7 +9,7 @@ import { knightHelmetHealth, mirrorKnightHelmet } from '../mod/src/game/nativeAr
 import { Replica } from '../mod/src/game/replica.js';
 import { M, packEntity } from '../shared/protocol.js';
 import { createBotLawn } from '../tools/bot-lawn.js';
-import { fakeGame, flush } from './fakeGame.js';
+import { fakeEngine, fakeGame, flush } from './fakeGame.js';
 import { LocalMatch } from './localMatch.js';
 
 const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, path]) =>
@@ -17,9 +17,9 @@ const texts = Object.fromEntries(Object.entries(DATA_FILES).map(([k, path]) =>
 const world = buildTables(texts).world('kongfu');
 const rackCard = world.items.find(i => i.id === 'weapon_rack');
 
-function match(t, game, engine = game.engine) {
+function match(t, game, engine = game.engine ?? fakeEngine(), testMode = false) {
   const packets = [], local = [];
-  const lawn = new LocalMatch({ world, ctx: game.ctx, engine, loadout: { zombies: ['kongfu'] },
+  const lawn = new LocalMatch({ world, ctx: game.ctx, engine, testMode, loadout: { zombies: ['kongfu'] },
     send: msg => packets.push(JSON.parse(JSON.stringify(msg))), onVisual: v => local.push(v) });
   lawn.begin();
   t.after(() => lawn.stop());
@@ -32,6 +32,100 @@ function match(t, game, engine = game.engine) {
   }
   return { lawn, packets, local, use, econ: lawn.econ };
 }
+
+test('bronze formation charges four energy once for three waves of six random bronze zombies', async t => {
+  const id = 'bronze_formation';
+  const types = ['kongfu_bronze_strong', 'kongfu_bronze_hook', 'kongfu_bronze_chi'];
+  const game = fakeGame({ knownTypes: new Set(types) });
+  const { lawn, use, econ, packets } = match(t, game);
+  const rolls = [0, .5, .99].flatMap(extra => [extra, 0, .5, .99, .99, .5, 0]);
+  lawn.items.random = () => rolls.shift();
+  econ.t = 59;
+  assert.equal(await use(id), 'locked');
+  game.tick(1);
+  econ.energy = 3;
+  assert.equal(await use(id), 'energy');
+  assert.equal(game.spawned.length, 0);
+  econ.energy = 4;
+  assert.equal(await use(id), null);
+  assert.equal(await use(id, 3), null); // Retransmitted command.
+  assert.equal(econ.energy, 0);
+  assert.equal(econ.cooldownLeft(id), 45);
+  assert.equal(game.spawned.length, 6);
+  game.tick(4);
+  lawn.pause.setDisconnected(true);
+  lawn.referee.disconnect();
+  game.tick(20);
+  lawn.referee.resume();
+  lawn.pause.setDisconnected(false);
+  game.tick(.999);
+  assert.equal(game.spawned.length, 6);
+  game.tick(.001);
+  await flush();
+  assert.equal(game.spawned.length, 12);
+  game.tick(4.99);
+  assert.equal(game.spawned.length, 12);
+  game.tick(.01);
+  await flush();
+  assert.equal(game.spawned.length, 18);
+  for (const [wave, extra] of [0, 2, 4].entries()) {
+    const units = game.find('zombie').slice(wave * 6, (wave + 1) * 6);
+    assert.deepEqual(units.map(z => z.lane), [0, 1, 2, 3, 4, extra]);
+    assert.deepEqual(units.map(z => z.codename), [...types, ...types.toReversed()]);
+    assert.ok(units.every(z => z.col === 8));
+  }
+  assert.equal(packets.filter(p => p.k === M.SPAWNED).length, 18);
+  assert.equal(econ.stats.itemsUsed, 1);
+  assert.equal(econ.stats.brainsSpent, 0);
+  assert.equal(econ.stats.zombiesPlaced, 0);
+  econ.energy = 4;
+  assert.equal(await use(id), 'cooldown');
+});
+
+test('bronze formation interleaves casts, catches up once after a long frame and stops on match end', async t => {
+  const game = fakeGame();
+  const { lawn, use } = match(t, game, fakeEngine(), true);
+  assert.equal(await use('bronze_formation'), null);
+  game.tick(2);
+  assert.equal(await use('bronze_formation'), null);
+  game.tick(5);
+  await flush();
+  assert.equal(game.spawned.length, 24);
+  game.tick(10);
+  await flush();
+  assert.equal(game.spawned.length, 36);
+  assert.equal(await use('bronze_formation'), null);
+  lawn.stop();
+  game.tick(20);
+  await flush();
+  assert.equal(game.spawned.length, 42);
+});
+
+test('a failed first bronze wave refunds energy and cancels both follow-up waves', async t => {
+  const game = fakeGame();
+  const engine = { spawnZombieAt: async () => [] };
+  const { use, econ } = match(t, game, engine);
+  econ.t = 60;
+  econ.energy = 4;
+  assert.equal(await use('bronze_formation'), 'spawn-failed');
+  assert.equal(econ.energy, 4);
+  assert.equal(econ.cooldownLeft('bronze_formation'), 0);
+  assert.equal(econ.stats.itemsUsed, 0);
+  delete engine.spawnZombieAt;
+  game.tick(15);
+  await flush();
+  assert.equal(game.spawned.length, 0);
+});
+
+test('the plant bot accepts summoned bronze zombies without enabling individual bronze cards', async t => {
+  const bot = createBotLawn(world);
+  const { use, packets } = match(t, bot, bot.engine, true);
+  assert.equal(bot.engine.supportsZombie('kongfu_bronze_chi'), false);
+  assert.equal(await use('bronze_formation'), null);
+  for (let i = 0; i < 110; i++) bot.step(.1);
+  await flush();
+  assert.equal(packets.filter(p => p.k === M.SPAWNED && p.e[2].startsWith('kongfu_bronze_')).length, 18);
+});
 
 test('chi hole spends one starting energy and plays once across retries, snapshots and reconnect', async t => {
   let casts = 0;
