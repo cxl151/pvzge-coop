@@ -57,6 +57,16 @@ export async function loadWorldTextures(ctx, world, log = () => {}) {
   const out = { brain: await get(BRAIN_TEXTURE), resource: await get(world.resource?.texture), items: {} };
   for (const item of world.items || []) {
     if (item.texture) { const t = await get(item.texture); if (t) out.items[item.id] = t; }
+    if (item.handler === 'minecartHeist') {
+      out.cartSounds = {};
+      for (const name of ['whistle', 'crash']) {
+        const path = 'assets/cowboy/minecart_' + name + '.wav';
+        try {
+          const bytes = await ctx.files.own().readBytes(path);
+          if (bytes) out.cartSounds[name] = new Uint8Array(bytes).buffer;
+        } catch (e) { log('sound ' + path + ': ' + e.message); }
+      }
+    }
   }
   return out;
 }

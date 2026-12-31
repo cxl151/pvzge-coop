@@ -15,7 +15,7 @@ const world = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([k,
 const [thunder, wind] = world.items;
 
 test('Sky skill icons ship as RGBA PNGs within the 256 px limit', () => {
-  for (const { texture } of [thunder, wind]) {
+  for (const { texture } of world.items) {
     const png = fs.readFileSync(new URL('../mod/' + texture, import.meta.url));
     assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
     assert.equal(png[25], 6, 'PNG color type must include alpha');

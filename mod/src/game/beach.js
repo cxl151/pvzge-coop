@@ -3,6 +3,7 @@ import { LANES, LAST_LAWN_COL, onLawn } from '../match/economy.js';
 // GE counts StartingWaveLocation from the zombie side. Only column 0 is dry.
 export const BEACH_TIDE_COLUMNS = 8;
 export const FIRST_WATER_COL = LAST_LAWN_COL + 1 - BEACH_TIDE_COLUMNS;
+export const TSUNAMI_PROTECTED_DEATH_CHANCE = .3;
 
 // Board coordinates are tile centres, from 0 to 8. Start and end beyond
 // the outermost tiles so the curling lip enters and leaves the lawn.
@@ -26,7 +27,7 @@ const waterTags = new Set(['aquatic', 'deepAquatic', 'amphibious', 'aquavine', '
 const waterPlants = new Set(['tanglekelp', 'guacodile', 'seashroom', 'seashooter', 'seashooter_mgp',
   'lotorpedo', 'tallnut', 'aquavine', 'hollybarrierleaf', 'hollybarrierleafplantfood']);
 
-function plantTags(ctx, unit, type) {
+export function plantTags(ctx, unit, type) {
   if (unit?.TAGS) return unit.TAGS;
   try {
     const feature = ctx.plants?.getFeature?.(type);
@@ -114,7 +115,7 @@ export class Tsunami {
       const { laneIndex: lane, columnIndex: col } = snap;
       const protectedPlant = pads.has(cell) || unit?.plantInLnC?.hasLilyPad ||
         !(engine.lilyPadColumn?.(lane, col) ?? col >= FIRST_WATER_COL);
-      if (protectedPlant && items.random() >= .1) continue;
+      if (protectedPlant && items.random() >= TSUNAMI_PROTECTED_DEATH_CHANCE) continue;
       this.drown(items, h, snap, unit, snap.columnIndex, age);
     }
     this.previous = positions;

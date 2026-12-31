@@ -1,4 +1,4 @@
-import { BURST_SECONDS, ROLL_SECONDS, STRAW_HP, rollX } from '../game/desert.js';
+import { BURST_SECONDS, PUSH_CELLS, ROLL_SECONDS, STRAW_HP, rollX } from '../game/desert.js';
 
 const tau = 2 * Math.PI;
 const clamp = t => Math.min(1, Math.max(0, t));
@@ -69,7 +69,7 @@ function straw(ctx, t, burst) {
 function shove(ctx, t) {
   ctx.save();
   ctx.globalAlpha = 1 - t * t;
-  ctx.translate(-28 - 40 * t, 0);
+  ctx.translate(-28 - 80 * PUSH_CELLS * t, 0);
   for (let i = 0; i < 2; i++) {
     ctx.beginPath();
     ctx.moveTo(0, -12);

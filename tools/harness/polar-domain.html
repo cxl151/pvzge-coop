@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>极寒领域 · 冰河世纪</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 52% 5%,#234f70,#101e38 60%,#081426);font:15px/1.5 "Microsoft YaHei",sans-serif;color:#f3fdff}
+main{width:min(92vw,1030px);padding:26px 0}
+header,footer,nav,.track,.brand{display:flex;gap:16px;align-items:center}
+header,footer{justify-content:space-between}
+h1{font-size:clamp(25px,3vw,37px);letter-spacing:.07em;margin:0;line-height:1.23;text-shadow:0 3px #145698}
+.brand img{width:clamp(60px,8vw,95px);filter:drop-shadow(0 7px 12px #17a7ff55)}
+small{color:#90e3ff;letter-spacing:.12em;font-weight:bold}
+.cost{color:#f8e9ab;margin-top:4px;font-size:14px}
+section{display:flex;gap:26px;text-align:center;color:#b8d6e6;font-size:13px}
+section strong{display:block;font:800 27px/1.3 system-ui;color:#a4f5ff}
+section div+div{border-left:1px solid #8edfff40;padding-left:26px}
+section div:nth-child(2) strong{color:#ffcd82}
+article{margin:20px 0 22px;position:relative;padding:64px 6% 42px;background:linear-gradient(160deg,#203f62,#152b4a);border:1px solid #5183a4;border-radius:23px;box-shadow:0 17px 50px #02071e50,inset 0 3px #c9faff10}
+.lawn{position:relative;aspect-ratio:9/5;display:grid;grid-template-columns:repeat(9,1fr);border-radius:9px;background:#7baabe;box-shadow:0 0 0 4px #183357,0 9px #13264b}
+.tile{background:linear-gradient(140deg,#d8f1e8aa,#b7e4ed33);box-shadow:inset 1px 2px 0 #cdeeee80,inset -1px -2px #43759966;border-radius:6px}
+.tile:nth-child(even){background:linear-gradient(135deg,#acd2dd55,#527fb144)}
+.tile:nth-child(7n){background:radial-gradient(ellipse at 27% 32%,#f2fcf77a 0 9%,transparent 11%),radial-gradient(ellipse at 50% 56%,#fff5 0 6%,transparent 8%)}
+#hud{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:200px}
+.actor{position:absolute;aspect-ratio:1;width:8.6%;background:radial-gradient(ellipse at 50% 88%,#17396360 0 24%,transparent 27%)}
+.bud{position:absolute;inset:14% 10% 21%;border:3px solid #154053;border-radius:52% 48% 48% 42%;background:radial-gradient(ellipse at 25% 20%,#faffcc 3%,#96eb64 15%,#54bc52 62%,#27814d 64%);transform:rotate(-7deg)}
+.bud:before,.walk:before{content:"";position:absolute;left:54%;top:36%;height:25%;width:10%;background:#122943;border-radius:50%;box-shadow:1em 0 #122943}
+.actor{font-size:clamp(5px,1.2vw,14px)}
+.leaf{position:absolute;left:13%;bottom:11%;border:2px solid #174653;border-radius:0 100% 0 100%;background:#349743;width:43%;height:32%}
+.leaf+.leaf{left:46%;transform:scaleX(-1)}
+.fire .bud{border-top-left-radius:2%;border-color:#763138;transform:rotate(12deg);background:radial-gradient(ellipse at 50% 85%,#fff180,#ff983b 45%,#e64428 70%);box-shadow:0 0 12px #ff9e2c}
+.walk{position:absolute;inset:21% 12% 8%;background:radial-gradient(ellipse at top,#918ad9 10%,#5753aa 65%,#332f73 66%);border:3px solid #262457;border-radius:46% 49% 32% 32%}
+.walk:before{background:#fffba8;box-shadow:1em 0 #fffba8;left:18%;top:43%;height:21%}
+.walk:after{content:"";position:absolute;inset:-18% -9% 65%;background:linear-gradient(145deg,#fff,#8ad5ea 48%,#3674ac 50%);border:2px solid #25395e;border-radius:75% 75% 18% 20%;transform:rotate(-9deg)}
+.shot{position:absolute;width:2.1%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 34% 25%,white,#b7ff6e 25%,#41a846 73%);border:2px solid #215554}
+.shot.fire{background:radial-gradient(circle at 40% 35%,#fff,#ffde50 29%,#f6641c 68%);box-shadow:0 0 11px #ff822c;border-color:#bf362e}
+#effect canvas{z-index:2}
+button{border:1px solid #4d88ac;background:#204667;color:#d9f8ff;padding:9px 21px;border-radius:10px;cursor:pointer;font:700 15px "Microsoft YaHei",sans-serif}
+#toggle{color:#0c3654;background:linear-gradient(#bffffc,#67d6ff);border-color:#b0fcff;box-shadow:inset 0 -3px #3aa4e2}
+button:hover{filter:brightness(1.13)}
+.track{flex:1}input{width:100%;accent-color:#59ddff;cursor:pointer}output{color:#b6f4ff;min-width:104px;text-align:right;font-variant-numeric:tabular-nums}
+p{text-align:center;font-size:13px;color:#9bbad4;margin:18px 0 0}
+@media(max-width:660px){header,footer{align-items:stretch;flex-direction:column}section,nav{justify-content:space-evenly}section,section div+div{gap:6px;padding-left:6px}article{padding-bottom:26px}.bud,.walk,.shot,.leaf,.walk:after{border-width:1px}section strong{font-size:22px}}
+</style>
+<main>
+  <header>
+    <div class="brand"><img src="../../mod/assets/iceage/polar_domain.png" alt=""><div>
+      <small>冰河世纪 · 僵尸技能 03</small><h1>极寒领域</h1><div class="cost">2 点能量　·　持续 15 秒</div></div></div>
+    <section><div>普通植物攻速<strong>−50%</strong></div><div>火焰植物攻击力<strong>−20%</strong></div><div>己方僵尸移速<strong>+50%</strong></div></section>
+  </header>
+  <article><div id="hud"></div><div class="lawn"></div><div id="effect"></div></article>
+  <footer><nav><button id="toggle">暂停</button><button id="replay">重新施放</button></nav>
+    <div class="track"><input id="seek" type="range" min="0" max="15" value="0" step=".01" aria-label="施放后时间"><output></output></div>
+  </footer>
+  <p>示意草坪使用游戏内的领域特效与计时条。橙色植物保持原攻速，拖动滑块可查看任意时刻。</p>
+</main>
+<script type="module">
+import { polarStatus, PolarDomainOverlay } from '../../mod/src/ui/polarDomainOverlay.js';
+import { POLAR_SECONDS } from '../../mod/src/game/polarDomain.js';
+import { STYLES } from '../../mod/src/ui/styles.js';
+const el = sel => document.querySelector(sel);
+const hud = el('#hud').attachShadow({ mode: 'open' });
+hud.innerHTML = '<style>' + STYLES + '.timer{position:static;transform:none;min-width:0;padding:0;background:none;border:none;font-family:Microsoft YaHei,sans-serif}</style><div class="timer"></div>';
+const bar = hud.querySelector('.timer');
+const lawn = el('.lawn'), slider = el('#seek'), toggle = el('#toggle');
+const overlay = new PolarDomainOverlay(el('#effect'));
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+lawn.innerHTML = '<div class="tile"></div>'.repeat(45);
+function actor(cls,lane) {
+  const unit = document.createElement('div');
+  unit.className = cls;
+  unit.style.top = (lane * 20 + (cls.includes('shot') ? 9 : 2)) + '%';
+  lawn.append(unit);
+  return unit;
+}
+const rows = [0,1,2,3,4].map(lane => {
+  const fire = lane === 1 || lane === 3 ? ' fire' : '';
+  const plant = actor('actor'+fire, lane);
+  plant.style.left = (lane===2 ? 4 : 13)+'%';
+  plant.innerHTML = '<div class="leaf"></div><div class="leaf"></div><div class="bud"></div>';
+  const walker = actor('actor',lane);
+  walker.innerHTML = '<div class="walk"></div>';
+  return { plant, walker, shot:actor('shot'+fire,lane), cycle: fire ? 1.4 : 2.8 };
+});
+const fixed = new URL(location.href).searchParams.get('t');
+let time = Math.max(0, Math.min(POLAR_SECONDS, Number(fixed) || 0)), playing = fixed == null && !reduced, prev = performance.now(), seconds;
+function paint() {
+  const left = POLAR_SECONDS-time;
+  if (seconds !== Math.ceil(left)) {
+    seconds = Math.ceil(left);
+    bar.innerHTML = polarStatus(seconds) || '<div class="crisis">领域已结束</div>';
+  }
+  const box = lawn.getBoundingClientRect();
+  overlay.render([[box],[],[],[],{8: box}],left,reduced);
+  rows.forEach(({walker,shot,cycle},i)=>{
+    const end = 86 - time * 2.45 - [4,14,0,8,16][i];
+    walker.style.left = end + '%';
+    const start = i===2 ? 11 : 20;
+    const progress = (time + .18*i) % cycle * 63;
+    shot.hidden = progress >= end - start;
+    shot.style.left = (start + Math.min(end - start,progress))+'%';
+  });
+  toggle.textContent = playing ? '暂停' : '播放';
+  slider.value = time;
+  el('output').textContent = time.toFixed(1)+' / 15.0 秒';
+}
+function tick(now) {
+  if (playing) {
+    time = Math.min(POLAR_SECONDS,time+(now-prev)/1000);
+    if (time === POLAR_SECONDS) playing = false;
+    paint();
+  }
+  prev=now;
+  requestAnimationFrame(tick);
+}
+function restart() { time=0; playing=true; paint(); }
+toggle.onclick = () => { if(time>=POLAR_SECONDS) restart(); else {playing=!playing;paint();} };
+el('#replay').onclick = restart;
+slider.oninput = () => { playing=false;time=Number(slider.value);paint(); };
+addEventListener('resize', paint);
+addEventListener('scroll', paint, {passive:true});
+paint();
+requestAnimationFrame(tick);
+</script>
+</html>

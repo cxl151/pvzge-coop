@@ -1,10 +1,14 @@
 import { LANES, LAST_LAWN_COL, onLawn } from '../mod/src/match/economy.js';
-import { fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
+import { BRONZE_TYPES, fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE } from '../mod/src/game/items.js';
 import { WIND_SPEED } from '../mod/src/game/sky.js';
+import { CART_HP, CART_START, WALK_SPEED } from '../mod/src/game/minecart.js';
+import { TRANSPORT, TRANSPORT_HP, PARATROOPER, HOVER_COL, transportX } from '../mod/src/game/skyRaid.js';
+import { POLAR_RATE, POLAR_WALK, POLAR_FIRE_POWER } from '../mod/src/game/polarDomain.js';
 import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
 import { ICEBLOCK_TYPE, WIND_ROW_GAP, SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
 import { OCTOPUS_TYPE, OCTOPUS_HP } from '../mod/src/game/octopus.js';
+import { IDOL_HP } from '../shared/sunPlunder.js';
 import { CRISIS_FACTOR, isMechanicalType } from '../mod/src/game/future.js';
 import { PARTY } from '../mod/src/game/eighties.js';
 import { BOOST_FACTOR } from '../mod/src/game/nativeBoost.js';
@@ -13,6 +17,7 @@ import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/k
 const PLANTS = {
   sunflower: { cost: 50, hp: 300, cooldown: 5, interval: 9 },
   peashooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
+  firepeashooter: { hp: 300, interval: 1.4, fire: true },
   skyshooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
   wallnut: { cost: 50, hp: 1200, cooldown: 15 },
   lilypad: { cost: 25, hp: 300, cooldown: 5 },
@@ -45,6 +50,7 @@ export function createBotLawn(world) {
   const racks = new Map(), bindings = new Map(), holes = [];
   const snowstorms = [], winds = [];
   const bound = p => bindings.has(key(p.lane, p.col));
+  let absorbSun;
   const canBindOctopus = (lane, col) => {
     const p = topPlant(key(lane, col));
     return onLawn(lane, col) && !!p && !bound(p) && !isPotion(p.type);
@@ -68,9 +74,10 @@ export function createBotLawn(world) {
     simulatedTypes.has(type) || (future && isMechanicalType(type));
   // Allow summoned waves to be tested with basic movement. Individual cards still
   // require native abilities and are checked via supportsZombie before spawning.
-  const summonTypes = new Set(world.id === 'cowboy' ? GOLD_RUSH_TYPES : world.id === 'pirate' ? PIRATE_LANDING_WAVE : []);
+  const summonTypes = new Set({ cowboy: GOLD_RUSH_TYPES, pirate: PIRATE_LANDING_WAVE, kongfu: BRONZE_TYPES }[world.id]);
   const sky = world.id === 'sky';
   const shooter = sky ? 'skyshooter' : 'peashooter';
+  let polar = false;
   let windy = false;
   let crisis = false;
   let party = null;
@@ -104,12 +111,13 @@ export function createBotLawn(world) {
     id: e.id, kind: e.kind, codename: e.type, laneIndex: e.lane, columnIndex: e.col,
     position: { x: e.x }, team: teamOf(e), alive: entities.has(e.id),
     // Simulated zombie health is for combat only. The client draws its native armor at native health.
-    health: e.kind === 'zombie' ? null : { totalCurrent: e.hp, totalMax: e.maxHp },
+    health: e.kind === 'zombie' && e.type !== TRANSPORT ? null : { totalCurrent: e.hp, totalMax: e.maxHp },
   });
   const handle = e => ({
     id: e.id, kind: e.kind, codename: e.type, team: teamOf(e),
     snapshot: () => snapshot(e), isAlive: () => entities.has(e.id),
     damage: (amount, options) => {
+      if (e.inCart) return { ok: true };
       const type = options?.damageType;
       const fire = type === 'fire' || type === 1;
       if (e.type === ICEBLOCK_TYPE && fire) amount *= 3;
@@ -139,7 +147,7 @@ export function createBotLawn(world) {
     entities.set(e.id, e);
     if (kind === 'plant') (type === 'lilypad' ? pads : plants).set(key(lane, col), e);
     if (kind === 'tomb' && RACK_TYPES.includes(type)) racks.set(key(lane, col), e);
-    if (kind === 'tomb' && (type === OCTOPUS_TYPE || type === ICEBLOCK_TYPE)) bindings.set(key(lane, col), e);
+    if (kind === 'tomb' && (type === OCTOPUS_TYPE || type === ICEBLOCK_TYPE || type === 'sun_plunder')) bindings.set(key(lane, col), e);
     for (const w of watches) {
       if (w.kind === kind) w.fn({ type: 'added', handle: handle(e), current: snapshot(e) });
     }
@@ -308,10 +316,12 @@ export function createBotLawn(world) {
     if (front && entities.has(front.id)) lose();
   }
 
-  function dropSun(col, lane, fromSky) {
+  function dropSun(col, lane, fromSky, value = DEFAULT_SUN_VALUE) {
+    absorbSun?.(value, col, lane - (fromSky ? 7 : .4), remainder => { value = remainder; });
+    if (!value) return;
     const airTime = fromSky ? 2.7 : .55;
     const collectAt = fromSky ? skyAt + .8 : t + .8;
-    drops.push({ id: ++sunSeq, col, lane, fromSky, value: DEFAULT_SUN_VALUE, start: t, airTime, collectAt });
+    drops.push({ id: ++sunSeq, col, lane, fromSky, value, start: t, airTime, collectAt });
   }
 
   function sunSnapshot() {
@@ -322,13 +332,14 @@ export function createBotLawn(world) {
     });
   }
 
-  const peaFrame = p => [p.id, 'pea', p.lane, p.x, .31, 0, .42, .42, 'Idle'];
+  const peaFrame = p => [p.id, p.fire ? 'pea_flame_yellow' : 'pea', p.lane, p.x, .31, 0, .42, .42, 'Idle'];
   function advancePeas(rows, dt) {
     for (let i = peas.length - 1; i >= 0; i--) {
       const pea = peas[i];
       const next = pea.x + dt * 7;
-      const target = rows[pea.lane].find(z => z.x >= pea.x - .25 && z.x <= next + .25 && entities.has(z.id));
-      const shield = intercept?.(pea.lane, pea.x, next, 25, edge => target && target.x - .25 < edge);
+      const target = rows[pea.lane].find(z => !z.inCart && z.x >= pea.x - (z.cart ? .55 : .25) &&
+        z.x <= next + (z.cart ? .55 : .25) && entities.has(z.id));
+      const shield = intercept?.(pea.lane, pea.x, next, pea.damage, edge => target && target.x - (target.cart ? .55 : .25) < edge);
       if (shield != null) {
         pea.x = shield;
         hits.push([...peaFrame(pea), true]);
@@ -338,7 +349,8 @@ export function createBotLawn(world) {
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
-        const damage = absorbFrost(target.frost, 25 * incoming(target), false);
+        const melt = target.type === ICEBLOCK_TYPE && pea.fire ? 3 : 1;
+        const damage = absorbFrost(target.frost, pea.damage * melt * incoming(target), pea.fire);
         const blocked = Math.min(target.helmet || 0, damage);
         if (blocked) target.helmet -= blocked;
         target.hp -= damage - blocked;
@@ -357,7 +369,9 @@ export function createBotLawn(world) {
         const tile = key(lane, col);
         const block = bindings.get(tile);
         if (block?.type === ICEBLOCK_TYPE) block.hp = block.maxHp;
-        else if (!block && !racks.has(tile) && plants.has(tile)) add('tomb', ICEBLOCK_TYPE, lane, col);
+        else if (!block && !racks.has(tile) && plants.has(tile) && !PLANTS[plants.get(tile).type]?.fire) {
+          add('tomb', ICEBLOCK_TYPE, lane, col);
+        }
       }
       if (wave.signal.aborted || wave.next === WIND_TILES.length) winds.splice(i, 1);
     }
@@ -419,23 +433,32 @@ export function createBotLawn(world) {
       if (p.chargeUntil <= t) delete p.charge;
       if (p.dizzy || bound(p) || p.charge === -2) { p.next += dt; continue; }
       if (p.charge === 0) p.next += dt / 2;
+      if (polar && p.type === shooter) p.next += dt * (1 - POLAR_RATE);
       if (p.next > t) continue;
       if (p.type === 'sunflower') {
         dropSun(p.col, p.lane, false);
         p.next = t + PLANTS.sunflower.interval;
-      } else if (p.type === shooter) {
+      } else if (p.type === shooter || PLANTS[p.type]?.fire) {
         const target = targets[p.lane].find(z => z.x > p.x && entities.has(z.id)
           && !fog.some(([lane, col]) => z.lane === lane && z.col === col));
         if (target) {
           p.shot = { id: ++seq, at: t };
-          peas.push({ id: p.shot.id, lane: p.lane, x: p.x + .4 });
-          p.next = t + PLANTS[shooter].interval;
+          const fire = !!PLANTS[p.type].fire;
+          const damage = 25 * (polar && fire ? POLAR_FIRE_POWER : 1);
+          peas.push({ id: p.shot.id, lane: p.lane, x: p.x + .4, damage, fire });
+          p.next = t + PLANTS[p.type].interval;
         }
       }
     }
     for (const [lane, row] of rows.entries()) {
       for (const z of row) {
-        if (!entities.has(z.id)) continue;
+        if (!entities.has(z.id) || z.type === TRANSPORT || z.cart || z.riding) continue;
+        if (z.descent) {
+          const age = t - z.descent.start;
+          z.x = z.col + (HOVER_COL - z.col) * Math.max(0, 1 - age);
+          if (age < 1) continue;
+          delete z.descent;
+        }
         if (z.storm) {
           const age = t - z.storm.at;
           z.x = z.storm.target + (LAST_LAWN_COL - z.storm.target) * Math.max(0, 1 - age / 3) ** 2;
@@ -447,7 +470,8 @@ export function createBotLawn(world) {
         const p = topPlant(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
-        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : .26) * dt * (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
+        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : WALK_SPEED) * dt * (polar ? POLAR_WALK : 1) *
+          (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -495,6 +519,69 @@ export function createBotLawn(world) {
   };
   const engine = {
     supportsZombie,
+    spawnMinecart(lane) {
+      const cart = add('zombie', 'minecart', lane, LAST_LAWN_COL);
+      cart.cart = true;
+      cart.x = CART_START;
+      cart.hp = cart.maxHp = CART_HP;
+      return {
+        id: cart.id, walkSpeed: WALK_SPEED,
+        health: () => entities.has(cart.id) ? cart.hp : 0,
+        move(x) { cart.x = x; cart.col = Math.round(x); },
+        close() { remove(cart); },
+      };
+    },
+    boardMinecart(id, lane) {
+      const z = entities.get(id);
+      if (!z || z.lane !== lane || z.cart || z.riding) return;
+      z.riding = z.inCart = true;
+      z.pose = 'idle';
+      return {
+        alive: () => entities.has(id),
+        move(x, lift) { z.x = x; z.col = Math.round(x); z.lift = lift; },
+        unload() { z.inCart = false; },
+        close() { z.riding = z.inCart = false; delete z.lift; },
+      };
+    },
+    minecartHit(_id, lane, col, damage) {
+      const plant = topPlant(key(lane, col));
+      if (plant) handle(plant).damage(damage);
+      return true;
+    },
+    spawnSunIdol(lane, col, absorb) {
+      if (!freeCell(lane, col)) return;
+      const idol = add('tomb', 'sun_plunder', lane, col);
+      idol.hp = idol.maxHp = IDOL_HP;
+      absorbSun = absorb;
+      return {
+        health: () => entities.has(idol.id) ? idol.hp : 0,
+        close() { absorbSun = null; remove(idol); },
+        scatter(value) {
+          for (let left = value; left > 0; left -= DEFAULT_SUN_VALUE) {
+            dropSun(col, lane, false, Math.min(left, DEFAULT_SUN_VALUE));
+          }
+        },
+      };
+    },
+    spawnSkyTransport(lane) {
+      const ship = add('zombie', TRANSPORT, lane, HOVER_COL);
+      ship.hp = ship.maxHp = TRANSPORT_HP;
+      ship.x = transportX(0);
+      ship.opened = -Infinity;
+      return {
+        id: ship.id,
+        health: () => entities.has(ship.id) ? ship.hp : 0,
+        move(x) { ship.x = x; },
+        open() { ship.opened = t; },
+        drop(col) {
+          const imp = add('zombie', PARATROOPER, lane, col);
+          imp.x = HOVER_COL;
+          imp.descent = { start: t };
+          return imp.id;
+        },
+        close: () => remove(ship),
+      };
+    },
     createFrostArmor: () => ({
       cast() {
         let equipped = false;
@@ -509,6 +596,10 @@ export function createBotLawn(world) {
       tick() {},
       close() { for (const z of entities.values()) delete z.frost; },
     }),
+    startPolarDomain() {
+      polar = true;
+      return { close() { polar = false; } };
+    },
     castSnowstorm(type, signal, announce) {
       if (!supportsZombie(type) || signal.aborted) return false;
       winds.push({ at: t, signal, next: 0 });
@@ -615,10 +706,11 @@ export function createBotLawn(world) {
     watchProjectiles: () => ({ snapshot: () => hits.splice(0).concat(peas.map(peaFrame)), close() {} }),
     plantAnimation(id) {
       const plant = entities.get(id);
-      if (plant?.type !== shooter) return;
+      if (plant?.type !== shooter && !PLANTS[plant?.type]?.fire) return;
       if (plant.dizzy || bound(plant)) return ['Idle', 0, 0, 0, 0];
       const shot = plant.shot;
-      return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
+      const rate = polar && plant.type === shooter ? POLAR_RATE : 1;
+      return shot && (t - shot.at) * rate < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2 * rate, rate] : ['Idle', 0, 0, t % 1, rate];
     },
     interceptFlatShots(callback) {
       intercept = callback;
@@ -634,6 +726,16 @@ export function createBotLawn(world) {
     },
     zombieFrame(id, _lane, x) {
       const zombie = entities.get(id);
+      if (zombie?.lift != null) return { boardX: x, elevation: zombie.lift, pose: zombie.pose };
+      if (zombie?.type === TRANSPORT) {
+        const age = t - zombie.opened;
+        return { boardX: x, elevation: .85, animation: age < .8
+          ? ['Jump', Math.round(zombie.opened * 1000), 1, age / .8, 1] : ['Waiting', 0, 0, t % 1, 1] };
+      }
+      if (zombie?.descent) {
+        const age = t - zombie.descent.start;
+        return { boardX: x, elevation: .85 * (1 - age ** 2), animation: ['Parachute_Open', 0, 0, age, 1] };
+      }
       const attack = zombie?.smash;
       return {
         boardX: x,

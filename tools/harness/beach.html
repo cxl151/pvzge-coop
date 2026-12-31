@@ -52,14 +52,15 @@
     <input type="range" min="0" step=".01" value="0" aria-label="调整播放时间">
     <label><input id="slow" type="checkbox"> 慢放</label>
   </footer>
-  <p>第 1 列是沙滩，可直接种普通植物。第 2–9 列是水域，种普通植物前需要铺莲叶。沙滩和莲叶上的普通植物每株有 10% 概率被冲走。</p>
+  <p>第 1 列是沙滩，可直接种普通植物。第 2–9 列是水域，种普通植物前需要铺莲叶。沙滩和莲叶上的普通植物每株每道浪有 <span id="chance"></span> 概率被冲走。</p>
   <p>绿色代表植物，紫色代表僵尸。白边标出本次幸存的单位。</p>
   <p id="result"></p>
 </main>
 <script type="module">
 import { drawTsunamis } from '/mod/src/ui/tsunamiOverlay.js';
-import { FIRST_WATER_COL, Tsunami, TSUNAMI_SECONDS, SWEEP_SECONDS } from '/mod/src/game/beach.js';
+import { FIRST_WATER_COL, Tsunami, TSUNAMI_SECONDS, SWEEP_SECONDS, TSUNAMI_PROTECTED_DEATH_CHANCE } from '/mod/src/game/beach.js';
 const find = selector => document.querySelector(selector);
+find('#chance').textContent = TSUNAMI_PROTECTED_DEATH_CHANCE * 100 + '%';
 find('section').style.setProperty('--shore', (70 + FIRST_WATER_COL * 100) / 1040 * 100 + '%');
 const ctx = find('canvas').getContext('2d');
 const slider = find('[type=range]'), toggle = find('#toggle');
@@ -119,7 +120,7 @@ function simulate(random) {
   const lost = hits.filter(hit => hit[3] === 'plant').length;
   find('#result').textContent = '本轮预览　' + rolls + ' 株普通植物参与判定，' + lost + ' 株被冲走。重播保留结果，重新抽取会再次独立判定。';
 }
-simulate(i => i === 2 ? .05 : .5);
+simulate(i => [2, 6, 9].includes(i) ? .2 : .5);
 let age = 0, playing = true, previous = performance.now();
 function show(time) {
   age = Math.min(TSUNAMI_SECONDS, Math.max(0, time));

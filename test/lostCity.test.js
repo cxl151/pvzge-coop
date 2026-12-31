@@ -9,13 +9,14 @@ import { Replica } from '../mod/src/game/replica.js';
 import { FLIGHT_SECONDS, pickDropCells, planFlight, readFlights } from '../mod/src/game/rainforestDrop.js';
 import { Hud } from '../mod/src/ui/hud.js';
 import { M } from '../shared/protocol.js';
-import { fakeGame } from './fakeGame.js';
+import { prepareSandbag, readTrapDrop } from '../mod/src/game/trapBombardment.js';
+import { fakeGame, flush } from './fakeGame.js';
 import { LocalMatch } from './localMatch.js';
 
 const tables = buildTables(Object.fromEntries(Object.entries(DATA_FILES).map(([key, file]) =>
   [key, fs.readFileSync(new URL('../mod/' + file, import.meta.url), 'utf8')])));
 const world = tables.world('lostcity');
-const [card, airdrop] = world.items;
+const [card, airdrop, bomb] = world.items;
 
 function match(t, engine) {
   const game = fakeGame(), packets = [];
@@ -122,7 +123,7 @@ test('missing ground fire capabilities still allow all eight cooldowns to be mir
   }
 });
 
-test('Lost City shows both skills with their own transparent icons and energy costs', () => {
+test('Lost City shows three skills with their own transparent icons and energy costs', () => {
   assert.equal(world.rules.night, 0);
   assert.equal(card.name, '电闪雷鸣');
   assert.notEqual(card.id, tables.world('sky').items[0].id);
@@ -132,7 +133,7 @@ test('Lost City shows both skills with their own transparent icons and energy co
   assert.equal(png.readUInt32BE(16), 256);
   assert.equal(png.readUInt32BE(20), 256);
   const hud = Object.assign(Object.create(Hud.prototype), { tables, match: {
-    state: { world: world.id, side: 'zombie', nativeCards: true, loadout: { items: [card.id, airdrop.id], zombies: [] } },
+    state: { world: world.id, side: 'zombie', nativeCards: true, loadout: { items: [card.id, airdrop.id, bomb.id], zombies: [] } },
   } });
   const bar = hud.barHtml({ energy: 2, t: 0 });
   assert.match(bar, /电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒/);
@@ -142,6 +143,161 @@ test('Lost City shows both skills with their own transparent icons and energy co
   assert.match(bar, /⚡1/);
   const plane = fs.readFileSync(new URL('../mod/' + airdrop.texture, import.meta.url));
   assert.equal(plane[25], 6);
+  assert.match(bar, /机关轰炸 · 开局 45 秒解锁，消耗 3 点能量，冷却 35 秒/);
+  assert.match(bar, /⚡3/);
+  const sack = fs.readFileSync(new URL('../mod/' + bomb.texture, import.meta.url));
+  assert.deepEqual([sack[25], sack.readUInt32BE(16), sack.readUInt32BE(20)], [6, 256, 256]);
+});
+
+test('bombardment highlights eight tiles and keeps the card selected after a miss', async () => {
+  const board = { querySelector: () => null }, notices = [], sent = [];
+  const rects = Array.from({ length: 5 }, (_, row) => Array.from({ length: 9 }, (_, col) => ({
+    left: col * 80, right: (col + 1) * 80, top: row * 90, bottom: (row + 1) * 90,
+  })));
+  const hud = Object.assign(Object.create(Hud.prototype), {
+    tables, update() {},
+    overlay: { layers: { board }, toast: msg => notices.push(msg) },
+    engine: {
+      canvas: () => ({ getBoundingClientRect: () => ({ left: 0, top: 0, right: 720, bottom: 450 }) }),
+      gridRects: () => rects,
+      screenToCell: (x, y) => ({ laneIndex: Math.floor(y / 90), columnIndex: Math.floor(x / 80) }),
+    },
+    match: {
+      state: { phase: 'running', world: world.id, side: 'zombie', loadout: { items: [bomb.id], zombies: [] } },
+      selectedId: bomb.id, select(id) { this.selectedId = id; },
+      place(item, lane, col) { sent.push([item.id, lane, col]); return { ok: true }; },
+    },
+  });
+  hud.tickBoard();
+  assert.equal(board.innerHTML.match(/class="trap-zone"/g).length, 8);
+  await hud.click(110, 120, rects);
+  assert.match(notices[0], /火焰陷阱或滚石陷阱/);
+  assert.equal(hud.selected, bomb);
+  assert.deepEqual(sent, []);
+  await hud.click(200, 225, rects);
+  assert.deepEqual(sent, [[bomb.id, 2, 2]]);
+  assert.equal(hud.selected, null);
+});
+
+test('only the eight traps are legal targets, including in test mode', async t => {
+  const { lawn } = match(t, {});
+  lawn.econ.t = 44;
+  lawn.econ.energy = 3;
+  const check = (lane, col) => lawn.econ.validate(bomb.id, lane, col);
+  assert.equal(check(0, 0).reason, 'locked');
+  lawn.econ.t = 45;
+  lawn.econ.energy = 2;
+  assert.equal(check(4, 8).reason, 'energy');
+  lawn.econ.energy = 3;
+  for (const testMode of [false, true]) {
+    lawn.econ.testMode = testMode;
+    for (let lane = 0; lane < 5; lane++) for (let col = 0; col < 9; col++) {
+      const legal = col === 8 || col === 0 && (lane === 0 || lane === 4) || col === 2 && lane === 2;
+      assert.equal(check(lane, col).reason, legal ? null : 'trap-cell');
+    }
+  }
+  assert.equal(check(0, 9).reason, 'outside-zone');
+  assert.equal(check(1.5, 8).reason, 'bad-lane');
+  assert.equal(check(0, null).reason, 'bad-column');
+  await lawn.onCommand({ id: bomb.id, seq: 1, lane: 3, col: 3 });
+  assert.equal(lawn.econ.energy, 3);
+  assert.equal(lawn.econ.cooldownLeft(bomb.id), 0);
+});
+
+test('a sandbag targets the tile center and leaves all damage to the native projectile', t => {
+  const previous = globalThis.System;
+  t.after(() => { globalThis.System = previous; });
+  const calls = [];
+  globalThis.System = { get: path => path.endsWith('/Projectiles.ts')
+    ? { PrjFunctions: { lobOneCabbageOnPos(...args) { calls.push(args); return {}; } } }
+    : { CharacterType: { default: 4 } } };
+  class Vec2 {
+    constructor(x, y) { Object.assign(this, { x, y }); }
+    clone() { return new Vec2(this.x, this.y); }
+  }
+  for (const [lane, col] of [[0, 0], [4, 0], [2, 2], [4, 8]]) {
+    const tile = { recoverCD: 5, trigger() { assert.fail('direct trigger bypasses native targeting'); } };
+    const layer = { isValid: true };
+    const square = {
+      getLnC: (r, c) => r === lane && c === col ? { TrapTiles: [tile] } : null,
+      getLane: r => r === lane && { prjLayer: layer },
+      getSquareWorldPosition: (r, c, x, y) => new Vec2((c + x) * 80, (r + y) * 90),
+    };
+    const launch = prepareSandbag({ Vec2 }, square, lane, col);
+    assert.ok(launch());
+    const center = new Vec2((col + .5) * 80, (lane + .5) * 90);
+    assert.deepEqual(calls.pop(), ['zomboss_lostcity_sandbag', center, 680, layer, center, .75, 4, 30, 0]);
+    assert.equal(tile.recoverCD, 5);
+    layer.isValid = false;
+    assert.equal(launch(), undefined);
+    assert.equal(prepareSandbag({ Vec2 }, square, lane, col), undefined);
+  }
+});
+
+test('trap warning survives pause and resync, launches once and spends three energy', async t => {
+  const shots = [];
+  const { game, lawn, packets } = match(t, {
+    prepareSandbag: (r, c) => () => { shots.push([r, c]); return {}; },
+  });
+  lawn.econ.t = 45;
+  lawn.econ.energy = 5;
+  const cmd = { seq: 1, id: bomb.id, lane: 2, col: 2 };
+  const result = lawn.onCommand(cmd);
+  await flush();
+  assert.equal(lawn.econ.energy, 2);
+  assert.equal(lawn.econ.cooldownLeft(bomb.id), 35);
+  game.tick(1);
+  lawn.onMessage({ k: M.PAUSE, paused: true });
+  game.tick(3);
+  lawn.onMessage({ k: M.PAUSE, paused: false });
+  lawn.pause.setDisconnected(true);
+  game.tick(6);
+  lawn.pause.setDisconnected(false);
+  lawn.onMessage({ k: M.RESYNC });
+  const snap = packets.findLast(p => p.k === M.SNAP);
+  assert.deepEqual(snap.sceneItems.trapBombardment, [2, 2, 1]);
+  assert.deepEqual(readTrapDrop(snap.sceneItems.trapBombardment, 81), { lane: 2, col: 2, start: 80 });
+  game.tick(.49);
+  assert.deepEqual(shots, []);
+  game.tick(.01);
+  await result;
+  await lawn.onCommand(cmd);
+  assert.deepEqual(shots, [[2, 2]]);
+  assert.equal(lawn.econ.stats.itemsUsed, 1);
+  assert.equal(lawn.econ.validate(bomb.id, 0, 8).reason, 'cooldown');
+  assert.equal(lawn.econ.cooldownLeft(card.id), 0);
+  game.tick(1);
+  assert.equal(lawn.items.snapshot().trapBombardment, undefined);
+  for (const frame of [null, [0, 1, 1], [5, 8, 0], [2, 2, -1], [0, 8, NaN], [0, 0, 2.5]]) {
+    assert.equal(readTrapDrop(frame, 12), null);
+  }
+});
+
+test('unsupported or rejected launches refund energy and cooldown, exit cancels a pending drop', async t => {
+  const engine = {};
+  const { game, lawn, packets } = match(t, engine);
+  lawn.econ.t = 45;
+  lawn.econ.energy = 3;
+  const drop = seq => lawn.onCommand({ seq, id: bomb.id, lane: 4, col: 8 });
+  await drop(1);
+  assert.equal(packets.at(-1).reason, 'unsupported');
+  assert.equal(lawn.econ.energy, 3);
+  engine.prepareSandbag = () => async () => null;
+  const failed = drop(2);
+  await flush();
+  game.tick(1.5);
+  await failed;
+  assert.equal(packets.at(-1).reason, 'spawn-failed');
+  assert.equal(lawn.econ.energy, 3);
+  assert.equal(lawn.econ.cooldownLeft(bomb.id), 0);
+  let launched = false;
+  engine.prepareSandbag = () => () => { launched = true; };
+  const cancelled = drop(3);
+  await flush();
+  lawn.stop();
+  await cancelled;
+  assert.equal(launched, false);
+  assert.equal(lawn.items.trapBombardment.drop, null);
 });
 
 test('one energy sends an expedition to four distinct interior cells, even on a fully planted lawn', async t => {

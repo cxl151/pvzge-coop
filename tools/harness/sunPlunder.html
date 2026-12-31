@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>神秘埃及 · 太阳神的掠夺</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:grid;place-items:center;min-height:100svh;background:radial-gradient(ellipse at 35% 5%,#16494e,#071c26 75%);color:#fff5db;font:600 15px system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(92vw,900px);margin:24px auto}header,footer,.values{display:flex;align-items:center;gap:15px}
+header{margin-bottom:20px}header img{width:67px}h1{margin:3px 0 0;font-size:30px;letter-spacing:.06em}
+small{color:#ebbe72;font-size:14px;letter-spacing:.14em}header div:last-child{margin-left:auto;text-align:right;line-height:1.9;color:#ffe4a4}
+canvas{display:block;width:100%;background:#cf9359;border-radius:16px;box-shadow:0 0 0 3px #f2c37a,0 12px 20px #0003}
+.values{justify-content:space-between;padding:16px 0;color:#ffde83;font-size:17px;font-variant-numeric:tabular-nums}
+button{font:inherit;color:#ecfff9;background:#265762;border:0;padding:10px 18px;border-radius:9px;cursor:pointer}
+#play{background:#ffd76b;color:#44281b}#hit{background:#b7402d}button:disabled{opacity:.45;cursor:default}
+input{flex:1;accent-color:#ffd76b;min-width:50px}p{font-size:14px;font-weight:400;line-height:1.75;color:#c2dedb;margin:16px 0 0}
+@media(max-width:640px){h1{font-size:20px}header{gap:6px}header img{width:42px}header div:last-child,small{font-size:11px}
+footer{flex-wrap:wrap;gap:8px}input{flex-basis:100%;order:4}.values,button{font-size:13px}button{padding:9px 12px}}
+</style>
+<main>
+<header><img id="art" alt="" src="../../mod/assets/egypt/sun_plunder.png"><div><small>神秘埃及 · 技能 03</small><h1>太阳神的掠夺</h1></div>
+<div>消耗 2 格绷带<br>75 秒解锁　冷却 40 秒</div></header>
+<canvas id="view" width="1800" height="670" aria-label="神像吸取阳光和击破演示"></canvas>
+<div class="values"><span id="hp"></span><span id="stored"></span><span id="time"></span></div>
+<footer><button id="play">暂停</button><button id="reset">重播</button><input id="seek" type="range" min="0" max="13" step=".01" value="0" aria-label="演示时间"><button id="hit">击破神像</button></footer>
+<p>演示中每隔 3 秒出现 25 点阳光。试试在倒计时结束前击破神像，或等它存活满 12 秒。<br>实际对战可选第 5–9 列的空格。神像只吸收新产生的阳光，最多储存 100 点。</p>
+</main>
+<script type="module">
+import { drawSunIdol } from '../../mod/src/ui/sunPlunderOverlay.js';
+import { IDOL_SECONDS, IDOL_HP, IDOL_CAP, FLIGHT_SECONDS } from '../../shared/sunPlunder.js';
+const $ = id => document.getElementById(id);
+const g = $('view').getContext('2d'), art = $('art');
+await art.decode();
+const sources = [[.9,1.2,1.6],[3.9,4.2,-1.2],[6.9,.8,.25],[9.9,3,-1]];
+let time = Number(new URLSearchParams(location.search).get('at')) || 0;
+let playing = !time, hit = Infinity, previous = performance.now();
+function paint() {
+  const broken = hit <= time, end = Math.min(hit, IDOL_SECONDS), done = time >= end;
+  const drops = sources.filter(([start]) => start <= time && start < end);
+  const stored = Math.min(IDOL_CAP,drops.length * 25);
+  const flights = drops.filter(([start]) => time - start < FLIGHT_SECONDS).map(([start,x,y]) => ({start,x,y}));
+  const hp = broken ? 0 : IDOL_HP;
+  g.setTransform(2,0,0,2,0,0);
+  g.fillStyle = '#9c5c37'; g.fillRect(0,0,900,335);
+  for(let row=0; row<3; row++) for(let col=0; col<9; col++){
+    const x=100*col, y=100*row;
+    g.fillStyle = (row+col)%2 ? '#db9954' : '#e7b267';
+    g.fillRect(x+1,y+1,98,98);
+    g.fillStyle = '#ffdd905e'; g.fillRect(x+1,y+1,98,4);
+    g.fillStyle = '#874b3026'; g.fillRect(x+1,y+92,98,7);
+    g.fillStyle = '#67381e25';
+    for(let i=0;i<4;i++)g.fillRect(x+12+(row*53+col*41+i*17)%67,y+13+(row*23+col*37+i*43)%70,3+i*2,2);
+  }
+  g.fillStyle='#642e2454'; g.fillRect(0,0,400,300);
+  g.textAlign='center'; g.font='bold 15px system-ui';
+  for(let i=0; i<9; i++){g.fillStyle=i<4?'#efc8a0':'#ffec96';g.fillText(i+1,i*100+50,323)}
+  drawSunIdol(g,{lane:1,col:6,hp,stored,flights,start:0,end:done?end:null},time,art);
+  if(broken) for(let i=0;i<drops.length;i++){
+    const k=Math.min(1,(time-end)*1.6), dx=i-(drops.length-1)/2;
+    g.fillStyle='#ffe94b';g.strokeStyle='#b55212';g.lineWidth=3;g.beginPath();
+    g.arc(650+dx*62*k,140+85*k-270*k*(1-k),19,0,Math.PI*2);g.fill();g.stroke();
+    g.fillStyle='#68370d';g.fillText('25',650+dx*62*k,145+85*k-270*k*(1-k));
+  }
+  $('hp').textContent=done ? broken?'神像已击破':'神像已消失' : '生命 '+hp;
+  $('stored').textContent=done ? (broken?'掉落阳光 ':'获得脑子 ')+stored : '储存阳光 '+stored+' / '+IDOL_CAP;
+  $('time').textContent=done?'已结算':'剩余 '+Math.ceil(IDOL_SECONDS-time)+' 秒';
+  $('seek').value=time;
+  $('hit').disabled=done;
+  $('play').textContent=playing?'暂停':time>=end+1?'重播':'继续';
+}
+function reset(){time=0;hit=Infinity;playing=true;paint()}
+$('play').onclick=()=>{if(time>=Math.min(hit,IDOL_SECONDS)+1)reset();else playing=!playing;paint()};
+$('reset').onclick=reset;
+$('hit').onclick=()=>{hit=time;playing=true;paint()};
+$('seek').oninput=event=>{time=Number(event.target.value);hit=Infinity;playing=false;paint()};
+function frame(now){
+  if(playing){
+    const finish=Math.min(hit,IDOL_SECONDS)+1;
+    time=Math.min(finish,time+Math.min(.1,(now-previous)/1000));
+    if(time>=finish)playing=false;
+    paint();
+  }
+  previous=now;requestAnimationFrame(frame);
+}
+paint();requestAnimationFrame(frame);
+</script>
+</html>

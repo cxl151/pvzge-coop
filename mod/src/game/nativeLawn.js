@@ -1,7 +1,7 @@
 // Native lawn adapter. Reports observations and runs only commands approved by the host helper.
 import { M, SIDES, SNAPSHOT_MS, packEntity, isZombieLife, zombieLifeId, plantLifeId } from '../../../shared/protocol.js';
 import { MatchPause } from './matchPause.js';
-import { itemChoice, MAX_SPAWN_COL } from '../match/economy.js';
+import { itemChoice, MAX_SPAWN_COL, onLawn } from '../match/economy.js';
 import { SceneItems, isPotion, plantSunCost } from './items.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { RACK_TYPES } from './kongfu.js';
@@ -31,6 +31,7 @@ export class NativeLawn {
       spawnZombie: (type, lane, col, entrance) => this.spawnZombie(type, lane, col, entrance),
       announceZombie: (id, type) => this.announceZombie(id, type),
       spawnType: id => this.zombies.get(id)?.type,
+      armKeg: (lane, col, damage, targetId) => this.armKeg(lane, col, damage, targetId),
       onDrowned: (snap, x) => this.onDrowned(snap, x),
       moved: handles => this.announceMove(handles), now: () => this.time });
     this.commands = new Map();
@@ -112,6 +113,7 @@ export class NativeLawn {
       this.pause.start(this.ctx);
     }
     if (msg.k === M.RESYNC) this.sendSnapshot(true);
+    if (msg.k === M.SNAP) this.items.sunPlunder?.confirm(msg.sceneItems?.sunPlunder);
     if (msg.k === M.SNAP && this.items.handlers.has('decaySun')) {
       this.decaySuns = readDecaySuns(msg.sceneItems?.decaySun, this.time);
     }
@@ -121,6 +123,7 @@ export class NativeLawn {
       for (const [rawId, life] of this.zombies) {
         if (life.id !== msg.id) continue;
         this.releaseZombie(rawId);
+        this.detonateKeg(life, msg.position);
         this.deadZombies.add(rawId);
         try {
           if (life.handle && !life.handle.signal?.aborted && life.handle.isAlive()) life.handle.eliminate();
@@ -184,6 +187,7 @@ export class NativeLawn {
       if (life && h) life.handle = h;
       const boost = this.items.party?.effect ?? this.items.crisis;
       try { frame = this.engine.zombieFrame?.(snap.id, snap.laneIndex, snap.position?.x, boost); } catch {}
+      if (life?.keg) this.updateKegPosition(life, snap, frame);
       const frostHp = this.items.frostArmor?.hp(snap.id);
       if (frostHp > 0) frame = { ...frame, frostHp };
       if (life && !life.unwatchDeath && Number.isInteger(snap.laneIndex)) {
@@ -253,6 +257,7 @@ export class NativeLawn {
       if (kind !== 'plant' && previous) return;
       let tuple;
       try { tuple = packEntity(this.describeHandle(ev.handle, kind)); } catch { return; }
+      if (kind === 'tomb' && this.items.sunPlunder?.occupies(tuple[3], tuple[4])) return;
       if (previous?.id === tuple[0]) return;
       if (kind !== 'plant') this.known.set(ev.current.id, { id: tuple[0], kind });
       this.publish({ k: M.SPAWNED, e: tuple });
@@ -276,10 +281,13 @@ export class NativeLawn {
     if (this.items.drowning === before?.id) return; // onDrowned confirms this after the native action.
     const life = this.zombies.get(before?.id);
     if (life) {
+      if (ev.target?.signal?.aborted && life.handle?.signal && !life.handle.signal.aborted) return;
+      let frame;
       try {
-        const frame = this.engine.zombieFrame?.(before.id, before.laneIndex, before.position?.x);
+        frame = this.engine.zombieFrame?.(before.id, before.laneIndex, before.position?.x);
         if (Number.isFinite(frame?.boardX)) life.lastPosition = [before.laneIndex, frame.boardX];
       } catch {}
+      if (life.keg) this.updateKegPosition(life, before, frame);
       this.queueDeath(before.id, life);
       return;
     }
@@ -319,6 +327,7 @@ export class NativeLawn {
   queueDeath(rawId, life) {
     if (this.deadZombies.has(rawId)) return;
     this.deadZombies.add(rawId);
+    life.dying = true;
     // A synchronous playDie or meetMower can supply the exact action after watchDeath fires.
     queueMicrotask(() => {
       if (this.running && this.zombies.get(rawId) === life) this.retireZombie(rawId);
@@ -356,7 +365,7 @@ export class NativeLawn {
     if (this.running) this.send({ k: M.EXECUTED, seq: msg.seq, ...result });
   }
 
-  async executeCommand({ id, lane, col, option, op }) {
+  async executeCommand({ id, lane, col, option, op, seq, targetId }) {
     if (op === 'detonateSun' && this.running) {
       let result;
       try { result = this.items.detonateSun(id, lane, col); }
@@ -378,7 +387,8 @@ export class NativeLawn {
     }
     let result;
     try {
-      result = card.kind === 'zombie' ? await this.spawnZombie(card.type, lane, col) : await this.items.use(card, lane, col);
+      result = card.kind === 'zombie' ? await this.spawnZombie(card.type, lane, col)
+        : await this.items.use(card, lane, col, seq, targetId);
     } catch (e) {
       this.log('command failed: ' + e.message);
       result = { ok: false, reason: 'spawn-failed' };
@@ -437,7 +447,7 @@ export class NativeLawn {
     if (current) {
       // A snapshot can run before the spawn command completes and supply only the base type.
       if (!nativeType) return current;
-      if (!current.type) {
+      if (!current.type && !current.dying) {
         current.type = nativeType;
         return current;
       }
@@ -457,10 +467,50 @@ export class NativeLawn {
     return life;
   }
 
+  armKeg(lane, col, damage, targetId) {
+    const refused = { ok: false, reason: 'keg-target' };
+    if (!onLawn(lane, col) || !(damage > 0)) return refused;
+    let best;
+    for (const h of this.ctx.entities.list({ kind: 'zombie', alive: true })) {
+      const life = this.zombies.get(h.id);
+      if (this.deadZombies.has(h.id) || h.signal?.aborted || life?.keg || (targetId && life?.id !== targetId)) continue;
+      try {
+        const snap = h.snapshot();
+        if (!snap.alive || (snap.team ?? h.team) !== 'zombie' || snap.laneIndex !== lane) continue;
+        const frame = this.engine.zombieFrame?.(h.id, lane, snap.position?.x);
+        if (frame?.hypnotized) continue;
+        const x = Number.isFinite(frame?.boardX) ? frame.boardX : snap.columnIndex;
+        // A moving target may have crossed a cell boundary since the click.
+        // An explicit ID must never fall through to a different zombie.
+        if (!onLawn(lane, Math.round(x)) || (!targetId && Math.round(x) !== col)) continue;
+        if (!best || Math.abs(x - col) < Math.abs(best.x - col)) best = { h, x };
+      } catch (e) { this.log('powder keg target: ' + e.message); }
+    }
+    if (!best) return refused;
+    const life = this.trackZombie(best.h.id);
+    life.keg = { damage, position: [lane, best.x] };
+    return { ok: true, snapshot: true };
+  }
+
+  updateKegPosition(life, snap, frame) {
+    const x = Number.isFinite(frame?.boardX) ? frame.boardX : snap.columnIndex;
+    if (onLawn(snap.laneIndex, Math.round(x))) life.keg.position = [snap.laneIndex, x];
+  }
+
+  detonateKeg(life, position) {
+    if (!life.keg || !this.running || this.ended) return;
+    const { damage, position: last } = life.keg;
+    delete life.keg;
+    const [lane, x] = position ?? last;
+    try { this.items.explodeKeg(lane, Math.round(x), damage); }
+    catch (e) { this.log('powder keg detonation: ' + e.message); }
+  }
+
   retireZombie(rawId, details) {
     const life = this.releaseZombie(rawId);
     if (!life) return;
     const death = details || life.death;
+    if (death || life.dying || life.missed >= 2) this.detonateKeg(life, death?.position ?? life.lastPosition);
     this.reportDeath({ id: life.id, ...death, position: death?.position ?? life.lastPosition });
   }
 
@@ -492,12 +542,16 @@ export class NativeLawn {
           try {
             const snap = h.snapshot();
             if (!snap.alive) continue;
+            // The idol has its own scene sprite. Never mirror its invisible hitbox as a second tomb.
+            if (kind === 'tomb' && this.items.sunPlunder?.occupies(snap.laneIndex, snap.columnIndex)) continue;
             if (kind === 'plant') {
               if (seenPlants.has(snap.id) || h.signal?.aborted) continue;
               if (!snap.codename) { scannedPlants = false; continue; }
               seenPlants.add(snap.id);
             }
             if (kind === 'zombie') {
+              // The cart has its own visual frame. Only passengers use the zombie stream.
+              if (this.items.minecart?.isCart(snap.id)) continue;
               if (seenZombies.has(snap.id)) continue;
               seenZombies.add(snap.id);
               if (this.deadZombies.has(snap.id)) continue;
@@ -530,7 +584,7 @@ export class NativeLawn {
         if (!seenZombies.has(id) && ++life.missed >= 2) {
           // The helper decides missing lifetimes using complete scans and peer observations.
           // Release local hooks here even if a native death callback was missed.
-          if (life.death) this.retireZombie(id);
+          if (life.death || life.dying || life.keg) this.retireZombie(id);
           else this.releaseZombie(id);
         }
       }
@@ -550,6 +604,11 @@ export class NativeLawn {
         }
       } catch (e) { this.log('list native tombs failed: ' + e.message); }
     }
+    // A fresh hit can release stored sunlight while sampling the idol.
+    const sceneItems = this.items.snapshot();
+    if (this.items.handlers.has('powderKeg')) {
+      sceneItems.powderKegs = [...this.zombies.values()].filter(life => life.keg).map(life => life.id);
+    }
     let sunDrops;
     try {
       this.sunDrops ??= this.engine.watchSunDrops?.();
@@ -563,7 +622,7 @@ export class NativeLawn {
     let sounds;
     try { sounds = this.sounds?.snapshot(baseline || !this.ready || this.pause.held); }
     catch (e) { this.log('sound snapshot: ' + e.message); }
-    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems: this.items.snapshot(), projectiles, sounds,
+    this.publish({ k: M.SNAP, baseline, scannedZombies, scannedPlants, ents, sceneItems, projectiles, sounds,
       ...(this.world.rules.lawnmower ? { mowers: this.engine.mowerLanes?.(), mowerFrames: this.mowerWatch?.snapshot() } : {}),
       ...(sunDrops ? { sunDrops } : {}) });
   }

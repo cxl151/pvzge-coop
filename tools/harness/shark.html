@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>鲨鱼出没 · 巨浪沙滩技能预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 45% 30%,#164b65,#061a30 84%);min-height:100vh;display:grid;place-items:center;color:#fff8ec;font:600 15px/1.55 "Microsoft YaHei",sans-serif}
+main{width:min(96vw,1010px);padding:18px 0}
+header,.row,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{margin:0 1% 14px}
+img{width:78px;filter:drop-shadow(0 4px 2px #001c32)}
+h1{font-size:32px;margin:0;line-height:1.18;letter-spacing:.06em}
+small{color:#85e8ea;letter-spacing:.12em}
+p{margin:6px 0;color:#bbe4ef;font-size:14px}
+header .cost{margin-left:auto;color:#ffdf85}
+#stage{position:relative;overflow:hidden;background:#33bbc5;border-radius:22px;box-shadow:0 8px 27px #03142b66}
+canvas{display:block;width:100%;height:auto}
+#fx,#rows{position:absolute;inset:0}
+#rows{top:14.516%;bottom:4.838%;display:grid;grid-template-rows:repeat(5,1fr)}
+button{border:none;cursor:pointer;font:inherit;color:#e4fcff;background:#204866;border-radius:12px;padding:8px 17px;box-shadow:inset 0 -3px 0 #031a3044}
+button:hover{filter:brightness(1.14)}
+button:focus-visible{outline:3px solid white;outline-offset:1px}
+button:disabled{opacity:.48;cursor:default}
+#rows button{border-radius:0;background:transparent;text-align:left;color:#0c4e6a;font-size:clamp(12px,2.2vw,21px);padding:0 2.6%;box-shadow:none}
+#rows button:hover{background:#fff2}
+#rows [aria-pressed=true]{color:#8a3a16;box-shadow:inset 0 0 0 3px #fff49d}
+#status{margin:13px 3px;color:#ffdf85;min-height:1.6em}
+footer{margin-top:12px;gap:9px}
+#play{min-width:76px;background:#ffc851;color:#3e2607}
+#bait{background:#2d826d}
+input[type=range]{flex:1;min-width:85px;accent-color:#64e8ff}
+output{font-variant-numeric:tabular-nums;min-width:48px}
+label{white-space:nowrap}
+@media(max-width:670px){img{width:54px}h1{font-size:25px}header .cost{margin:0;font-size:13px}body{font-size:13px}button{padding:7px 10px}p{font-size:12px}}
+</style>
+<main>
+<header>
+  <img src="/mod/assets/beach/shark_attack.png" alt="">
+  <div><small>巨浪沙滩　/　僵尸技能 03</small><h1>鲨鱼出没</h1></div>
+  <div class="cost">⚡ 2 点能量　·　30 秒解锁　·　冷却 25 秒</div>
+</header>
+<div id="stage">
+  <canvas id="lawn" width="1560" height="930"></canvas>
+  <canvas id="fx" width="1560" height="930"></canvas>
+  <div id="rows" aria-label="选择进攻行"></div>
+</div>
+<div id="status" aria-live="polite"></div>
+<footer>
+  <button id="play">暂停</button><button id="reset">重播</button><button id="bait">补一片莲叶</button>
+  <input id="time" type="range" aria-label="演示时间" min="0" max="5.3" value="0" step=".01">
+  <output>0.00 秒</output><label><input type="checkbox" id="slow"> 慢放</label>
+</footer>
+<p>点击任意一行放出鲨鱼。试试在背鳍抵达第 8 列前补种莲叶，保护后面的植物。</p>
+<p>离线预览使用原创动画和示意植物。游戏内优先播放本机原版鲨鱼模型和特效。</p>
+</main>
+<script type="module">
+import { SharkAttack, SHARK_WARNING, sharkArrival, sharkEnd } from '/mod/src/game/shark.js';
+import { drawSharks } from '/mod/src/ui/sharkOverlay.js';
+const find = s => document.querySelector(s);
+const ctx = find('#lawn').getContext('2d'), fx = find('#fx').getContext('2d');
+const time = find('#time'), play = find('#play'), bait = find('#bait');
+const names = ['莲叶上的植物','坚果','空莲叶','水生植物','飞行植物'];
+const cells = [
+  [[0,'sprout'],[2,'pad'],[2,'sprout'],[5,'pad'],[5,'sprout']],
+  [[0,'sprout'],[2,'pad'],[2,'sprout'],[4,'pad'],[4,'nut']],
+  [[0,'sprout'],[3,'pad'],[3,'sprout'],[6,'pad']],
+  [[0,'sprout'],[1,'pad'],[1,'sprout'],[3,'kelp']],
+  [[0,'sprout'],[4,'wing']]
+];
+const codes = { sprout:'sunflower', pad:'lilypad', nut:'wallnut', kelp:'tanglekelp', wing:'flying' };
+const water = ctx.createLinearGradient(160,0,1020,0);
+water.addColorStop(0,'#9eecd0'); water.addColorStop(.42,'#34c3c6'); water.addColorStop(1,'#1876a5');
+function ellipse(x,y,w,h,fill,stroke,r=0) {
+  ctx.beginPath();ctx.ellipse(x,y,w,h,r,0,Math.PI*2);
+  ctx.fillStyle=fill;ctx.fill();
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2.4;ctx.stroke()}
+}
+function text(line,x,y,color,size) {
+  ctx.font='bold '+size+'px "Microsoft YaHei",sans-serif';ctx.fillStyle=color;
+  ctx.textAlign='center';ctx.fillText(line,x,y);
+}
+function plant(p){
+  const {label,col,lane,hp}=p;
+  if(hp<=0)return;
+  ctx.save();ctx.translate(120+100*col,162+100*lane);
+  if(label==='pad'){
+    ellipse(0,4,39,16,'#14624c','#16485a');ellipse(0,0,39,15,'#7ac139','#126651');
+    ellipse(-12,-3,15,4,'#c7f573');text('莲叶',2,5,'#144f40',12);
+  } else if(label==='nut'){
+    ellipse(0,-30,25,32,'#a44e22','#582e15');ellipse(-3,-34,21,26,'#f2aa42');
+    ellipse(-9,-48,9,4,'#ffe29e',null,-.5);
+    text('坚果',0,-28,'#50270f',15);
+    ctx.fillStyle='#1b3442';ctx.fillRect(-33,8,66,8);ctx.fillStyle='#baff64';ctx.fillRect(-31,10,62*hp/4000,4);
+    text(hp+'',0,32,'#072f41',14);
+  } else if(label==='kelp'){
+    for(let i=-2;i<=2;i++)ellipse(i*10,-17,8,26,'#2db57a','#075449',i*.28);
+    ellipse(1,-6,25,12,'#075449');text('水草',1,-1,'#b3fff3',14);
+  } else {
+    if(label==='wing'){
+      ellipse(0,5,26,7,'#103d5966');ctx.translate(0,-18);
+      for(const side of [-1,1])ellipse(side*24,-24,19,9,'#faffff','#105c78',side*-.6);
+    }
+    ellipse(0,-4,9,19,'#4b991f','#155621');
+    ellipse(-12,-14,10,21,'#b5ee4a','#215f37',-.92);
+    ellipse(15,-19,12,24,'#8add31','#215f37',.73);
+    ellipse(-3,-35,17,20,'#ffbd30','#994813');ellipse(-5,-40,12,12,'#ffe675');
+    if(label==='wing')text('飞行',0,24,'#07334a',14);
+  }
+  ctx.restore();
+}
+let lane=0, now=0, extra=null, running=true, last=performance.now();
+function draw() {
+  const all=[];
+  for(const [r,plants] of cells.entries())for(const [col,label] of plants)all.push({lane:r,col,label});
+  if(extra!==null && extra<=now)all.push({lane,col:7,label:'pad'});
+  const entities=all.map((p,id)=>Object.assign(p,{
+    id,hp:p.label==='nut'?4000:300,isAlive:()=>p.hp>0,eliminate:()=>{p.hp=0},damage:n=>{p.hp-=n},
+    snapshot:()=>({laneIndex:p.lane,columnIndex:p.col,alive:p.hp>0,codename:codes[p.label]})
+  }));
+  const simulation=new SharkAttack({
+    ctx:{entities:{list:()=>entities},plants:{getFeature:id=>({TAGS:id==='flying'?['fly']:[]})}},
+    engine:{},now:()=>0,log:console.warn,noEnergyKills:new Set(),
+    damagePlantLayers:([nut],row,col,radius,n)=>nut.damage(n)
+  });
+  simulation.cast(lane);simulation.items.now=()=>now;simulation.tick();
+  ctx.setTransform(1.5,0,0,1.5,0,0);
+  ctx.fillStyle=water;ctx.fillRect(0,0,1040,620);
+  ctx.fillStyle='#ffe1a0';ctx.fillRect(0,0,170,620);
+  for(let y=0;y<=630;y+=23)ellipse(166+Math.sin(y/42+now)*6,y,10,18,'#ffffffa0');
+  for(let i=0;i<85;i++){
+    const x=190+i*163%848+6*Math.sin(now*2+i);
+    ellipse(x,91+i*67%518,6+i%17,1.5,'#d4ffff55');
+  }
+  for(let r=0;r<5;r++)for(let col=0;col<9;col++){
+    ctx.fillStyle=(r+col)%2?'#09284410':'#ffffff11';
+    ctx.fillRect(70+col*100,90+r*100,100,100);
+  }
+  ctx.fillStyle='#ffffcc27';ctx.fillRect(0,90+lane*100,1040,100);
+  text('沙滩',114,41,'#85431b',20);text('水域　·　点击任意一行发起攻击',545,41,'#083c54',21);
+  for(let i=0;i<9;i++)text(i+1,120+100*i,79,'#0c4658',16);
+  entities.forEach(plant);
+  drawSharks(fx,simulation.sharks,now);
+  const target=entities.filter(p=>p.lane===lane&&(p.hp===0||p.label==='nut'&&p.hp<4000));
+  let msg = now<SHARK_WARNING?'水面预警，准备拦截': '鲨鱼向左游动，每秒 3 格';
+  if(target.length)msg=target[0].label==='nut'?'坚果受到 1500 点伤害，莲叶保留':target.length>1?'植物和莲叶一起被吞下':target[0].label==='pad'?'空莲叶挡住了鲨鱼':'水草被吞下';
+  else if(now>=sharkEnd(null)-.55)msg='鲨鱼潜入海底，飞行和岸上植物安全';
+  const status='第 '+(lane+1)+' 行　·　'+names[lane]+'　 /　'+msg;
+  if(find('#status').textContent!==status)find('#status').textContent=status;
+  time.value=now;find('output').textContent=now.toFixed(2)+' 秒';
+  play.textContent=running?'暂停':now>=+time.max?'再来一次':'播放';
+  bait.disabled=extra!==null||now>=sharkArrival(7);
+}
+function reset(r){
+  lane=r;extra=null;now=0;running=true;
+  [...find('#rows').children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===r)));
+  draw();
+}
+names.forEach((name,i)=>{
+  const b=document.createElement('button');b.textContent=i+1;b.setAttribute('aria-label','第 '+(i+1)+' 行 '+name);
+  b.onclick=()=>reset(i);find('#rows').appendChild(b);
+});
+time.oninput=()=>{running=false;now=+time.value;draw()};
+play.onclick=()=>{if(now>=+time.max)return reset(lane);running=!running;draw()};
+bait.onclick=()=>{extra=now;draw()};
+find('#reset').onclick=()=>reset(lane);
+function frame(t){
+  if(running){now=Math.min(+time.max,now+Math.min(100,t-last)/(find('#slow').checked?3000:1000));if(now>=+time.max)running=false;draw()}
+  last=t;requestAnimationFrame(frame);
+}
+reset(0);
+if(location.hash){running=false;now=Math.min(+time.max,Math.max(0,+location.hash.slice(1)||0));draw()}
+requestAnimationFrame(frame);
+</script>
+</html>

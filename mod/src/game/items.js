@@ -10,14 +10,20 @@ import { ModernSkills } from './modern.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { Tsunami, TSUNAMI_SECONDS } from './beach.js';
 import { OctopusParty } from './octopus.js';
+import { SharkAttack } from './shark.js';
 import { DesertTravel } from './desert.js';
+import { MinecartHeist } from './minecart.js';
 import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
 import { JAMS, PARTY, partyDuration } from './eighties.js';
+import { POLAR_SECONDS } from './polarDomain.js';
 import { SNOWSTORM_DELAY } from './iceage.js';
 import { NightStorm } from './lostCity.js';
+import { TrapBombardment } from './trapBombardment.js';
 import { RainforestDrop } from './rainforestDrop.js';
+import { SkyRaid } from './skyRaid.js';
+import { SunPlunder } from './sunPlunder.js';
 import { DECAY_DAMAGE, decayCell } from '../../../shared/decaySun.js';
 
 export const SANDSTORM_MAX = 3;
@@ -33,10 +39,13 @@ export const GOLD_RUSH_DELAY = 8;
 const GOLD_RUSH_FIRST = ['chicken_farmer', 'west_bull'];
 const GOLD_RUSH_SECOND = ['prospector', 'prospector', 'west_bull_veteran', 'poncho'];
 export const GOLD_RUSH_TYPES = [...new Set([...GOLD_RUSH_FIRST, ...GOLD_RUSH_SECOND])];
+export const BRONZE_TYPES = ['kongfu_bronze_strong', 'kongfu_bronze_hook', 'kongfu_bronze_chi'];
+export const BRONZE_WAVE_INTERVAL = 5;
 const ALL_LANES = Array.from({ length: LANES }, (_, lane) => lane);
 const RACK_COUNT = 4;
 const CANNON_MAX_TARGETS = 3;
 export const CANNON_FLIGHT_SECONDS = 0.8;
+export const KEG_BLAST_SECONDS = .55;
 const CANNON_REPLAY_SECONDS = 1;
 
 // Potions sit on the plant layer but belong to the zombie side: they must not count as plants.
@@ -88,27 +97,34 @@ const EFFECTS = new Map([
     use: (items, card) => items.snowstorm(card.type),
     visual: (engine, v, textures, elapsed) => engine.playSnowstormWarning?.(effectClock(elapsed)) ?? false,
   }],
+  ['polarDomain', { use: items => items.castPolarDomain() }],
   ['frostArmor', { use: items => items.grantFrostArmor() }],
   ['nightStorm', { use: items => items.startNightStorm() }],
+  ['trapBombardment', { use: (items, card, lane, col) => items.trapBombardment.cast(lane, col) }],
   ['rainforestDrop', { use: (items, card) => items.airdrop.cast(card.type) }],
   ['tsunami', { use: items => items.tsunami() }],
   ['octopusParty', { use: items => items.octopusParty.cast() }],
+  ['sharkAttack', { use: (items, card, lane) => items.sharkAttack.cast(lane) }],
   ['thunder', {
     use: (items, card) => items.engine.castThunder?.(card.param, items.lifetime.signal) ?? { ok: false, reason: 'unsupported' },
     snapshot: engine => engine.skyCharges?.(),
     visual: (engine, event) => engine.playThunder?.(event) ?? false,
   }],
   ['turbulence', { use: items => items.turbulence() }],
+  ['skyRaid', { use: (items, card, lane) => items.skyRaid.cast(lane) }],
   ['mechCrisis', { use: items => items.mechCrisis() }],
   ['musicParty', { use: (items, card) => items.musicParty(card.option) }],
+  ['powderKeg', { use: (items, card, lane, col, seq, targetId) => items.armKeg(lane, col, card.param, targetId) }],
   ['pirateLanding', { use: items => items.summonWave(PIRATE_LANDING_WAVE, PIRATE_LANDING_PLACEMENTS) }],
   ['goldRush', { use: items => items.goldRush() }],
   ['desertTravel', { use: items => (items.desert ??= new DesertTravel(items)).cast() }],
+  ['minecartHeist', { use: (items, card, lane) => items.minecart.cast(lane) }],
   ['chiHole', {
     use: items => items.chiHole(),
     visual: (engine, v, textures, elapsed) => engine.placeChiHole?.(true, Math.max(0, elapsed?.() ?? 0)) ?? false,
   }],
   ['weaponRack', { use: (items, card) => items.placeWeaponRacks(card.minCol) }],
+  ['bronzeFormation', { use: items => items.bronzeFormation() }],
   ['rift', { use: items => items.modern.openRift() }],
   ['portal', { use: (items, card, lane, col) => items.modern.placePortal(lane, col) }],
   ['potion', { use: (items, card, lane, col) => items.potion(card, lane, col) }],
@@ -126,6 +142,7 @@ const EFFECTS = new Map([
     visual: (engine, v, textures, elapsed) => engine.playSandstorm?.(v.lane, v.from, v.to, textures?.items?.sandstorm, v.seconds, elapsed) ?? false,
   }],
   ['necromancy', { use: (items, card) => items.necromancy(card) }],
+  ['sunPlunder', { use: (items, card, lane, col, seq) => items.sunPlunder.cast(lane, col, seq) }],
   ['bombardment', {
     use: (items, card) => items.bombardment(card.param),
     visual: (engine, v, textures, elapsed) => {
@@ -170,7 +187,7 @@ export function syncSceneItems(engine, scene) {
 
 export class SceneItems {
   constructor({ ctx, engine, world = null, log = () => {}, random = Math.random, visual = () => {}, moved = () => {},
-    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType, announceZombie, onDrowned = () => {} }) {
+    now = () => 0, stepMs = SANDSTORM_STEP_MS, spawnZombie, spawnType, announceZombie, armKeg, onDrowned = () => {} }) {
     this.visual = visual;     // visual(event, local = true) reports to the referee and optionally plays here
     this.stepMs = stepMs;
     this.ctx = ctx;
@@ -180,6 +197,7 @@ export class SceneItems {
     this.random = random;
     this.moved = moved;
     this.spawnType = spawnType;
+    this.armKeg = armKeg;
     this.announceZombie = announceZombie;
     this.onDrowned = onDrowned;
     this.tsunamis = [];
@@ -187,14 +205,19 @@ export class SceneItems {
       ctx.spawns.spawn({ kind: 'zombie', type, at: { laneIndex, columnIndex } }));
     this.now = now;
     this.lifetime = new AbortController();
-    this.goldRushWaves = [];
+    this.pendingWaves = [];
     this.storms = new Map();
     this.recentVisuals = new Map();
     this.cannonImpact = new Set();
     this.noEnergyKills = new Set();
     this.handlers = new Set(world?.items?.map(item => item.handler));
+    if (this.handlers.has('minecartHeist')) this.minecart = new MinecartHeist(this);
     if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
+    if (this.handlers.has('sharkAttack')) this.sharkAttack = new SharkAttack(this);
+    if (this.handlers.has('trapBombardment')) this.trapBombardment = new TrapBombardment(this);
     if (this.handlers.has('rainforestDrop')) this.airdrop = new RainforestDrop(this);
+    if (this.handlers.has('skyRaid')) this.skyRaid = new SkyRaid(this);
+    if (this.handlers.has('sunPlunder')) this.sunPlunder = new SunPlunder(this);
     if (this.handlers.has('mechCrisis')) {
       try { this.crisis = engine?.createMechCrisis?.(); }
       catch (e) { this.log('mech crisis init: ' + e.message); }
@@ -202,8 +225,8 @@ export class SceneItems {
     if (this.handlers.has('rift') || this.handlers.has('portal')) this.modern = new ModernSkills(this);
   }
 
-  async use(card, lane, col) {
-    return EFFECTS.get(card.handler)?.use(this, card, lane, col) ?? { ok: false, reason: 'unsupported' };
+  async use(card, lane, col, seq, targetId) {
+    return EFFECTS.get(card.handler)?.use(this, card, lane, col, seq, targetId) ?? { ok: false, reason: 'unsupported' };
   }
 
   snapshot() {
@@ -216,9 +239,15 @@ export class SceneItems {
     }
     if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
     if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
+    if (this.sharkAttack?.sharks.length) scene.sharkAttack = this.sharkAttack.snapshot();
+    if (this.trapBombardment?.drop) scene.trapBombardment = this.trapBombardment.snapshot();
     if (this.airdrop?.flights.length) scene.rainforestDrop = this.airdrop.snapshot();
+    if (this.skyRaid?.raids.length) scene.skyRaid = this.skyRaid.snapshot();
+    if (this.sunPlunder?.idol) scene.sunPlunder = this.sunPlunder.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
+    if (this.minecart?.carts.length) scene.minecartHeist = this.minecart.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
+    if (this.polar) scene.polarDomain = { left: this.polar.until - this.now() };
     if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
     if (this.party) {
       const { jam, effect, until } = this.party;
@@ -245,9 +274,13 @@ export class SceneItems {
     try { this.frostArmor?.close(); }
     catch (e) { this.log('frost armor cleanup: ' + e.message); }
     this.frostArmor = null;
+    this.endPolarDomain();
     this.nightStorm?.restore();
     this.nightStorm = null;
+    this.trapBombardment?.close();
     if (this.airdrop) this.airdrop.flights.length = 0;
+    this.skyRaid?.close();
+    this.sunPlunder?.close();
     this.endWind();
     this.endParty();
     this.crisisUntil = null;
@@ -256,9 +289,11 @@ export class SceneItems {
     this.crisis = null;
     this.modern?.close();
     this.desert?.close();
+    this.minecart?.close();
     this.tsunamis.length = 0;
     this.octopusParty?.close();
-    this.goldRushWaves.length = 0;
+    if (this.sharkAttack) this.sharkAttack.sharks.length = 0;
+    this.pendingWaves.length = 0;
     this.storms.clear();
     this.recentVisuals.clear();
     this.cannonImpact.clear();
@@ -266,8 +301,12 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.polar && this.now() + 1e-8 >= this.polar.until) this.endPolarDomain();
     this.frostArmor?.tick();
+    if (this.trapBombardment?.drop) this.trapBombardment.tick();
     if (this.airdrop?.flights.length) this.airdrop.tick();
+    if (this.skyRaid?.raids.length) this.skyRaid.tick();
+    this.sunPlunder?.tick();
     if (this.nightStorm) {
       this.nightStorm.update(this);
       if (!this.nightStorm.frame) this.nightStorm = null;
@@ -277,17 +316,39 @@ export class SceneItems {
       catch (e) { this.log('tsunami scan: ' + e.message); }
     }
     while (this.tsunamis.length && this.now() - this.tsunamis[0].start + 1e-8 >= TSUNAMI_SECONDS) this.tsunamis.shift();
+    if (this.sharkAttack?.sharks.length) this.sharkAttack.tick();
     this.octopusParty?.tick();
     if (this.wind) this.updateWind();
     if (this.crisisUntil != null) this.updateCrisis();
     if (this.party) this.updateParty();
     this.modern?.tick();
+    this.minecart?.tick();
     this.desert?.tick();
     // Only running lawn time advances these waves, including across a reconnect.
-    while (this.goldRushWaves.length && this.goldRushWaves[0] <= this.now() + 1e-8) {
-      this.goldRushWaves.shift();
-      this.summonWave(GOLD_RUSH_SECOND);
+    while (this.pendingWaves.length && this.pendingWaves[0].at <= this.now() + 1e-8) {
+      this.pendingWaves.shift().spawn();
     }
+  }
+
+  castPolarDomain() {
+    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
+    try {
+      // A test-mode recast resets the clock without stacking modifiers.
+      const effect = this.polar?.effect ?? this.engine.startPolarDomain?.();
+      if (!effect) return { ok: false, reason: 'unsupported' };
+      this.polar = { effect, until: this.now() + POLAR_SECONDS };
+      return { ok: true, snapshot: true };
+    } catch (e) {
+      this.log('polar domain: ' + e.message);
+      return { ok: false, reason: 'unsupported' };
+    }
+  }
+
+  endPolarDomain() {
+    const polar = this.polar;
+    this.polar = null;
+    try { polar?.effect.close(); }
+    catch (e) { this.log('polar domain cleanup: ' + e.message); }
   }
 
   grantFrostArmor() {
@@ -326,34 +387,50 @@ export class SceneItems {
       this.log('decay sun scan: ' + e.message);
       return { ok: false, reason: 'unsupported', sunUnspent: true };
     }
+    this.damagePlantLayers(targets, lane, col, 0, DECAY_DAMAGE);
+    try { this.visual({ handler: 'decaySun', id, lane, col }); }
+    catch (e) { this.log('decay sun visual: ' + e.message); }
+    return { ok: true };
+  }
+
+  explodeKeg(lane, col, damage) {
+    if (this.lifetime.signal.aborted || !onLawn(lane, col)) return;
+    try {
+      const targets = [...this.ctx.entities.list({ kind: 'plant', alive: true })];
+      this.damagePlantLayers(targets, lane, col, 1, damage);
+    } catch (e) { this.log('powder keg scan: ' + e.message); }
+    const event = this.visual({ handler: 'powderKeg', lane, col, replayUntil: this.now() + KEG_BLAST_SECONDS });
+    if (event) this.recentVisuals.set(event.frame, event);
+  }
+
+  damagePlantLayers(targets, lane, col, radius, damage) {
     const seen = new Set();
     const hit = [];
     for (const plant of targets) {
       try {
         if (seen.has(plant.id) || plant.signal?.aborted || !plant.isAlive()) continue;
         const snap = plant.snapshot();
-        if (snap.laneIndex !== lane || snap.columnIndex !== col || isPotion(snap.codename) ||
+        const row = snap.laneIndex, column = snap.columnIndex;
+        if (!onLawn(row, column) || Math.abs(row - lane) > radius || Math.abs(column - col) > radius ||
+            isPotion(snap.codename) ||
             snap.team === 'zombie' || snap.team === 'neutral') continue;
         seen.add(plant.id);
-        hit.push(plant);
-      } catch (e) { this.log(`decay sun ${plant.id}: ${e.message}`); }
+        hit.push({ plant, row, column });
+      } catch (e) { this.log(`plant layer ${plant.id}: ${e.message}`); }
     }
     // Mark all target layers before damage so synchronous watchDeath callbacks withhold energy.
-    for (const plant of hit) this.noEnergyKills.add(plant.id);
-    for (const plant of hit) {
+    for (const { plant } of hit) this.noEnergyKills.add(plant.id);
+    for (const { plant, row, column } of hit) {
       try {
-        if (!plant.signal?.aborted && plant.isAlive() && !this.engine.damagePlantLayer?.(plant.id, lane, col, DECAY_DAMAGE)) {
-          plant.damage(DECAY_DAMAGE);
+        if (!plant.signal?.aborted && plant.isAlive() && !this.engine.damagePlantLayer?.(plant.id, row, column, damage)) {
+          plant.damage(damage);
         }
-      } catch (e) { this.log(`decay sun ${plant.id}: ${e.message}`); }
+      } catch (e) { this.log(`plant layer ${plant.id}: ${e.message}`); }
     }
-    for (const plant of hit) {
+    for (const { plant } of hit) {
       try { if (!plant.signal?.aborted && plant.isAlive()) this.noEnergyKills.delete(plant.id); }
       catch {}
     }
-    try { this.visual({ handler: 'decaySun', id, lane, col }); }
-    catch (e) { this.log('decay sun visual: ' + e.message); }
-    return { ok: true };
   }
 
   musicParty(jam) {
@@ -458,20 +535,39 @@ export class SceneItems {
     this.wind = null;
   }
 
-  async summonWave(types, placements) {
-    const results = await Promise.all(ALL_LANES.flatMap(lane =>
+  summonWave(types, placements) {
+    return this.finishWave(ALL_LANES.flatMap(lane =>
       types.map(type => this.summonInLane(type, lane, placements?.[type]))));
+  }
+
+  async finishWave(attempts) {
+    const results = await Promise.all(attempts);
     if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
     // Only refund a completely failed wave. A retry must not duplicate live summons for free.
     return results.some(Boolean) ? { ok: true } : { ok: false, reason: 'spawn-failed' };
   }
 
-  async goldRush() {
-    const due = this.now() + GOLD_RUSH_DELAY;
-    const result = await this.summonWave(GOLD_RUSH_FIRST);
-    // Acknowledge the cast now so another use can have its own second wave.
-    if (result.ok) this.goldRushWaves.push(due);
+  async summonWaves(interval, first, ...later) {
+    const start = this.now();
+    const result = await first();
+    if (!result.ok || this.lifetime.signal.aborted) return result;
+    // Overlapping casts in test mode can interleave their follow-up waves.
+    later.forEach((spawn, i) => this.pendingWaves.push({ at: start + interval * (i + 1), spawn }));
+    this.pendingWaves.sort((a, b) => a.at - b.at);
     return result;
+  }
+
+  goldRush() {
+    return this.summonWaves(GOLD_RUSH_DELAY,
+      () => this.summonWave(GOLD_RUSH_FIRST), () => this.summonWave(GOLD_RUSH_SECOND));
+  }
+
+  bronzeFormation() {
+    const wave = () => {
+      const lanes = [...ALL_LANES, this.pick(ALL_LANES, 1)[0]];
+      return this.finishWave(lanes.map(lane => this.summonInLane(this.pick(BRONZE_TYPES, 1)[0], lane)));
+    };
+    return this.summonWaves(BRONZE_WAVE_INTERVAL, wave, wave, wave);
   }
 
   async summonInLane(type, lane, { col = BACK_LINE, entrance = ZOMBIE_ENTRANCE.APPEAR } = {}) {
@@ -629,7 +725,8 @@ export class SceneItems {
       for (let col = minCol; col <= BACK_LINE; col++) {
         let busy = [];
         try { busy = this.ctx.entities.listInCell(lane, col, { kinds: ['plant', 'tomb'], alive: true }); } catch {}
-        if (!busy.length && !tombs.some(t => t.laneIndex === lane && t.columnIndex === col)) cells.push({ lane, col });
+        if (!busy.length && !this.sunPlunder?.occupies(lane, col) &&
+            !tombs.some(t => t.laneIndex === lane && t.columnIndex === col)) cells.push({ lane, col });
       }
     }
     return cells;

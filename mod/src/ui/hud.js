@@ -2,17 +2,29 @@
 import { esc } from './overlay.js';
 import { SIDES } from '../../../shared/protocol.js';
 import { cardStatus, itemChoice, itemSlotStatus, REASON_TEXT } from '../match/economy.js';
-import { cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, MAX_FOG_COLUMNS } from '../game/items.js';
+import { BRONZE_WAVE_INTERVAL, cannonEffectCells, cannonFlightProgress, effectClock, GOLD_RUSH_DELAY, MAX_FOG_COLUMNS } from '../game/items.js';
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
+import { isTrapCell, LOST_CITY_TRAPS } from '../../../shared/lostCityTraps.js';
+import { TRAP_WARNING } from '../game/trapBombardment.js';
+import { showTrapCue } from './trapOverlay.js';
 import { stormLight } from '../game/lostCity.js';
 import { fallbackStorm } from './nightStormOverlay.js';
 import { showAirdrops } from './rainforestOverlay.js';
+import { showSkyRaids } from './skyRaidOverlay.js';
+import { showSunIdol } from './sunPlunderOverlay.js';
+import { FIRST_WATER_COL, TSUNAMI_PROTECTED_DEATH_CHANCE } from '../game/beach.js';
 import { showTsunamis } from './tsunamiOverlay.js';
+import { SharkOverlay } from './sharkOverlay.js';
+import { SHARK_DAMAGE, SHARK_SPEED, SHARK_WARNING } from '../game/shark.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
+import { showMinecarts, CartCues } from './minecartOverlay.js';
+import { PolarDomainOverlay, polarStatus } from './polarDomainOverlay.js';
+import { POLAR_SECONDS } from '../game/polarDomain.js';
 import { FrostArmorOverlay } from './frostArmorOverlay.js';
+import { drawKegs, kegView, pickKegTarget, showKegBlast } from './powderKegOverlay.js';
 import { CRISIS_SECONDS } from '../game/future.js';
 import { PARTY } from '../game/eighties.js';
 import { FROST_HP, FIRE_MELT } from '../game/frostArmor.js';
@@ -20,23 +32,31 @@ import { DecaySunOverlay, decayBurst } from './decaySunOverlay.js';
 
 const fmt = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 const itemHints = {
+  powderKeg: '火药桶狂欢 · 消耗 1 格火药，无冷却。点击黄圈内的友方僵尸绑桶，每只限一桶。死亡时对周围 3×3 内每株植物造成 900 点伤害，不伤僵尸，击杀不回火药。',
+  sunPlunder: '太阳神的掠夺 · 开局 75 秒解锁，消耗 2 格绷带，冷却 40 秒。在第 5–9 列空格放置 600 生命的神像。12 秒内吸收最多 100 点新阳光。存活到期转为等量脑子，提前击破则掉落全部阳光。',
   musicParty: '音乐派对 · 开局 20 秒解锁，消耗 2 点能量，冷却 40 秒。任选一种原版曲风，持续 25–30 秒。全体己方僵尸（含僵王和新入场单位）血量、攻速、攻击力各提高 50%，另有曲风加成。',
   snowstorm: '暴风雪 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。双股寒风从右向左扫过五行，冻结可被冰封的植物。3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列。',
+  polarDomain: `极寒领域 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。持续 ${POLAR_SECONDS} 秒，全场植物攻速降低 50%，己方僵尸移速提高 50%。火焰系植物攻速不变，攻击力降低 20%。`,
   frostArmor: `冰霜铠甲 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
   nightStorm: '电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。植物方战场入夜 10 秒。第 3 秒和第 7 秒各闪电一轮，短暂照亮战场。卡槽和阳光仍可见，僵尸方视野不变。',
+  trapBombardment: `机关轰炸 · 开局 45 秒解锁，消耗 3 点能量，冷却 35 秒。点选金色高亮的火焰或滚石陷阱，预警 ${TRAP_WARNING} 秒后投下僵王沙袋。命中可触发冷却中的机关。黑夜中双方仍能看到预警。`,
   rainforestDrop: '雨林空降 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。探险飞机从右向左飞过，在左起第 3–6 列随机选择 4 个不同格子，每格空投 1 只探宝僵尸。落地后开始进攻。',
-  desertTravel: '沙漠旅行 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。每行一团风滚草，4 秒滚到左起第 2 列。碰到僵尸向左推半格，每只只推一次。每团 700 生命，停下后继续挡平射，穿透弹可通过。',
-  tsunami: '海啸来袭 · 消耗 2 点能量，独立冷却 15 秒。五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。普通植物在不能种莲叶的岸上或莲叶上有 10% 概率被冲走，在可种莲叶的列失去莲叶保护则必死。海啸击杀不回能量。',
+  desertTravel: '沙漠旅行 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。每行一团风滚草，4 秒滚到左起第 2 列。首次碰到每只僵尸时立即向左推 1 格。每团 700 生命，滚动和停下后都能挡住普通平射、穿透弹和直线穿透攻击。',
+  minecartHeist: '矿车大劫案 · 开局 30 秒解锁，消耗 2 点能量，冷却 20 秒。选一行，1200 生命的矿车以三倍步速前进，最多保护 4 只乘客，车上不能攻击。撞到第一株植物造成 800 伤害。最多行驶 6 秒，最远到左起第 2 列。提前被击毁时乘客眩晕 1 秒。',
+  tsunami: `海啸来袭 · 消耗 2 点能量，独立冷却 15 秒。五行巨浪从右向左席卷全场。能潜水的僵尸、巨人和僵王幸免。莲叶和能独立在水上生存的植物安全。在不能种莲叶的岸上或莲叶上，每株普通植物每道浪有 ${TSUNAMI_PROTECTED_DEATH_CHANCE * 100}% 概率被冲走。在可种莲叶的列，失去莲叶保护的普通植物必死。海啸击杀不回能量。`,
   octopusParty: '章鱼派对 · 消耗 2 点能量，独立冷却 15 秒。从海里抛出 4 只章鱼，随机捆住不同格的植物。每只章鱼有 400 点生命，被击破或捆绑满 20 秒后解除。保护伞可以拦截。',
+  sharkAttack: `鲨鱼出没 · 开局 30 秒解锁，消耗 2 点能量，冷却 25 秒。选一行，预警 ${SHARK_WARNING} 秒后每秒向左游 ${SHARK_SPEED} 格。吞掉水域第一个目标及其莲叶，遇到坚果类只造成 ${SHARK_DAMAGE} 点伤害并保留莲叶。空莲叶能挡鲨鱼。跳过飞行植物、岸上植物和僵尸，击杀不回能量。`,
   decaySun: '腐朽阳光 · 开局 30 秒解锁，消耗 2 点能量，冷却 25 秒。左侧四列随机落下 4 颗绿阳光。下落时点击，对光圈内每株植物造成 700 点伤害（击杀不回能量）。未点击的每颗落地时获得 50 脑子。',
   bombardment: '海盗炮 · 开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。炮击最多 3 格植物，击杀不回复火药',
   pirateLanding: '海盗大登陆 · 开局 45 秒解锁，消耗 2 格火药，冷却 35 秒。每行 2 只荡索僵尸荡到半场，最右列出现 1 只海鸥僵尸、1 只小鬼炮和 1 只海盗船长僵尸',
   mechCrisis: `智械危机 · 开局 20 秒解锁，消耗 2 点能量，无冷却。己方机械单位（含僵王）的血量、攻速、移速、攻击力和防御力均提高 50%，免疫脉冲黄桃。每次持续 ${CRISIS_SECONDS} 秒，连用可延长时间`,
   thunder: '电闪雷鸣 · 开局 15 秒解锁，消耗 1 点能量，冷却 12 秒。随机落雷，向相邻植物传导同极电荷',
+  skyRaid: '空降奇袭 · 开局 15 秒解锁，消耗 2 点能量，冷却 30 秒。选择一行，运输机在第 2、5、8 秒各空投两只伞兵小鬼。击落运输机可中止后续空降',
   turbulence: '气流紊乱 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。僵尸移速提高 30% 持续 3 秒。飞行植物和飞天花盆上的植物无法攻击或阻挡，风停 1 秒后恢复',
   goldRush: `金矿热潮 · 开局 40 秒解锁，消耗 3 点能量，冷却 45 秒。每行鸡贼僵尸、机械牛各 1 只，${GOLD_RUSH_DELAY} 秒后每行淘金僵尸 2 只、骑牛竞技传奇和斗篷僵尸各 1 只`,
   chiHole: '时空黑洞 · 开局 20 秒解锁，消耗 1 点能量，冷却 20 秒。五行植物向右最多移动两列，撞上武器架会弹飞，越界会被吞噬（击杀不回能量）',
   weaponRack: '武器架 · 开局 20 秒解锁，消耗 1 点能量，冷却 20 秒。第 5–9 列随机放置四架，装备随机。顶飞格内植物，也会弹飞被推拉撞架的植物（击杀不回能量）',
+  bronzeFormation: `十八铜人阵 · 开局 60 秒解锁，消耗 4 点能量，冷却 45 秒。立即召唤 6 个随机铜人，之后每隔 ${BRONZE_WAVE_INTERVAL} 秒再来一波，共三波 18 个。每波五行各 1 个，随机一行多 1 个`,
   rift: `时空裂缝 · 开局 20 秒解锁，消耗 1 点能量，冷却 15 秒。后五列最多同时开启 ${MAX_RIFTS} 条，每条持续 30 秒，每 6 秒召唤 1–2 只非首领僵尸`,
   portal: `传送门 · 开局 15 秒解锁，消耗 1 点能量，冷却 12 秒。在第 5–9 列点两格开启双向传送，僵王除外。持续 30 秒，最多 ${MAX_PORTAL_PAIRS} 组`,
 };
@@ -61,6 +81,7 @@ export class Hud {
       match.on('visual', v => {
         if (v.handler === 'sandstorm') this.sandstorm(v);
         else if (v.handler === 'bombardment') this.cannonEffect(v);
+        else if (v.handler === 'powderKeg') showKegBlast(this, v);
         else if (v.handler === 'decaySun') decayBurst(overlay.layers.effects, this.rects(), v);
       }),
       overlay.onAction('hud', (action, arg, el) => this.act(action, arg, el)),
@@ -89,6 +110,14 @@ export class Hud {
     if (this.state?.phase !== 'running' || !this.party) return 0;
     return Math.max(1, Math.ceil(this.party.until - this.boardTime - 1e-8));
   }
+  get polarLeft() {
+    if (this.state?.phase !== 'running') return 0;
+    const { lawn, replica } = this.match;
+    const end = lawn?.items?.polar?.until ?? replica?.polarUntil;
+    const now = this.boardTime;
+    return end > now ? Math.min(POLAR_SECONDS, end - now) : 0;
+  }
+  get polarSeconds() { return Math.ceil(this.polarLeft - 1e-8) || 0; }
   get crisisSeconds() {
     if (this.state?.phase !== 'running') return 0;
     const { lawn, replica } = this.match;
@@ -141,6 +170,13 @@ export class Hud {
   }
 
   update() {
+    // A match can end while animation frames are suspended in the background.
+    if (this.state?.phase !== 'running' && this.cartCues) this.clearMinecarts();
+    if (!this.polarSeconds && this.polarView) {
+      this.polarView.clear();
+      this.polarView = null;
+    }
+    this.lastPolarSeconds = this.polarSeconds;
     this.lastCrisisSeconds = this.crisisSeconds;
     this.lastPartySeconds = this.partySeconds;
     const { hud, hudCards, itemMenu, board } = this.overlay.layers;
@@ -243,7 +279,7 @@ export class Hud {
     const genre = this.partySeconds && w?.items.find(i => i.handler === 'musicParty')?.options.find(o => o.id === this.party.jam);
     const crisis = genre ? `<div class="crisis party">♫ ${esc(genre.name)} · ${this.partySeconds} 秒</div>`
       : seconds > 0 ? `<div class="crisis">⚙ 智械危机 · ${seconds} 秒</div>` : '';
-    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
+    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${polarStatus(this.polarSeconds)}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
     const waiting = !this.isZombie && s.zombieReady === false ? '<div class="hint">等待僵尸方选卡…计时尚未开始</div>' : '';
     const bot = this.isZombie && s.botLawn ? '<div class="bot-lawn">植物方是简化机器人，原版特殊能力需在真实对局中测试</div>' : '';
     return timer + corner + lost + waiting + bot;
@@ -278,8 +314,8 @@ export class Hud {
         : `<span class="ic" aria-hidden="true">${esc(c.kind === 'item' ? c.icon : '🧟')}</span>`;
       const cur = c.currency === 'brain' ? '🧠' : (w.resource?.icon || '✨');
       const key = native ? '' : (i < 9 ? i + 1 : '');
-      const duration = c.handler === 'mechCrisis' ? this.crisisSeconds : 0;
-      const caption = wait > 0 ? `${Math.ceil(wait)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
+      const duration = c.handler === 'polarDomain' ? this.polarSeconds : c.handler === 'mechCrisis' ? this.crisisSeconds : 0;
+      const caption = wait > 0 ? `${c.handler === 'polarDomain' ? '冷却 ' : ''}${Math.ceil(wait)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
       return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(itemHints[c.handler] || c.name)}"${wait > 0 ? ' disabled' : ''}>
         ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${caption}</span>
         ${duration ? `<span class="crisis-time">${duration} 秒</span>` : ''}
@@ -308,20 +344,44 @@ export class Hud {
 
   zoneFor(card) {
     if (!card) return null;
+    if (card.handler === 'trapBombardment') return { min: 0, max: 8, traps: true };
+    if (card.handler === 'sharkAttack') return { min: FIRST_WATER_COL, max: 8, rowOnly: true };
     const min = card.kind === 'zombie' ? this.world.rules.zombie_min_col : card.target === 'cell' ? card.minCol : 0;
     const max = card.kind === 'zombie' ? 10 : 8;
     return { min, max, rowOnly: card.kind === 'item' && card.target === 'lane' };
   }
 
+  clearMinecarts() {
+    this.cartCanvas?.remove();
+    this.cartCanvas = null;
+    this.cartCues?.close();
+    this.cartCues = null;
+  }
+
   tickBoard() {
     // Playback can cross a second boundary after the last network change event.
-    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0) || this.partySeconds !== (this.lastPartySeconds ?? 0)) this.update();
+    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0) || this.partySeconds !== (this.lastPartySeconds ?? 0) ||
+        this.polarSeconds !== (this.lastPolarSeconds ?? 0)) this.update();
     const layer = this.overlay.layers.board;
     const s = this.state;
     let rects;
     const source = this.match.lawn ?? this.match.replica;
     const now = this.boardTime;
+    if (s?.phase === 'running' && s.world === 'pirate' && source?.running) {
+      const aiming = this.isZombie && this.selected?.handler === 'powderKeg';
+      this.kegView = kegView(this.engine, source, this.isZombie, aiming);
+      this.kegCanvas = drawKegs(this.overlay.layers.effects, this.kegCanvas, this.kegView,
+        this.match.textures?.items?.powder_keg, now ?? 0);
+    } else if (this.kegCanvas) {
+      this.kegCanvas.remove();
+      this.kegCanvas = this.kegView = null;
+    }
     if (s?.phase === 'running' && s.world === 'iceage' && source?.running) {
+      if (this.polarSeconds) {
+        this.polarView ??= new PolarDomainOverlay(this.overlay.layers.effects);
+        rects = this.rects();
+        this.polarView.render(rects, this.polarLeft, this.reducedMotion?.matches);
+      }
       const view = this.engine.frostArmorView?.(id => this.isZombie
         ? source.frostArmorHp(id) : source.items.frostArmor?.hp(id));
       if (view?.shields.length || this.frostView) {
@@ -357,16 +417,57 @@ export class Hud {
         rects, flights, now, this.match.textures?.items?.rainforest_drop);
       if (this.airdropCanvas) this.airdropCanvas.style.opacity = storm ? 1 - light.alpha / 255 : 1;
     }
+    const drop = s?.phase === 'running' && s.world === 'lostcity' &&
+      (this.match.lawn?.items?.trapBombardment?.drop ?? this.match.replica?.trapDrop);
+    if (drop || this.trapCanvas) {
+      if (drop) rects ??= this.rects();
+      const box = drop && rects?.[drop.lane]?.[drop.col];
+      const age = drop && now - drop.start;
+      this.trapCanvas = showTrapCue(this.overlay.layers.effects, this.trapCanvas, box,
+        drop && this.match.lawn && !drop.falling ? Math.min(age, TRAP_WARNING) : age,
+        this.engine.canvas?.(), this.reducedMotion?.matches);
+    }
+    const idol = s?.phase === 'running' && (this.match.lawn?.items?.sunPlunder?.idol ?? this.match.replica?.idol);
+    if (idol || this.idolCanvas) {
+      if (idol) rects ??= this.rects();
+      this.idolCanvas = showSunIdol(this.overlay.layers.effects, this.idolCanvas, rects, idol, now,
+        this.match.textures?.items?.sun_plunder);
+    }
+    const raids = s?.phase === 'running' && (this.match.lawn?.items?.skyRaid?.raids ?? this.match.replica?.skyRaids);
+    if (raids?.length || this.raidCanvas) {
+      if (raids?.length) rects ??= this.rects();
+      this.raidCanvas = showSkyRaids(this.overlay.layers.effects, this.raidCanvas, rects, raids, now);
+    }
     const balls = s?.phase === 'running' && (this.match.lawn?.items?.desert?.balls ?? this.match.replica?.tumbleweeds);
     if (balls?.length || this.desertCanvas) {
       if (balls?.length) rects = this.rects();
       this.desertCanvas = showTumbleweeds(this.overlay.layers.effects, this.desertCanvas, rects, balls, now,
         this.match.textures?.items?.desert_travel);
     }
+    const carts = s?.phase === 'running' && (this.match.lawn?.items?.minecart?.carts ?? this.match.replica?.minecarts);
+    if (s?.phase !== 'running') {
+      if (this.cartCues || this.cartCanvas) this.clearMinecarts();
+    } else if (carts?.length || this.cartCanvas || this.cartCues) {
+      if (carts?.length) rects ??= this.rects();
+      this.cartCanvas = showMinecarts(this.overlay.layers.effects, this.cartCanvas, rects, carts, now,
+        this.match.textures?.items?.minecart_heist);
+      this.cartCues ??= new CartCues();
+      this.cartCues.sync(carts || [], now, this.match.textures?.cartSounds,
+        !!(s?.peerLost || source?.pause?.held || this.engine.isPaused?.()),
+        this.reducedMotion?.matches ? null : this.engine.canvas());
+    }
     const waves = s?.phase === 'running' && (this.match.lawn?.items?.tsunamis ?? this.match.replica?.tsunamis);
     if (waves?.length || this.tsunamiCanvas) {
       if (waves?.length) rects = this.rects();
       this.tsunamiCanvas = showTsunamis(this.overlay.layers.effects, this.tsunamiCanvas, rects, waves, now);
+    }
+    const sharks = s?.phase === 'running' && (this.match.lawn?.items?.sharkAttack?.sharks ?? this.match.replica?.sharks);
+    if (sharks?.length) {
+      this.sharkView ??= new SharkOverlay(this.engine, this.log);
+      this.sharkView.update(this.overlay.layers.effects, rects ?? this.rects(), sharks, now);
+    } else if (this.sharkView) {
+      this.sharkView.close();
+      this.sharkView = null;
     }
     const shots = s?.phase === 'running' && (this.match.lawn?.items?.octopusParty?.shots ?? this.match.replica?.octopusShots);
     if (shots?.length || this.octopusCanvas) {
@@ -417,13 +518,21 @@ export class Hud {
       const right = Math.min(canvasRect.right, rects[0][zone.max].right);
       const bottom = Math.min(canvasRect.bottom, rects[4][0].bottom);
       parts.push(`<div class="catcher" style="left:${left}px;top:${top}px;width:${right - left}px;height:${bottom - top}px"></div>`);
-      const a = rects[0][zone.min], b = rects[4][zone.max];
-      parts.push(`<div class="zone" style="left:${a.left}px;top:${a.top}px;width:${b.right - a.left}px;height:${b.bottom - a.top}px"></div>`);
+      if (zone.traps) {
+        for (const [col, lane] of LOST_CITY_TRAPS) {
+          const box = rects[lane][col];
+          parts.push(`<div class="trap-zone" style="left:${box.left}px;top:${box.top}px;width:${box.right - box.left}px;height:${box.bottom - box.top}px"></div>`);
+        }
+      } else {
+        const a = rects[0][zone.min], b = rects[4][zone.max];
+        parts.push(`<div class="zone" style="left:${a.left}px;top:${a.top}px;width:${b.right - a.left}px;height:${b.bottom - a.top}px"></div>`);
+      }
       const hc = this.hoverCell;
       if (hc) {
-        const ok = hc.columnIndex >= zone.min && hc.columnIndex <= zone.max;
+        const ok = zone.traps ? isTrapCell(hc.laneIndex, hc.columnIndex)
+          : hc.columnIndex >= zone.min && hc.columnIndex <= zone.max;
         const c = zone.rowOnly ? null : rects[hc.laneIndex][Math.min(10, hc.columnIndex)];
-        const box = zone.rowOnly ? { left: rects[hc.laneIndex][0].left, right: rects[hc.laneIndex][8].right, top: rects[hc.laneIndex][0].top, bottom: rects[hc.laneIndex][0].bottom } : c;
+        const box = zone.rowOnly ? { left: rects[hc.laneIndex][zone.min].left, right: rects[hc.laneIndex][zone.max].right, top: rects[hc.laneIndex][0].top, bottom: rects[hc.laneIndex][0].bottom } : c;
         parts.push(`<div class="hover ${ok || zone.rowOnly ? '' : 'bad'}" style="left:${box.left}px;top:${box.top}px;width:${box.right - box.left}px;height:${box.bottom - box.top}px"></div>`);
       }
     }
@@ -449,18 +558,29 @@ export class Hud {
     const card = this.selected;
     const option = this.match.selectedOption;
     if (!card || this.state?.phase !== 'running' || this.engine.isPaused?.() || (card.kind === 'item' && this.placingItem)) return;
-    const cell = this.engine.screenToCell(x, y, rects);
+    const target = card.handler === 'powderKeg' && pickKegTarget(this.kegView, x, y);
+    if (target?.armed) {
+      this.overlay.toast(REASON_TEXT['keg-target'], 'warning', 1500);
+      return;
+    }
+    const cell = target ? { laneIndex: target.lane, columnIndex: target.col } : this.engine.screenToCell(x, y, rects);
     if (!cell) return;
     const zone = this.zoneFor(card);
     let col = cell.columnIndex;
     if (zone.rowOnly) col = null;
-    else if (card.handler === 'portal' && (col < zone.min || col > zone.max)) {
+    else if (zone.traps && !isTrapCell(cell.laneIndex, col)) {
+      this.overlay.toast(REASON_TEXT['trap-cell'], 'warning', 1500);
+      return;
+    } else if (card.handler === 'sunPlunder' && (col < zone.min || col > zone.max)) {
+      this.overlay.toast(REASON_TEXT['idol-cell'], 'warning', 1500);
+      return;
+    } else if (card.handler === 'portal' && (col < zone.min || col > zone.max)) {
       this.overlay.toast('传送门只能放在第 5–9 列', 'warning', 1500);
       return;
     } else if (col < zone.min) { this.overlay.toast(REASON_TEXT['outside-zone'], 'warning', 1500); return; }
     if (card.kind === 'item') this.placingItem = true;
     let res;
-    try { res = await this.match.place(card, cell.laneIndex, col, option); }
+    try { res = await this.match.place(card, cell.laneIndex, col, option, target?.targetId); }
     finally { if (card.kind === 'item') this.placingItem = false; }
     if (!res.ok) this.overlay.toast(REASON_TEXT[res.reason] || res.reason || '放置失败', 'warning', 1500);
     else if (this.match.selectedId === card.id && this.match.selectedOption === option
@@ -538,13 +658,20 @@ export class Hud {
   }
 
   dispose() {
+    this.kegCanvas?.remove();
+    this.polarView?.clear();
     this.frostView?.clear();
     this.activeStorm?.restore();
     this.stormView?.remove();
+    this.trapCanvas?.remove();
     this.airdropCanvas?.remove();
+    this.raidCanvas?.remove();
+    this.idolCanvas?.remove();
     this.tsunamiCanvas?.remove();
+    this.sharkView?.close();
     this.octopusCanvas?.remove();
     this.desertCanvas?.remove();
+    this.clearMinecarts();
     this.windCanvas?.remove();
     this.decayView?.clear();
     this.modernView?.clear();

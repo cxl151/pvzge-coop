@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>失落之城 · 机关轰炸</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 36% 0,#164944,#0a2229 45%,#08151d);color:#fff7dc;font:600 15px "Microsoft YaHei",sans-serif;min-height:100vh;display:grid;place-items:center}
+main{width:min(94vw,1000px);margin:22px auto}
+header,footer,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header{margin-bottom:14px}img{width:76px} h1{font-size:32px;letter-spacing:.09em;margin:3px 0 0;color:#ffe393}
+small{color:#92deca;letter-spacing:.08em}nav{margin-left:auto;gap:6px}button{font:inherit;cursor:pointer;color:#c5efdf;background:#164140;border:1px solid #337065;padding:9px 15px;border-radius:10px}
+button:hover,button[aria-pressed=true]{background:#246461;color:white}button:focus-visible{outline:2px solid #ffce5c}
+section{position:relative;overflow:hidden;border-radius:21px;box-shadow:0 0 0 2px #648f75,0 8px 28px #0004}
+canvas{width:100%;display:block}
+#targets{position:absolute;inset:0}
+#targets button{padding:0;position:absolute;background:#ffdd3323;border:3px solid #ffde50;border-radius:14%;box-shadow:inset 0 0 8px #f4a81a,0 0 14px #ffcd27}
+#targets button:hover,#targets button:focus{background:#ffeb6844;transform:scale(1.05);border-color:#fffbd8}
+#status{position:absolute;top:2.5%;left:50%;transform:translateX(-50%);color:#fff1bc;font-size:clamp(11px,1.6vw,16px);white-space:nowrap;padding:4px 14px;border-radius:20px;background:#0b2120d9}
+footer{margin-top:19px}
+#play{background:#ffcc54;color:#21302a;min-width:7em;border-color:#ffdc81}
+input{flex:1;min-width:100px;accent-color:#ffce54;cursor:pointer}
+output{font-variant-numeric:tabular-nums}
+p{color:#a7cec7;font-size:13px;font-weight:400;line-height:1.8;margin:13px 0 0}
+@media(max-width:680px){body{font-size:13px}main{margin:15px auto}header img{width:58px}h1{font-size:25px}nav{margin:0}button{padding:8px}input{order:4;flex-basis:100%}output{margin-left:auto}}
+</style>
+<main>
+  <header>
+    <img alt="" src="../../mod/assets/lostcity/trap_bombardment.png">
+    <div><small>失落之城　·　3 点能量</small><h1>机关轰炸</h1></div>
+    <nav><button id="fire">火焰陷阱</button><button id="rock">滚石陷阱</button><button id="night" aria-pressed="false">黑夜预警</button></nav>
+  </header>
+  <section>
+    <canvas width="1600" height="960"></canvas><div id="targets"></div>
+    <div id="status" aria-live="polite"></div>
+  </section>
+  <footer><button id="play">施放技能</button><button id="reset">重新选点</button><input id="time" type="range" aria-label="预览时间" min="0" max="5" step=".01" value="0"><output></output></footer>
+  <p>点击金色机关投下沙袋，也可选择上方按钮预览。对局中开局 45 秒解锁，冷却 35 秒。红圈预警 1.5 秒，命中时可触发冷却中的机关。预览为示意，实战使用游戏原生的沙袋、火焰和滚石。</p>
+</main>
+<script type="module">
+import { LOST_CITY_TRAPS } from '../../shared/lostCityTraps.js';
+import { drawLostCityTraps } from './lostCityTraps.js';
+import { drawTrapCue } from '../../mod/src/ui/trapOverlay.js';
+import { TRAP_WARNING, TRAP_IMPACT, TRAP_END } from '../../mod/src/game/trapBombardment.js';
+const $ = s => document.querySelector(s);
+const canvas = $('canvas'), g = canvas.getContext('2d'), time = $('#time');
+const tau = Math.PI * 2;
+let target = LOST_CITY_TRAPS[2], age = 0, running = false, selecting = true, dark = false, last, request;
+const oval = (x,y,w,h,c,a=0) => {g.beginPath();g.ellipse(x,y,w,h,a,0,tau);g.fillStyle=c;g.fill()};
+const box = (x,y,w,h,r,c) => {g.beginPath();g.roundRect(x,y,w,h,r);g.fillStyle=c;g.fill()};
+function field() {
+  g.fillStyle='#154739';g.fillRect(0,0,1000,600);
+  for(let i=0;i<175;i++) {
+    const x=i*137%1000, y=i*291%600;
+    oval(x,y,52,19,'#092f2f',i);
+    oval(x,y-6,48,17,['#338851','#257459','#609b34'][i%3],i);
+  }
+  for(const [m,c] of [[18,'#133837'],[14,'#86502d'],[10,'#f3cd71'],[6,'#938043'],[3,'#433a21']])
+    box(50-m,55-m,900+m*2,500+m*2,m,c);
+  for(let i=0;i<45;i++) {
+    const x=50+i%9*100,y=55+Math.floor(i/9)*100;
+    box(x,y,100,100,0,i%2?'#80ad3f':'#99bf45');
+    box(x+3,y+3,94,94,10,i%2?'#a4ca56':'#b7d360');
+    for(let j=0;j<12;j++) oval(x+9+(i*43+j*47)%80,y+8+(i*31+j*37)%82,5,2,j%2?'#4d843426':'#fff88850',-.55);
+  }
+  drawLostCityTraps(g,50,55,100);
+}
+function bag(y) {
+  g.save();g.translate(0,y);
+  for(const [x,d] of [[-22,53],[0,90],[26,64]])box(x,-d-50,4,d,2,'#ffcd5880');
+  g.lineWidth=5;g.strokeStyle='#56280e';g.fillStyle='#e79c40';
+  const path=new Path2D('M-11 -42 L-23 -66 Q-5 -80 23 -67 L12 -41 C27 -23 66 28 23 40 Q-8 48 -32 37 C-59 26 -32 -19 -11 -42 Z');
+  g.fill(path);g.stroke(path);
+  oval(-21,-5,10,23,'#ffdf87',.38);
+  box(-17,-49,34,12,6,'#62350e');box(-15,-48,30,7,5,'#ffd559');
+  g.lineWidth=7;g.strokeStyle='#9b2a16';g.stroke(new Path2D('M16 -9 L3 -20 L-19 3 L4 23 L20 5 L5 -7 L-3 2 L5 9'));
+  g.restore();
+}
+function flames(t) {
+  g.save();g.globalAlpha=Math.min(1,(3-t)*2);
+  for(let i=0;i<33;i++) {
+    const x=934-27*i, h=70+22*Math.sin(i*47+t*17);
+    if(t<i*.014)continue;
+    oval(x,25,33,11,'#96402088');
+    for(const [scale,c] of [[1,'#c02f0c'],[.84,'#ff7311'],[.59,'#ffdc34'],[.35,'#fffbad']]){
+      g.save();g.translate(x,25);g.scale(scale,scale);g.fillStyle=c;
+      g.beginPath();g.moveTo(-21,0);g.quadraticCurveTo(-34,-28,11*Math.sin(t*18+i),-h);
+      g.quadraticCurveTo(5,-48,19,-28);g.quadraticCurveTo(38,18,-21,0);g.fill();g.restore();
+    }
+  }
+  g.restore();
+}
+function boulder(t) {
+  const y=t<1.8?86-760*(1-t/1.8):86+(t-1.8)*480;
+  g.save();g.translate(50,y);oval(0,41,60,15,'#1b322688');g.rotate(t*5);
+  for(const [r,c] of [[65,'#2a343a'],[58,'#606a6b'],[48,'#9eaaa3']]){
+    g.beginPath();for(let i=0;i<10;i++)g.lineTo(r*Math.cos(i*tau/10),r*Math.sin(i*tau/10));
+    g.closePath();g.fillStyle=c;g.fill();
+  }
+  g.strokeStyle='#455755';g.lineWidth=8;g.stroke(new Path2D('M-52 -10 L-11 -26 L13 12 L57 4 M13 12 L0 50'));
+  oval(-26,12,11,7,'#c9d5cc');g.restore();
+}
+function show(value) {
+  age=Math.min(5,value);time.value=age;
+  const [col,lane,group]=target, fire=group==='flame', x=100+col*100,y=105+lane*100;
+  g.setTransform(1.6,0,0,1.6,0,0);
+  if(dark&&!selecting){g.fillStyle='#000';g.fillRect(0,0,1000,600)}else field();
+  if(!selecting) {
+    if(age>=TRAP_IMPACT&&!dark) {
+      g.save();g.translate(fire?0:x,fire?y:0);
+      if(fire) flames(age-TRAP_IMPACT);else boulder(age-TRAP_IMPACT);g.restore();
+    }
+    g.translate(x,y);
+    if(age<TRAP_END) drawTrapCue(g,age);
+    if(!dark&&age>=TRAP_WARNING&&age<TRAP_IMPACT){
+      const p=(age-TRAP_WARNING)/(TRAP_IMPACT-TRAP_WARNING);
+      bag(-650*(1-p*p));
+    }
+  }
+  $('#targets').hidden=!selecting;$('#night').setAttribute('aria-pressed',dark);
+  const phase=age<TRAP_WARNING?'落点预警':age<TRAP_IMPACT?'沙袋坠落':age<TRAP_END?'机关触发':dark?'黑夜':fire?'火焰蔓延':'滚石碾压';
+  $('#status').textContent=selecting?'选择一个金色机关':'第 '+(lane+1)+' 行 · 第 '+(col+1)+' 列　'+phase;
+  $('output').textContent=age.toFixed(2)+' / 5.00 秒';
+  $('#play').textContent=selecting?'施放技能':running?'暂停':age===5?'重播':'继续';
+}
+function tick(now){
+  if(!running)return;
+  const t=age+(now-last)/1000;last=now;running=t<5;show(t);
+  if(running) request=requestAnimationFrame(tick);
+}
+function start(cell,t=0){
+  cancelAnimationFrame(request);target=cell;selecting=false;running=true;last=performance.now();show(t);
+  request=requestAnimationFrame(tick);
+}
+for(const cell of LOST_CITY_TRAPS){
+  const [col,lane,group]=cell,b=document.createElement('button');
+  b.style.cssText='left:'+(5+col*10)+'%;top:'+((55+lane*100)/6)+'%;width:10%;height:'+100/6+'%';
+  b.setAttribute('aria-label','第'+(lane+1)+'行第'+(col+1)+'列'+(group==='flame'?'火焰陷阱':'滚石陷阱'));
+  b.onclick=()=>start(cell);$('#targets').appendChild(b);
+}
+$('#fire').onclick=()=>start(LOST_CITY_TRAPS[2]);
+$('#rock').onclick=()=>start(LOST_CITY_TRAPS[7]);
+$('#night').onclick=()=>{dark=!dark;if(selecting||age>=TRAP_END)start(target);else show(age)};
+$('#reset').onclick=()=>{running=false;selecting=true;dark=false;show(0)};
+$('#play').onclick=()=>{if(running){running=false;show(age)}else start(target,age===5?0:age)};
+time.oninput=()=>{running=selecting=false;show(+time.value)};
+show(0);
+</script>
+</html>

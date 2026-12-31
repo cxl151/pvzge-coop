@@ -128,7 +128,7 @@ test('two energy buys one right-to-left sweep of all 45 tiles, including across 
   assert.equal(lawn.items.snapshot().tsunami, undefined);
 });
 
-test('shore and pad protection never stack, eligible bare columns remain lethal, and only actual kills splash', async t => {
+test('shore plants have a 30% death chance even with a pad, bare water remains lethal, and only kills splash', async t => {
   const game = fakeGame();
   const { lawn, cast } = beach(t, game, { lilyPadColumn: (_lane, col) => col >= 5 });
   const a = game.add('plant', 'wallnut', 0, 4);
@@ -136,7 +136,7 @@ test('shore and pad protection never stack, eligible bare columns remain lethal,
   const c = game.add('plant', 'sunflower', 1, 5);
   const d = game.add('plant', 'pumpkin', 2, 3);
   const pad = game.add('plant', 'lilypad', 2, 3);
-  const rolls = [.09999, .1, .5];
+  const rolls = [.29999, .3, .5];
   lawn.items.random = () => rolls.shift();
   await cast(1);
   game.tick(1.5);
@@ -199,7 +199,7 @@ test('deep water traits, native flags and spawn aliases protect divers, giants a
   assert.equal(outside.isAlive(), true);
 });
 
-test('each pad occupant rolls once per wave at contact, including supported layers before the pad in the pool', async t => {
+test('each pad occupant rolls a 30% death chance once per wave, even when listed before its pad', async t => {
   const game = fakeGame(), natives = new Map();
   const { lawn, cast } = beach(t, game, { tsunamiTarget: (_, id) => ({ unit: natives.get(id) }) }, { testMode: true });
   const a = game.add('plant', 'peashooter', 0, 4);
@@ -207,7 +207,7 @@ test('each pad occupant rolls once per wave at contact, including supported laye
   const c = game.add('plant', 'sunflower', 1, 4);
   natives.set(c.id, { plantInLnC: { hasLilyPad: true } });
   const pad = game.add('plant', 'lilypad', 0, 4);
-  const rolls = [.09999, .1, .8, .09, .9];
+  const rolls = [.29999, .3, .8, .2, .9];
   lawn.items.random = () => rolls.shift();
   const original = game.ctx.entities.list;
   game.ctx.entities.list = q => original(q).flatMap(h => [h, h]);
@@ -219,7 +219,7 @@ test('each pad occupant rolls once per wave at contact, including supported laye
   assert.equal(b.isAlive(), true);
   assert.equal(c.isAlive(), true);
   for (let i = 0; i < 49; i++) game.tick(.01);
-  assert.deepEqual(rolls, [.09, .9]);
+  assert.deepEqual(rolls, [.2, .9]);
   game.tick(.01);
   assert.equal(b.isAlive(), false);
   assert.equal(c.isAlive(), true);
@@ -373,7 +373,7 @@ test('the CLI lawn can plant on pads in water and a lethal roll leaves a reusabl
   const [pad] = (await plant('lilypad', 1)).entities;
   assert.equal((await plant('lilypad', 1)).ok, false);
   const [top] = (await plant('wallnut', 1)).entities;
-  lawn.items.random = () => .09;
+  lawn.items.random = () => .29;
   await cast(1);
   game.step(2);
   assert.equal(top.isAlive(), false);

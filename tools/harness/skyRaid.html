@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>空降奇袭 · 天空之城</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100svh;color:#f4fbff;background:radial-gradient(ellipse at 20% 10%,#294b72,#101a36 65%);font:600 15px system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(94vw,1000px,125vh);padding:20px 0}header,footer,.stats{display:flex;gap:16px;align-items:center}
+header{margin-bottom:14px}header canvas{width:76px}small{font-size:13px;letter-spacing:.15em;color:#94d8fb}
+h1{font-size:30px;margin:0;letter-spacing:.08em}.stats{margin-left:auto;color:#ffe39c}
+#view{display:block;width:100%;border-radius:20px;cursor:crosshair;box-shadow:0 0 0 2px #92bfc8,0 15px 40px #0003}
+footer{margin:18px 0 10px;gap:12px;flex-wrap:wrap}button,select{color:#e8f8ff;border:0;font:inherit;background:#2b486c;padding:10px 14px;border-radius:10px;cursor:pointer}button:hover{filter:brightness(1.12)}
+#play{background:#ffd369;color:#432c21;min-width:5em}#hit{background:#bc4548}#hit:disabled{opacity:.5;cursor:default}
+input{flex:1;min-width:100px;cursor:pointer;accent-color:#ffce64}output{font-variant-numeric:tabular-nums}
+p{color:#c8d6e8;font-size:14px;line-height:1.6;font-weight:400;margin:8px 0 0}
+@media(max-width:700px){header{gap:9px}header canvas{width:56px}small,.stats{font-size:11px}.stats{flex-direction:column;gap:4px}h1{font-size:23px}footer{gap:6px}input{flex-basis:100%;order:5}button,select,output{font-size:12px;padding:8px}output{margin-left:auto}}
+</style>
+<main>
+<header><div id="icon"></div><div><small>天空之城 · 技能 03</small><h1>空降奇袭</h1></div><div class="stats"><span>⚡ 2 点能量</span><span>冷却 30 秒</span></div></header>
+<canvas id="view" width="1560" height="930" aria-label="点击航道选行。黄色虚线表示运输航道，红色圆圈为下一轮落点。"></canvas>
+<footer><button id="play">暂停</button><button id="again">重播</button><select id="lane" aria-label="选择航道"></select><input type="range" id="time" aria-label="施放时间" step=".01" min="0" max="10" value="0"><output id="clock"></output><button id="hit">击落运输机</button></footer>
+<p>点击任意一行切换航道。第 2、5、8 秒各投放两只小鬼，提前击落可以阻止下一轮。拖动时间轴可回看。<br>此页用运输机和伞包示意投放轨迹，实际对战使用原版运输机、伞兵小鬼和开伞动画。</p>
+</main>
+<script type="module">
+import { drawFreighter, drawChute, raidIcon } from './skyRaidArt.js';
+import { drawRaidEffects } from '../../mod/src/ui/skyRaidOverlay.js';
+import { RAID_WAVES, TRANSPORT_HP, transportX } from '../../mod/src/game/skyRaid.js';
+const $ = id => document.getElementById(id);
+$('icon').appendChild(raidIcon());
+const canvas = $('view'), g = canvas.getContext('2d');
+const lanes = $('lane');
+for (let i = 0; i < 5; i++) lanes.add(new Option('第 ' + (i + 1) + ' 行', i));
+lanes.value = 2;
+let time = 0, playing = true, crashAt = Infinity, last = performance.now();
+function render() {
+  const row = Number(lanes.value), dead = time >= crashAt, y = 162 + 100 * row;
+  const sky = g.createLinearGradient(0, 0, 0, 620);
+  sky.addColorStop(0, '#2979b1'); sky.addColorStop(.68, '#74cfe8'); sky.addColorStop(1, '#c9f2ed');
+  g.save(); g.scale(1.5, 1.5); g.fillStyle = sky; g.fillRect(0, 0, 1040, 620);
+  for(let i = 0; i < 46; i++) {
+    g.fillStyle = i % 2 ? '#ffffff22' : '#dfffff40';
+    g.beginPath(); g.ellipse((i * 401 + 10 * time) % 1350 - 160, 36 + i * 337 % 620, 65 + i % 5 * 20, 20 + i % 7 * 4, -.09, 0, 2 * Math.PI); g.fill();
+  }
+  g.textAlign='center'; g.font = 'bold 19px system-ui';
+  for(let c = 0; c < 9; c++) {
+    g.fillStyle = '#e4f9ff';g.fillText(c + 1, 120 + 100 * c, 75);
+    for(let l = 0; l < 5; l++) {
+      const x = 70 + c * 100, a = 90 + l * 100;
+      g.fillStyle = c < 3 ? '#375171' : '#123f6638';
+      g.beginPath();g.roundRect(x + 1, a + 1, 98, 98, 10);g.fill();
+      if(c < 3){
+        g.fillStyle = '#7892aa';g.beginPath();g.roundRect(x+4,a+4,92,87,8);g.fill();
+        g.fillStyle='#a1b5c3';g.fillRect(x+12,a+7,76,3);
+        g.fillStyle='#47617b';for(let i of [12,82]) for(let j of [14,78])g.fillRect(x+i,a+j,5,5);
+      }
+      if (l === row && time < 10 && !dead) {g.fillStyle='#ffe19033';g.fillRect(x,a,100,100)}
+    }
+  }
+  for(let l=0;l<5;l++){g.fillStyle=l===row?'#ffd465':'#204467';g.beginPath();g.arc(38,l*100+140,19,0,Math.PI*2);g.fill();g.fillStyle=l===row?'#402f26':'white';g.fillText(l+1,38,l*100+147)}
+  const released = RAID_WAVES.filter(w => w.at <= Math.min(time, crashAt));
+  for(const {at,cols} of released) for (const col of cols){
+    const age = time-at, u = Math.min(age, 1);
+    const x = 720 + (col - 6) * 100 * u - Math.max(0,age-1)*28;
+    g.save();g.translate(x,y-96+68*u*u);g.scale(.55,.55);g.rotate(.15*Math.sin(age*4));
+    drawChute(g);g.restore();
+  }
+  if(!dead && time < 10) {
+    g.save();g.translate(120 + transportX(time)*100, y - 88);g.scale(.77,.77);
+    drawFreighter(g, Math.max(0, ...RAID_WAVES.map(w=>1-Math.abs(time-w.at)*2)));g.restore();
+  }
+  g.fillStyle='#102242e0';g.beginPath();g.roundRect(19,15,321,39,13);g.fill();
+  g.fillStyle='#fff1af';g.font='bold 17px system-ui';g.fillText((dead?'已击落':time>=10?'已撤离':'运输机 2000 HP')+'    ·    已投放 '+(released.length*2)+' / 6',180,41);
+  g.restore();
+  drawRaidEffects(g, [{lane:row, start:0, hp:dead ? 0 : TRANSPORT_HP, hitAt:dead ? crashAt : undefined}], time);
+  $('clock').textContent=time.toFixed(2)+' s';$('time').value=time;
+  $('hit').disabled=dead || time>=10;
+  $('play').textContent=playing?'暂停':'播放';
+}
+function frame(t) {
+  if(playing) { time=Math.min(10,time+Math.max(0,t-last)/1000);if(time>=10)playing=false;render(); }
+  last=t;requestAnimationFrame(frame);
+}
+function restart(){time=0;crashAt=Infinity;playing=true;render()}
+$('play').onclick=()=>{if(time>=10)restart();else {playing=!playing;render()}};
+$('again').onclick=restart;
+$('time').oninput=e=>{playing=false;time=+e.target.value;render()};
+$('hit').onclick=()=>{crashAt=time;playing=true;render()};
+lanes.onchange=render;
+canvas.onclick=e=>{const r=canvas.getBoundingClientRect(), row=Math.floor(((e.clientY-r.top)*620/r.height-90)/100);if(row>=0&&row<5){lanes.value=row;render()}};
+render();requestAnimationFrame(frame);
+</script>
+</html>

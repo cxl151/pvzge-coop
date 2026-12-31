@@ -1,13 +1,5 @@
-import { LANES, LAST_LAWN_COL } from '../match/economy.js';
+import { LOST_CITY_TRAPS as traps } from '../../../shared/lostCityTraps.js';
 import { patchMethods } from './nativePatch.js';
-
-// Stable order for both the level definition and the cooldown snapshot.
-const traps = [
-  ...Array.from({ length: LANES }, (_, row) => [LAST_LAWN_COL, row, 'flame', 7.5]),
-  [0, 0, 'boulder_forward', 30],
-  [0, 4, 'boulder_forward', 30],
-  [2, 2, 'boulder_forward', 30],
-];
 
 export function lostCityTrapTiles() {
   return traps.map(([mX, mY, Group, RecoverDelay]) => ({ Group, RecoverDelay, Location: { mX, mY } }));

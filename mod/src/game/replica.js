@@ -7,13 +7,19 @@ import { fogColumnCount, SANDSTORM_TAIL_SECONDS, syncSceneItems } from './items.
 import { readModernScene } from './modern.js';
 import { readWindFrame } from './sky.js';
 import { readTsunamis } from './beach.js';
+import { readSharks } from './shark.js';
+import { readPolarEnd } from './polarDomain.js';
 import { ICEBLOCK_TYPE } from './iceage.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
+import { readMinecarts } from './minecart.js';
 import { readCrisisEnd } from './future.js';
 import { readParty } from './eighties.js';
+import { readTrapDrop } from './trapBombardment.js';
 import { readFlights } from './rainforestDrop.js';
+import { readSkyRaids, HOVER_COL, TRANSPORT } from './skyRaid.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
+import { readIdol } from '../../../shared/sunPlunder.js';
 import { RACK_TYPES } from './kongfu.js';
 
 const ORPHAN_GRACE_MS = 1500;
@@ -39,14 +45,20 @@ export class Replica {
     this.hasChiHole = world?.items?.some(item => item.handler === 'chiHole');
     this.hasWind = world?.items?.some(item => item.handler === 'turbulence');
     this.hasTsunami = world?.items?.some(item => item.handler === 'tsunami');
+    this.hasShark = world?.items?.some(item => item.handler === 'sharkAttack');
     if (world?.id === 'beach') this.loadingPads = new Map();
+    if (world?.id === 'pirate') this.powderKegs = new Set();
     this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
+    this.hasMinecart = world?.items?.some(item => item.handler === 'minecartHeist');
+    this.hasPolar = world?.items?.some(item => item.handler === 'polarDomain');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
+    this.hasSkyRaid = world?.items?.some(item => item.handler === 'skyRaid');
     this.hasLostCityTraps = world?.id === 'lostcity';
     this.hasDecaySuns = world?.items?.some(item => item.handler === 'decaySun');
+    this.hasSunPlunder = world?.items?.some(item => item.handler === 'sunPlunder');
     this.hasThunder = world?.items?.some(item => item.handler === 'thunder');
     this.pause = new MatchPause(engine, send);
     this.send = send;
@@ -110,6 +122,7 @@ export class Replica {
     this.mowers = null;
     try { this.traps?.close(); } catch (e) { this.log('trap cleanup: ' + e.message); }
     this.traps = null;
+    this.trapDrop = null;
     try { this.restoreFog?.(); } catch (e) { this.log('fog cleanup: ' + e.message); }
     this.restoreFog = null;
     try { this.sunDrops?.close(); } catch (e) { this.log('sun cleanup: ' + e.message); }
@@ -120,10 +133,16 @@ export class Replica {
     this.modern = null;
     this.wind = null;
     this.tsunamis = [];
+    this.sharks = [];
     this.loadingPads?.clear();
+    this.powderKegs?.clear();
     this.octopusShots = [];
     this.flights = [];
+    this.skyRaids = [];
+    this.idol = null;
     this.tumbleweeds = [];
+    this.minecarts = [];
+    this.polarUntil = null;
     this.crisisUntil = null;
     this.syncParty(null);
     this.decaySuns?.clear();
@@ -141,13 +160,14 @@ export class Replica {
   }
 
   // ---------- commands to the authority ----------
-  command(op, id, lane, col, option) {
+  command(op, id, lane, col, option, targetId) {
     let command = [...this.waiting.values()].find(({ msg }) =>
-      msg.op === op && msg.id === id && msg.lane === lane && msg.col === col && msg.option === option);
+      msg.op === op && msg.id === id && msg.lane === lane && msg.col === col && msg.option === option && msg.targetId === targetId);
     if (command?.result) return command.result;
     const isNew = !command;
     if (isNew) {
       command = { msg: { k: M.CMD, seq: ++this.seq, op, id, lane, col, option } };
+      if (targetId != null) command.msg.targetId = targetId;
       this.waiting.set(command.msg.seq, command);
     }
     const result = new Promise(resolve => { command.resolve = resolve; });
@@ -199,7 +219,9 @@ export class Replica {
     }
     this.pending.set(e.id, e);
     try {
-      const col = Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
+      // The transport can be off-board during entry and exit. Spawn it on
+      // a valid cell, then apply the authoritative continuous coordinates.
+      const col = e.type === TRANSPORT ? HOVER_COL : Math.max(0, Math.min(e.kind === 'zombie' ? 10 : 8, e.col ?? 8));
       let r;
       const bind = e.type === ICEBLOCK_TYPE ? this.engine?.spawnIceBlock : this.engine?.spawnOctopus;
       if (isBinding(e) && bind) {
@@ -273,6 +295,7 @@ export class Replica {
     const entry = this.byRemote.get(remoteId);
     if (!entry) return;
     this.byRemote.delete(remoteId);
+    this.powderKegs?.delete(remoteId);
     this.byLocal.delete(entry.handle.id);
   }
 
@@ -337,6 +360,10 @@ export class Replica {
     let snap;
     try { snap = handle.snapshot(); } catch { return; }
     if (e.kind === 'zombie') {
+      if (this.powderKegs) {
+        entry.lane = e.lane;
+        entry.col = Number.isFinite(e.boardX) ? Math.round(e.boardX) : e.col;
+      }
       entry.frostHp = e.frostHp;
       this.setMotionTarget(entry, e, snap);
       // Change the local cap before correcting HP. Otherwise healing is capped
@@ -511,14 +538,24 @@ export class Replica {
 
   onSnapshot(msg) {
     if (!this.running) return;
+    if (this.hasLostCityTraps) this.trapDrop = readTrapDrop(msg.sceneItems?.trapBombardment, msg.at);
     try { this.traps?.sync(msg.sceneItems?.lostCityTraps); }
     catch (e) { this.log('trap mirror: ' + e.message); }
     this.modern = readModernScene(msg.sceneItems?.modern);
+    if (this.powderKegs) {
+      const ids = msg.sceneItems?.powderKegs;
+      this.powderKegs = new Set(Array.isArray(ids) ? ids.filter(isZombieLife) : []);
+    }
     if (this.hasWind) this.wind = readWindFrame(msg.sceneItems?.turbulence, msg.at);
     if (this.hasTsunami) this.tsunamis = readTsunamis(msg.sceneItems?.tsunami, msg.at);
+    if (this.hasShark) this.sharks = readSharks(msg.sceneItems?.sharkAttack, msg.at);
     if (this.hasOctopusParty) this.octopusShots = readOctopusParty(msg.sceneItems?.octopusParty, msg.at);
     if (this.hasAirdrop) this.flights = readFlights(msg.sceneItems?.rainforestDrop, msg.at);
+    if (this.hasSkyRaid) this.skyRaids = readSkyRaids(msg.sceneItems?.skyRaid, msg.at);
+    if (this.hasSunPlunder) this.idol = readIdol(msg.sceneItems?.sunPlunder, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
+    if (this.hasMinecart) this.minecarts = readMinecarts(msg.sceneItems?.minecartHeist, msg.at);
+    if (this.hasPolar) this.polarUntil = readPolarEnd(msg.sceneItems?.polarDomain, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasParty) this.syncParty(readParty(msg.sceneItems?.musicParty, msg.at));
     if (this.hasThunder) {

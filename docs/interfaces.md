@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.24**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **7**，联机助手 **0.4.2**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.33**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **8**，联机助手 **0.4.4**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -18,7 +18,7 @@
 
 | `t` | 方向 | 主要字段与行为 |
 | --- | --- | --- |
-| `hello` | 模组 → 助手 | `name, protocol`。协议 7 支持局域网 TCP、UDP 直连和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
+| `hello` | 模组 → 助手 | `name, protocol`。协议 8 支持局域网 TCP、UDP 直连和分阵营发送资源信息。未通过协议校验的会话无法建房、加入或转发对局消息。 |
 | `welcome` | 助手 → 模组 | `helperVersion, protocol, transports, addresses`。协议匹配时 `transports` 为 `{lan: true, steam: false}`。协议不符时模组提示更新，忽略旧助手发送的房间和对局消息。 |
 | `host` / `hosting` | 请求 / 响应 | 请求携带 `transport` 与 `room: {name, hostName, meta}`。局域网 `lan` 返回 `port, addresses, roomId`。 |
 | `discover` / `rooms` | 请求 / 响应或自动推送 | 模组发送 `{transport: 'lan', on: true}` 立即主动搜房，`on: false` 停止轮询。助手返回 `rooms`，每项为 `{id, name, hostName, address, port, players, meta}`。 |
@@ -52,7 +52,7 @@
 | `native` | 两端 → 房主助手 | `event` 取 `ready`、`pause`、`death`、`plantKilled` 或 `house`。僵尸端报告的本地死亡触发草坪复核。只有房主助手可发出 `removed` 和 `end`。 |
 | `loadout` | 僵尸端 → 房主助手 | `zombies: string[]`、`items: string[]`，最多八张启用的僵尸卡。 |
 | `begin` | 房主助手 → 两端 | `econ, matchS, botLawn`。助手收到草坪运行和僵尸选卡事件后开局。 |
-| `cmd` | 玩家 → 房主助手 | 僵尸端放置使用 `placeZombie` 或 `useItem`，提交 `seq, op, id, lane, col, option?`。点击腐朽阳光只提交 `seq, op: "detonateSun", id`，助手忽略客户端传入的坐标。两端均可提交 `surrender` 或 `left`。 |
+| `cmd` | 玩家 → 房主助手 | 僵尸端放置使用 `placeZombie` 或 `useItem`，提交 `seq, op, id, lane, col, option?, targetId?`。火药桶的 `targetId` 为僵尸生命周期编号。点击腐朽阳光只提交 `seq, op: "detonateSun", id`，助手忽略客户端传入的坐标。两端均可提交 `surrender` 或 `left`。 |
 | `execute` / `executed` | 房主助手 ↔ 原生草坪 | 助手校验后发 `seq, id, lane, col, option?`。引爆阳光时另带 `op: "detonateSun"`，落点取自助手记录。草坪按序号去重，回复 `seq, ok, reason`。仅在引爆前查询植物列表失败时附带 `sunUnspent: true`。已扣费的放置指令失败时退费，引爆无需另付费用。 |
 | `resync` / `pause` | 房主助手 → 客户端 | 请求草坪发送基准快照，或向另一端传递 `paused` 状态。 |
 | `ack` | 房主助手 → 僵尸方 | `seq, ok, reason, econ`。重发同序号的请求可取得缓存结果。 |
@@ -129,14 +129,18 @@ type EntityTuple = [
 | `ents` | `EntityTuple[]` | 当前存活集合。副本按 ID 对齐，明确死亡的生命 ID 不再参与镜像。 |
 | `sceneItems.fog` | `[lane, col, secondsOrNull, revealed?][]` | `null` 表示雾格无限时长。原生驱雾效果覆盖雾格时追加 `true`，该格暂时不遮挡视线，副本隐藏对应雾层。同一行左侧仍有雾时，该格内的僵尸依然不可锁定。空数组撤去全部覆盖。 |
 | `sceneItems.storms` | 沙尘暴 `item` 消息数组 | 仍在播放的沙尘暴，沿用各自的 `frame` 和 `at`。 |
+| `sceneItems.sunPlunder` | `{seq, lane, col, hp, stored, age, ended, flights, settled?}` | 神像的施放编号、格子、剩余生命、储存量与已经过的秒数。`ended` 在生效期间为 `null`，结束后为距结束的秒数。生命归零时返还阳光，存活满 12 秒时助手发放等量脑子。`flights` 为光束起点和经过秒数的数组 `[x,y,elapsed][]`。助手确认 `settled` 前保留结算信息以供重连。 |
 | `sceneItems.lostCityTraps` | `number[8]` | 各机关剩余冷却毫秒数。前 5 项为第 9 列从上到下的火焰，后 3 项依次为左上、左下和第 3 行第 3 列的滚石。0 表示就绪。重复快照不重播，冷却再次增加时重新触发。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
 | `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`，独奏期间仍按 `jam` 保留朋克、流行或重金属的移速倍率。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
+| `sceneItems.polarDomain` | `{left}` | 极寒领域剩余的对局秒数，范围为 (0, 15]。副本按 `at + left` 还原结束时间，缺省或无效时清除领域。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
 | `sceneItems.octopusParty` | `[lane, col, slot, age, boundAge, endAge][]` | 四只章鱼的 `slot` 从 0 到 3，每隔 0.14 秒抛出一只，飞行 0.84 秒。`col=9` 表示落回海里。三个时间分别从施放、成功捆绑和消失算起，单位为草坪秒。尚未发生的事件填 `null`。消失特效持续 0.55 秒，字段省略时清除。 |
+| `sceneItems.sharkAttack` | `[id, lane, age, hit][]` | 施放序号、行号（0–4）、施放后草坪秒数和命中列（1–8，从 0 开始计列）。未命中为 `null`。预警 1.5 秒，之后从列坐标 8.5 每秒向左游 3 格。镜像端只恢复表现，省略时清理。 |
 | `sceneItems.thunder` | `[lane, col, charge][]` | 场上有效电荷，取值为 -2、-1、0、1、2。零代表正负电荷组合，空数组清除全部电荷。 |
+| `sceneItems.skyRaid` | `{lane, age, hp, hitAt?}[]` | 每架运输机的行号（0–4）、施放后草坪秒数、剩余生命值（0–2000）和被击落时的相对秒数。正常飞行 10 秒，击落后保留 1.2 秒用于表现。省略时清空。实体、动作与位移通过通常的僵尸同步路径传输。 |
 | `sceneItems.turbulence` | `{age, cells: [lane, col][]}` | `age` 为施放后经过的草坪秒数。前 3 秒显示全场风带，前 4 秒在受影响格显示星环。字段省略时撤去特效。 |
 | `sceneItems.modern.rifts` | `{lane, col, left}[]` | 最多 4 条。每条记录独立的行、列（从 0 开始）和剩余秒数。空数组表示全部关闭。 |
 | `sceneItems.modern.portals` | `{group, a, b, left}[]` | 最多 3 组，组号为 1–3。每个端点是 `[lane,col]`，列索引限 4–8（第 5–9 列）。等待配对时 `b` 和 `left` 均为 `null`。配对后 `left` 为该组剩余秒数。 |
@@ -184,11 +188,14 @@ type EntityTuple = [
 | `showRift(lane, col)` | 从 `particle.portal()` 读取原生显示组件，返回可按剩余时间更新和关闭的视图。原生资源不可用时由 HUD 显示备用标记。 |
 | `blackoutLawn(light)`、`playThunderSound()` | 仅植物端使用。直接渲染和渲染纹理均优先在 `CameraUIUpper` 原生控件之前绘制天气。清理函数的 `refresh(light)` 以相机实际宽高反投影当前视口，隐藏界面时使用掉落物相机。临时调整卡槽绘制顺序时不写玩家设置，清理时恢复。没有可用相机时，纯黑阶段可调暗两张渲染纹理，其余情况由 DOM 按画布边界绘制，暂停时仅隐藏草坪。每轮开始时播放一次本机雷声。 |
 | `createFrostArmor()` | 返回 `cast()`、`hp(id)`、`tick()` 和 `close()`。植物端给场上友方单位加甲或补满耐久。空场或全员满甲返回 `no-target`。原生接口异常时回滚新挂载的方法。 |
+| `zombieBodyView(read)` | 以本机僵尸 ID 调用 `read`，返回空值的单位不绘制。其余单位按实际身体碰撞框投影，返回画布矩形 `rect` 和带中心位置、尺寸及附加数据的 `markers`。火药桶的绘制和点击共用该坐标。 |
+| `startPolarDomain()` | 仅在植物端安装攻速、火焰系攻击力和移动速度的临时调整，返回带 `close()` 的对象。不可用时退回能量及冷却。 |
 | `frostArmorView(readHp)` | 逐只读取本机僵尸的耐久与坐标，返回相机画布矩形和护盾位置。副本根据本机 ID 查对应的远端实体。 |
 | `castSnowstorm(type, signal, announce)` | 植物端在 `readWave_StormZombieSpawnerProps` 首次预警时调用 `readWave_FrostWindWaveActionProps`，传入第 0–4 行、`Direction = right` 和 `BlastCount = 2`。对局结束时取消待吹的行和后续出怪。每只原生僵尸就绪后调用 `announce(uuid)`。 |
 | `playSnowstormWarning(age)` | 僵尸端以空的 `Zombies` 数组播放预警，依据对局时间调用 `Lane.chillWind(false)` 的粒子效果，跳过冻结回调。 |
 | `spawnIceBlock(lane, col)` | 僵尸端调用 `LnC.iceblockSpawn(true)`，按快照更新耐久和破冰表现。 |
 | `castThunder(count, signal)` | 在植物端调用 `readWave_ThunderChargeWaveAction`。用 `LnC.addSkyCharge` 观察实际路径，返回 `visual` 中的有序 `cells` 和 `sign`。无目标返回 `no-target`。同一 `LnC` 原型已有雷电波次执行时返回 `busy`。 |
+| `spawnSkyTransport(lane, signal)` | 调用 `SpawnZombieByZombieType` 生成 `sky_dropship`，返回 `id`、`health()`、`move(col)`、`open()`、`drop(col, signal)` 和 `close()`。投放使用 `sky_imp` 的 `leapTo` 和 `onThrownByDropShip`。不可用时施放失败并退费。 |
 | `skyCharges()` | 读取草坪格上的 `SkyChargePSD.currentCharge`，返回 `[lane, col, charge][]`。无电荷时返回空数组，原生接口不可用时返回 `undefined`。 |
 | `playThunder(event)`、`mirrorSkyCharges()` | 副本按极性和格子顺序播放原生雷击和连线。持续电荷用 `sync(charges)` 还原，显示组件不绑定草坪逻辑，结束时调用 `close()`。 |
 | `lostCityTrapCooldowns()` | 植物端按 §3 的 `sceneItems.lostCityTraps` 顺序读取 8 个原生陷阱的剩余冷却，单位为毫秒。缺少 `Square.getLnC` 时返回 `undefined`。 |
@@ -210,6 +217,7 @@ type EntityTuple = [
 | `absorbChiPlant(id)` | 副本收到吞噬事件后，调用 `Plant.absorbedByChiHole` 将植物吸向右侧黑洞。返回是否已移除植物，失败时沿用通用移除流程。 |
 | `canPlaceWeaponRack(lane, col)` | 通过 `LnC.tombable(true, false)` 检查地形和已有物件，另行检查生成状态和各层植物能否顶飞。道具层通过 `min_col` 限定候选列。 |
 | `lilyPadColumn(lane, col)` | 根据水域、自由放置开关和原生 `LevelPlay.maxTideDistance` 判断该列的地形是否允许莲叶，忽略冷却和临时占位。无法读取原生状态时返回 `undefined`，海啸按关卡的 `StartingWaveLocation` 回退。 |
+| `loadSharkModel()` | 异步读取本机 `zombossmech_beach` 预制体的 `sharkPF`，返回按行创建模型的函数。模型通过 `update(pose)` 定位并播放动画，`close()` 销毁实例。若本机缺少对应资源，则使用画布动画。 |
 | `prepareOctopus()`、`canBindOctopus(lane, col)` | 施放前预加载原生章鱼模型，逐格判断所有植物能否被捆绑。没有合格目标时技能返回 `no-target` 并退还消耗。 |
 | `spawnOctopus(lane, col, replica)` | 植物端检查保护伞并调用原生 `octopusSpawn()`。镜像端等待目标植物加载，不重复触发拦截。返回支持受击、生命值校正和解缚的章鱼句柄。 |
 | `prepareWeaponRacks(types)` | 若 GE 提供资源加载接口，在顶飞植物前加载本次抽到的装备。加载失败时中止施放并退费。 |
@@ -263,15 +271,25 @@ type EntityTuple = [
 
 冰河世纪的「暴风雪」使用 `snowstorm`，目标为 `none`，每次消耗 1 点能量。配置表中 `entity_type` 为 `iceage_armor1`。双股寒风扫过全部五行，雪卷从零基列区间 [3, 5) 取落点。见[冰河测试](../test/iceage.test.js)。
 
+冰河世纪的「极寒领域」使用 `polar_domain`、`handler = polarDomain`、`target = none`。开局 20 秒解锁，消耗 2 点能量，冷却 25 秒，作用 15 秒。见[领域测试](../test/polarDomain.test.js)。
+
 冰河世纪的「冰霜铠甲」使用 `frost_armor`、`handler = frostArmor`、`target = none`。施放消耗 2 点能量，成功后立即上报快照。火焰按 `CharacterManager.ZombieDamageType.fire` 识别。
 
 失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。仅植物方保留施放时间。第 3 秒和第 7 秒各触发一轮闪电。以参考录像的 24 帧每秒为时间基准，每轮持续 32 帧，按草坪时间插值播放。开启系统的减少动态效果选项时跳过频闪，照明窗口保持不变。满 10 秒恢复白昼。重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
 
+失落之城的「机关轰炸」使用 `trap_bombardment`、`handler = trapBombardment`、`target = cell`。房主与植物端都按[机关表](../shared/lostCityTraps.js)校验坐标，普通格返回 `trap-cell`。植物端通过 `prepareSandbag(lane, col)` 取得投放函数。双方用 `sceneItems.trapBombardment = [lane, col, age]` 同步预警和落点，行列从 0 开始，age 是已过的草坪秒数。重连只重建视觉状态。
+
 金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。开局 40 秒解锁，消耗 3 点能量。每行生成 `chicken_farmer` 和 `west_bull` 各 1 只，全部失败时退费。施放后第 8 秒每行生成 2 只 `prospector`、1 只 `west_bull_veteran`、1 只 `poncho`。见[西部技能测试](../test/cowboy.test.js)。
 
-沙漠旅行使用 `desert_travel`、`handler = desertTravel`、`target = none`，消耗 2 点能量。植物端按同一行的相对位移检查接触，以半格为单位推动僵尸。风滚草拦截普通平射时按弹道顺序与僵尸比较，无法安装拦截器时退费。快照 `sceneItems.desertTravel` 每项为 `[lane, age, hp, hitAge, pushAge, brokenAge]`，所有时间均为距离快照的秒数，未发生的事件为 `null`。生命归零后保留 0.5 秒碎裂动画，期间不再参与碰撞。见[沙漠旅行测试](../test/desert.test.js)。
+十八铜人阵使用 `bronze_formation`、`handler = bronzeFormation`、`target = none`。开局 60 秒解锁，消耗 4 点能量，冷却 45 秒。植物方在施放时、第 5 秒和第 10 秒各从最右列召唤 6 个铜人，每个独立等概率抽取 `kongfu_bronze_strong`、`kongfu_bronze_hook` 或 `kongfu_bronze_chi`。首波全部失败时返回 `spawn-failed` 并退费。首波生成成功后，后两波自动触发，无需再次发送指令。见[功夫技能测试](../test/kongfu.test.js)。
 
-海盗大登陆使用 `pirate_landing`、`handler = pirateLanding`、`target = none`。消耗 2 格火药，无解锁等待和冷却。每行 2 只 `swashbuckler` 通过 `fromlane` 入场，由原生 `LandingColumns` 决定落点。简化草坪或缺少原生行入口时使用列索引 4。每行的 `seagull`、`cannon` 和 `pirate_captain` 各 1 只，仍在列索引 8 生成。全部失败时返回 `spawn-failed` 并退费。见[海盗技能测试](../test/pirate.test.js)。
+沙漠旅行使用 `desert_travel`、`handler = desertTravel`、`target = none`，消耗 2 点能量。植物端按同一行的相对位移检查接触，首次接触时将僵尸向左推 1 格。普通平射按弹道顺序与僵尸比较。穿透弹保留首次碰到风滚草之前的命中，直线穿透攻击按原生攻击范围与第一团风滚草结算，每次命中只扣一团草的生命。无法安装拦截器时退费。快照 `sceneItems.desertTravel` 每项为 `[lane, age, hp, hitAge, pushAge, brokenAge]`，所有时间均为距离快照的秒数，未发生的事件为 `null`。生命归零后保留 0.5 秒碎裂动画，期间不再参与碰撞。见[沙漠旅行测试](../test/desert.test.js)。
+
+矿车大劫案使用 `minecart_heist`、`handler = minecartHeist`、`target = lane`。植物端通过 `spawnMinecart`、`boardMinecart` 和 `minecartHit` 创建受击目标、控制原僵尸和结算单株伤害。快照 `sceneItems.minecartHeist` 的每项包含 `id, lane, hp, speed, count, age, x`，速度单位为格每秒。结束时附加 `finish`（`impact`、`broken` 或 `stop`）和 `endAge`，受击后附加 `hitAge`。所有年龄字段都是相对快照的秒数。结束帧保留 1 秒。乘客的坐标和高度走普通实体快照。见[矿车测试](../test/minecart.test.js)。
+
+火药桶狂欢使用 `powder_keg`、`handler = powderKeg`、`target = cell`，`param` 为每株植物的伤害值，默认 900。点中模型时，助手校验 `targetId` 仍在场并转发，植物端再次核对阵营、存活状态和绑桶状态。指定目标失效时返回 `keg-target` 并退费。未指定编号时选该格离格心最近的未绑桶友军。`sceneItems.powderKegs` 保存携带者编号数组，死亡时发布带 `lane, col, replayUntil` 的 `item` 事件。重放只显示爆炸，伤害仅由植物端结算。见[火药桶测试](../test/powderKeg.test.js)。
+
+海盗大登陆使用 `pirate_landing`、`handler = pirateLanding`、`target = none`。消耗 2 格火药，开局 45 秒解锁，冷却 35 秒。每行 2 只 `swashbuckler` 通过 `fromlane` 入场，由原生 `LandingColumns` 决定落点。简化草坪或缺少原生行入口时使用列索引 4。每行的 `seagull`、`cannon` 和 `pirate_captain` 各 1 只，仍在列索引 8 生成。全部失败时返回 `spawn-failed` 并退费。见[海盗技能测试](../test/pirate.test.js)。
 
 海盗炮开局 40 秒解锁，消耗 2 格火药，冷却 20 秒。`param` 为目标格数（1–3，默认 3）。发射时先按实体 ID 去重，再按行列分组，记录每格植物的实体、生命周期和阳光总价。格内至少有一株费用有效的非一次性植物才能入选。依次在最高总价、最低总价和两者之间的合格格子中各随机选择一格，名额不足时从剩余格子中随机补齐。僵尸药水、僵尸方和中立实体不参与计价或结算。落地时仅处理仍在原位的原有植物，跳过补种的植物。
 
