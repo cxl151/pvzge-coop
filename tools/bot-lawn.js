@@ -3,6 +3,7 @@ import { BRONZE_TYPES, fogTiles, GOLD_RUSH_TYPES, isPotion, PIRATE_LANDING_WAVE 
 import { WIND_SPEED } from '../mod/src/game/sky.js';
 import { CART_HP, CART_START, WALK_SPEED } from '../mod/src/game/minecart.js';
 import { TRANSPORT, TRANSPORT_HP, PARATROOPER, HOVER_COL, transportX } from '../mod/src/game/skyRaid.js';
+import { POLAR_RATE, POLAR_WALK, POLAR_FIRE_POWER } from '../mod/src/game/polarDomain.js';
 import { absorbFrost, FROST_HP } from '../mod/src/game/frostArmor.js';
 import { ICEBLOCK_TYPE, WIND_ROW_GAP, SNOWSTORM_COUNT, SNOWSTORM_DELAY, SNOWSTORM_FIRST_COL, SNOWSTORM_END_COL } from '../mod/src/game/iceage.js';
 import { FIRST_WATER_COL } from '../mod/src/game/beach.js';
@@ -16,6 +17,7 @@ import { CHI_DISTANCE, CHI_START, CHI_STEP, RACK_TYPES } from '../mod/src/game/k
 const PLANTS = {
   sunflower: { cost: 50, hp: 300, cooldown: 5, interval: 9 },
   peashooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
+  firepeashooter: { hp: 300, interval: 1.4, fire: true },
   skyshooter: { cost: 100, hp: 300, cooldown: 4, interval: 1.4 },
   wallnut: { cost: 50, hp: 1200, cooldown: 15 },
   lilypad: { cost: 25, hp: 300, cooldown: 5 },
@@ -75,6 +77,7 @@ export function createBotLawn(world) {
   const summonTypes = new Set({ cowboy: GOLD_RUSH_TYPES, pirate: PIRATE_LANDING_WAVE, kongfu: BRONZE_TYPES }[world.id]);
   const sky = world.id === 'sky';
   const shooter = sky ? 'skyshooter' : 'peashooter';
+  let polar = false;
   let windy = false;
   let crisis = false;
   let party = null;
@@ -329,14 +332,14 @@ export function createBotLawn(world) {
     });
   }
 
-  const peaFrame = p => [p.id, 'pea', p.lane, p.x, .31, 0, .42, .42, 'Idle'];
+  const peaFrame = p => [p.id, p.fire ? 'pea_flame_yellow' : 'pea', p.lane, p.x, .31, 0, .42, .42, 'Idle'];
   function advancePeas(rows, dt) {
     for (let i = peas.length - 1; i >= 0; i--) {
       const pea = peas[i];
       const next = pea.x + dt * 7;
       const target = rows[pea.lane].find(z => !z.inCart && z.x >= pea.x - (z.cart ? .55 : .25) &&
         z.x <= next + (z.cart ? .55 : .25) && entities.has(z.id));
-      const shield = intercept?.(pea.lane, pea.x, next, 25, edge => target && target.x - (target.cart ? .55 : .25) < edge);
+      const shield = intercept?.(pea.lane, pea.x, next, pea.damage, edge => target && target.x - (target.cart ? .55 : .25) < edge);
       if (shield != null) {
         pea.x = shield;
         hits.push([...peaFrame(pea), true]);
@@ -346,7 +349,8 @@ export function createBotLawn(world) {
       if (target) {
         pea.x = target.x;
         hits.push([...peaFrame(pea), true]);
-        const damage = absorbFrost(target.frost, 25 * incoming(target), false);
+        const melt = target.type === ICEBLOCK_TYPE && pea.fire ? 3 : 1;
+        const damage = absorbFrost(target.frost, pea.damage * melt * incoming(target), pea.fire);
         const blocked = Math.min(target.helmet || 0, damage);
         if (blocked) target.helmet -= blocked;
         target.hp -= damage - blocked;
@@ -365,7 +369,9 @@ export function createBotLawn(world) {
         const tile = key(lane, col);
         const block = bindings.get(tile);
         if (block?.type === ICEBLOCK_TYPE) block.hp = block.maxHp;
-        else if (!block && !racks.has(tile) && plants.has(tile)) add('tomb', ICEBLOCK_TYPE, lane, col);
+        else if (!block && !racks.has(tile) && plants.has(tile) && !PLANTS[plants.get(tile).type]?.fire) {
+          add('tomb', ICEBLOCK_TYPE, lane, col);
+        }
       }
       if (wave.signal.aborted || wave.next === WIND_TILES.length) winds.splice(i, 1);
     }
@@ -427,17 +433,20 @@ export function createBotLawn(world) {
       if (p.chargeUntil <= t) delete p.charge;
       if (p.dizzy || bound(p) || p.charge === -2) { p.next += dt; continue; }
       if (p.charge === 0) p.next += dt / 2;
+      if (polar && p.type === shooter) p.next += dt * (1 - POLAR_RATE);
       if (p.next > t) continue;
       if (p.type === 'sunflower') {
         dropSun(p.col, p.lane, false);
         p.next = t + PLANTS.sunflower.interval;
-      } else if (p.type === shooter) {
+      } else if (p.type === shooter || PLANTS[p.type]?.fire) {
         const target = targets[p.lane].find(z => z.x > p.x && entities.has(z.id)
           && !fog.some(([lane, col]) => z.lane === lane && z.col === col));
         if (target) {
           p.shot = { id: ++seq, at: t };
-          peas.push({ id: p.shot.id, lane: p.lane, x: p.x + .4 });
-          p.next = t + PLANTS[shooter].interval;
+          const fire = !!PLANTS[p.type].fire;
+          const damage = 25 * (polar && fire ? POLAR_FIRE_POWER : 1);
+          peas.push({ id: p.shot.id, lane: p.lane, x: p.x + .4, damage, fire });
+          p.next = t + PLANTS[p.type].interval;
         }
       }
     }
@@ -461,7 +470,8 @@ export function createBotLawn(world) {
         const p = topPlant(key(z.lane, Math.floor(z.x)));
         if (attackPlant(z, p, dt)) continue;
         z.pose = 'walk';
-        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : WALK_SPEED) * dt * (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
+        z.x -= (/imp|flag|runner/i.test(z.type) ? .38 : WALK_SPEED) * dt * (polar ? POLAR_WALK : 1) *
+          (windy ? WIND_SPEED : 1) * (party?.walk ?? mechFactor(z));
         z.col = Math.round(z.x);
       }
       checkLane(lane, row, dt);
@@ -586,6 +596,10 @@ export function createBotLawn(world) {
       tick() {},
       close() { for (const z of entities.values()) delete z.frost; },
     }),
+    startPolarDomain() {
+      polar = true;
+      return { close() { polar = false; } };
+    },
     castSnowstorm(type, signal, announce) {
       if (!supportsZombie(type) || signal.aborted) return false;
       winds.push({ at: t, signal, next: 0 });
@@ -692,10 +706,11 @@ export function createBotLawn(world) {
     watchProjectiles: () => ({ snapshot: () => hits.splice(0).concat(peas.map(peaFrame)), close() {} }),
     plantAnimation(id) {
       const plant = entities.get(id);
-      if (plant?.type !== shooter) return;
+      if (plant?.type !== shooter && !PLANTS[plant?.type]?.fire) return;
       if (plant.dizzy || bound(plant)) return ['Idle', 0, 0, 0, 0];
       const shot = plant.shot;
-      return shot && t - shot.at < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2, 1] : ['Idle', 0, 0, t % 1, 1];
+      const rate = polar && plant.type === shooter ? POLAR_RATE : 1;
+      return shot && (t - shot.at) * rate < .5 ? ['Shoot', shot.id, 1, (t - shot.at) * 2 * rate, rate] : ['Idle', 0, 0, t % 1, rate];
     },
     interceptFlatShots(callback) {
       intercept = callback;

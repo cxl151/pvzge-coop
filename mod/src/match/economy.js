@@ -1,5 +1,7 @@
 // Authority-side match economy: brains, scene energy, cooldowns, unlocks, timer. Pure logic, no game calls.
 
+import { isTrapCell } from '../../../shared/lostCityTraps.js';
+
 export const LANES = 5;
 export const LAST_LAWN_COL = 8;
 export const MAX_SPAWN_COL = 10;
@@ -147,6 +149,7 @@ export class MatchEconomy {
       const max = card.kind === 'zombie' ? MAX_SPAWN_COL : 8;
       if (col < min || col > max) return { ok: false, reason: 'outside-zone', card };
     }
+    if (card.handler === 'trapBombardment' && !isTrapCell(lane, col)) return { ok: false, reason: 'trap-cell', card };
     if (this.timeLeft <= 0) return { ok: false, reason: 'match-over', card };
     if (this.testMode || card.continuation) return { ok: true, reason: null, card };
     if (this.t < card.unlock) return { ok: false, reason: 'locked', card };
@@ -218,6 +221,7 @@ export const REASON_TEXT = {
   cooldown: '冷却中',
   'party-active': '音乐派对进行中，结束后才能再次使用',
   'idol-active': '太阳神像已在场上',
+  'trap-cell': '请选择金色高亮的火焰陷阱或滚石陷阱',
   'idol-cell': '请选择第 5–9 列没有植物或墓碑的空格',
   brains: '脑子不足',
   energy: '场景资源不足',

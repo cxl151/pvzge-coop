@@ -15,6 +15,7 @@ import { BoostHealth } from './nativeBoost.js';
 import { createMusicParty, nativeJamPlayer } from './eighties.js';
 import { ICEBLOCK_TYPE, mirrorFrostWind, mirrorIceBlock, mirrorSnowstorm, plantIceBlock,
   snowstormPrefab, snowstormWave, startSnowstorm, supportsFrostWind } from './iceage.js';
+import { startPolarDomain } from './polarDomain.js';
 import { createFrostArmor } from './frostArmor.js';
 import { castThunder, mirrorSkyCharges, playThunder, skyCharges, startTurbulence } from './sky.js';
 import { spawnSkyTransport } from './nativeSkyRaid.js';
@@ -26,6 +27,7 @@ import { loadSharkModel } from './nativeShark.js';
 import { PVP_FOG, isFogLit, watchFogTargets, lightenReplicaFog } from './nativeFog.js';
 import { isBoulderHit, watchBossFriendlyFire } from './nativeBoss.js';
 import { stormBehindHud } from './nativeNightStorm.js';
+import { prepareSandbag } from './trapBombardment.js';
 import { lostCityTrapCooldowns, mirrorLostCityTraps } from './lostCity.js';
 import { ZOMBIE_ENTRANCE } from './zombieEntrance.js';
 import { fogTiles, SANDSTORM_TAIL_SECONDS } from './items.js';
@@ -1057,6 +1059,7 @@ export function createEngine(ctx, log = () => {}) {
     setFogColumns, fogSnapshot, syncFog, mowerCount, mowerLanes, isPaused, LANES, COLS,
     gamingSpeed: () => globalThis.System?.get?.('chunks:///_virtual/UI.ts')?.gamingSpeed,
     watchBossFriendlyFire: () => watchBossFriendlyFire(findClass),
+    prepareSandbag: (lane, col) => prepareSandbag(cc, findClass('Square'), lane, col),
     lostCityTrapCooldowns: () => lostCityTrapCooldowns(findClass('Square')),
     mirrorLostCityTraps: () => mirrorLostCityTraps(findClass('Square')),
     watchFogTargets: () => watchFogTargets(findClass('Square'), findClass('Plant'), findClass('Lane'),
@@ -1101,6 +1104,7 @@ export function createEngine(ctx, log = () => {}) {
       return runWaveAction('readWave_StormZombieSpawnerProps', { Type: 'snowstorm', Zombies: [] });
     },
     spawnIceBlock: (lane, col) => mirrorIceBlock(findClass('Square')?.getLnC?.(lane, col)),
+    startPolarDomain: () => startPolarDomain(zombieClass()),
     createFrostArmor: () => createFrostArmor(globalThis.System?.get?.('chunks:///_virtual/CharacterManager.ts'), log),
     frostArmorView, zombieBodyView,
     castThunder: (count, signal) => castThunder(levelController(), count, signal),

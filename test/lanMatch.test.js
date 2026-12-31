@@ -741,7 +741,7 @@ test('Sky City resumes wind and transport after the first pair without replaying
   assert.equal(host.match.state.result.stats.itemsUsed, 3);
 });
 
-test('Iceage peers retain plant ice, both snowstorm entrances and independent frost armor across reconnect', async t => {
+test('Iceage peers retain plant ice, snowstorm entrances, frost armor and polar domain time across reconnect', async t => {
   let referee;
   const startClock = Referee.prototype.startClock;
   t.mock.method(Referee.prototype, 'startClock', function () {
@@ -760,7 +760,12 @@ test('Iceage peers retain plant ice, both snowstorm entrances and independent fr
   host.session.selectWorld('iceage');
   host.session.confirmWorld();
   await until(() => guest.match.replica && host.match.lawn, 'Iceage levels');
-  const [card, armor] = tables.world('iceage').items;
+  const [card, armor, polar] = tables.world('iceage').items;
+  let domainActive = false;
+  host.match.engine.startPolarDomain = () => {
+    domainActive = true;
+    return { close() { domainActive = false; } };
+  };
   const poses = new Map();
   const units = [];
   host.match.engine.createFrostArmor = () => createFrostArmor({
@@ -814,12 +819,19 @@ test('Iceage peers retain plant ice, both snowstorm entrances and independent fr
   assert.equal(guest.match.state.econ.energy, 0);
   units[0].defaultDealDamage({ damage: 100, damageType: 1 });
   block.damage(257);
+  referee.econ.addEnergy(2);
+  assert.ok((await guest.match.place(polar)).ok);
+  await waitFor(() => mirror.polarUntil > mirror.playTime, 'both players see the domain');
+  assert.equal(domainActive, true);
+  host.game.tick(4.5);
+  host.game.interval();
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'snowstorm baseline');
   assert.deepEqual([...poses.values()], ['snowstorm', 'snowstorm']);
   assert.deepEqual(durability(), [100, 300]);
   assert.deepEqual(ice().map(e => e.hp), [343]);
+  assert.ok(Math.abs(mirror.polarUntil - mirror.playTime - 10.5) < 1e-8, 'resume remaining time');
   block.eliminate();
   units[0].defaultDealDamage({ damage: 100, damageType: 0 });
   pose = 'walk';
@@ -830,9 +842,13 @@ test('Iceage peers retain plant ice, both snowstorm entrances and independent fr
   assert.deepEqual(durability(), [0, 300]);
   assert.equal(warnings, 1);
   assert.deepEqual(guest.game.spawned.filter(type => type !== 'wallnut'), [card.type, card.type]);
+  host.game.tick(6.5);
+  host.game.interval();
+  await waitFor(() => mirror.polarUntil === null, 'domain expired');
+  assert.equal(domainActive, false);
   guest.match.surrender();
   await until(() => host.match.state.resultConfirmed && guest.match.state.resultConfirmed, 'Iceage verdict');
-  assert.equal(guest.match.state.result.stats.itemsUsed, 2);
+  assert.equal(guest.match.state.result.stats.itemsUsed, 3);
 });
 
 test('Lost City zombie host can place zombies in darkness and sees the same four drops as the guest', async t => {
@@ -903,7 +919,13 @@ test('Lost City zombie host can place zombies in darkness and sees the same four
   assert.equal(host.match.state.result.stats.itemsUsed, 2);
 });
 
-test('Lost City traps keep cooldowns across reconnect and replay only new sandbag hits', async t => {
+test('Lost City traps preserve an active bombardment through reconnect and trigger only on the lawn', async t => {
+  let referee;
+  const startClock = Referee.prototype.startClock;
+  t.mock.method(Referee.prototype, 'startClock', function () {
+    referee = this;
+    return startClock.call(this);
+  });
   const host = await player(t, 47960, 47962);
   const guest = await player(t, 47970, 47972);
   const previous = globalThis.System;
@@ -922,6 +944,12 @@ test('Lost City traps keep cooldowns across reconnect and replay only new sandba
     if (row === 0 && col === 0) return { TrapTiles: [boulder] };
   } });
   host.match.engine.lostCityTrapCooldowns = () => lostCityTrapCooldowns(board(fire, rock));
+  const launches = [];
+  host.match.engine.prepareSandbag = (lane, col) => () => {
+    launches.push([lane, col]);
+    return {};
+  };
+  guest.match.engine.prepareSandbag = damage;
   guest.match.engine.mirrorLostCityTraps = () => mirrorLostCityTraps(board(mirrorFire, mirrorRock));
   host.session.hostRoom('lostcity');
   await until(() => host.session.room.hosting, 'room');
@@ -950,17 +978,35 @@ test('Lost City traps keep cooldowns across reconnect and replay only new sandba
   assert.deepEqual(displays, [3]);
   sendCooldowns(6, 28.5);
   await waitFor(() => mirrorFire.recoverCD === 6, 'cooldown before disconnect');
+  const bomb = tables.world('lostcity').items.find(c => c.handler === 'trapBombardment');
+  referee.econ.t = 45;
+  referee.econ.energy = 3;
+  assert.equal((await guest.match.place(bomb, 4, 4)).reason, 'trap-cell');
+  assert.equal(referee.econ.energy, 3);
+  const pending = guest.match.place(bomb, 4, 8);
+  await until(() => host.match.lawn.items.trapBombardment.drop, 'drop accepted');
+  host.game.tick(.5);
+  host.game.interval();
+  await waitFor(() => mirror.trapDrop?.lane === 4 && mirror.trapDrop.col === 8, 'bombardment warning');
   const resets = mirror.stats.resets;
   guest.helper.lan.peer.terminate();
   await until(() => mirror.stats.resets > resets && !mirror.waitingForBaseline, 'trap baseline');
   assert.equal(mirrorRock.recoverCD, 28.5);
   assert.equal(mirrorFire.recoverCD, 6);
   assert.deepEqual(displays, [3]);
+  assert.equal(mirror.trapDrop.col, 8);
+  assert.deepEqual(launches, []);
+  host.game.tick(1);
+  assert.equal((await pending).ok, true);
+  assert.deepEqual(launches, [[4, 8]]);
+  assert.equal(referee.econ.energy, 0);
   sendCooldowns(7.375, 28.375);
   await waitFor(() => mirrorFire.recoverCD === 7.375, 'sandbag during cooldown');
   assert.deepEqual(displays, [3, 2.875]);
+  host.game.tick(1);
   sendCooldowns(0, 0);
-  await waitFor(() => mirrorRock.recoverCD === 0, 'trap recovery');
+  await waitFor(() => !mirror.trapDrop && mirrorRock.recoverCD === 0, 'trap recovery');
+  assert.deepEqual(launches, [[4, 8]]);
   assert.deepEqual(mirrorFire.IdleAnmList, ['Idle']);
   assert.deepEqual(mirrorRock.IdleAnmList, ['Idle']);
   guest.match.surrender();

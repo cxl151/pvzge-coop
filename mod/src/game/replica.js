@@ -8,12 +8,14 @@ import { readModernScene } from './modern.js';
 import { readWindFrame } from './sky.js';
 import { readTsunamis } from './beach.js';
 import { readSharks } from './shark.js';
+import { readPolarEnd } from './polarDomain.js';
 import { ICEBLOCK_TYPE } from './iceage.js';
 import { OCTOPUS_TYPE, readOctopusParty } from './octopus.js';
 import { readTumbleweeds } from './desert.js';
 import { readMinecarts } from './minecart.js';
 import { readCrisisEnd } from './future.js';
 import { readParty } from './eighties.js';
+import { readTrapDrop } from './trapBombardment.js';
 import { readFlights } from './rainforestDrop.js';
 import { readSkyRaids, HOVER_COL, TRANSPORT } from './skyRaid.js';
 import { readDecaySuns } from '../../../shared/decaySun.js';
@@ -49,6 +51,7 @@ export class Replica {
     this.hasOctopusParty = world?.items?.some(item => item.handler === 'octopusParty');
     this.hasDesert = world?.items?.some(item => item.handler === 'desertTravel');
     this.hasMinecart = world?.items?.some(item => item.handler === 'minecartHeist');
+    this.hasPolar = world?.items?.some(item => item.handler === 'polarDomain');
     this.hasCrisis = world?.items?.some(item => item.handler === 'mechCrisis');
     this.hasParty = world?.items?.some(item => item.handler === 'musicParty');
     this.hasAirdrop = world?.items?.some(item => item.handler === 'rainforestDrop');
@@ -119,6 +122,7 @@ export class Replica {
     this.mowers = null;
     try { this.traps?.close(); } catch (e) { this.log('trap cleanup: ' + e.message); }
     this.traps = null;
+    this.trapDrop = null;
     try { this.restoreFog?.(); } catch (e) { this.log('fog cleanup: ' + e.message); }
     this.restoreFog = null;
     try { this.sunDrops?.close(); } catch (e) { this.log('sun cleanup: ' + e.message); }
@@ -138,6 +142,7 @@ export class Replica {
     this.idol = null;
     this.tumbleweeds = [];
     this.minecarts = [];
+    this.polarUntil = null;
     this.crisisUntil = null;
     this.syncParty(null);
     this.decaySuns?.clear();
@@ -533,6 +538,7 @@ export class Replica {
 
   onSnapshot(msg) {
     if (!this.running) return;
+    if (this.hasLostCityTraps) this.trapDrop = readTrapDrop(msg.sceneItems?.trapBombardment, msg.at);
     try { this.traps?.sync(msg.sceneItems?.lostCityTraps); }
     catch (e) { this.log('trap mirror: ' + e.message); }
     this.modern = readModernScene(msg.sceneItems?.modern);
@@ -549,6 +555,7 @@ export class Replica {
     if (this.hasSunPlunder) this.idol = readIdol(msg.sceneItems?.sunPlunder, msg.at);
     if (this.hasDesert) this.tumbleweeds = readTumbleweeds(msg.sceneItems?.desertTravel, msg.at);
     if (this.hasMinecart) this.minecarts = readMinecarts(msg.sceneItems?.minecartHeist, msg.at);
+    if (this.hasPolar) this.polarUntil = readPolarEnd(msg.sceneItems?.polarDomain, msg.at);
     if (this.hasCrisis) this.crisisUntil = readCrisisEnd(msg.sceneItems?.mechCrisis, msg.at);
     if (this.hasParty) this.syncParty(readParty(msg.sceneItems?.musicParty, msg.at));
     if (this.hasThunder) {

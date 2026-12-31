@@ -17,8 +17,10 @@ import { CHI_SECONDS, RACK_TYPES } from './kongfu.js';
 import { STUN_SECONDS, WIND_SECONDS } from './sky.js';
 import { CRISIS_SECONDS } from './future.js';
 import { JAMS, PARTY, partyDuration } from './eighties.js';
+import { POLAR_SECONDS } from './polarDomain.js';
 import { SNOWSTORM_DELAY } from './iceage.js';
 import { NightStorm } from './lostCity.js';
+import { TrapBombardment } from './trapBombardment.js';
 import { RainforestDrop } from './rainforestDrop.js';
 import { SkyRaid } from './skyRaid.js';
 import { SunPlunder } from './sunPlunder.js';
@@ -95,8 +97,10 @@ const EFFECTS = new Map([
     use: (items, card) => items.snowstorm(card.type),
     visual: (engine, v, textures, elapsed) => engine.playSnowstormWarning?.(effectClock(elapsed)) ?? false,
   }],
+  ['polarDomain', { use: items => items.castPolarDomain() }],
   ['frostArmor', { use: items => items.grantFrostArmor() }],
   ['nightStorm', { use: items => items.startNightStorm() }],
+  ['trapBombardment', { use: (items, card, lane, col) => items.trapBombardment.cast(lane, col) }],
   ['rainforestDrop', { use: (items, card) => items.airdrop.cast(card.type) }],
   ['tsunami', { use: items => items.tsunami() }],
   ['octopusParty', { use: items => items.octopusParty.cast() }],
@@ -210,6 +214,7 @@ export class SceneItems {
     if (this.handlers.has('minecartHeist')) this.minecart = new MinecartHeist(this);
     if (this.handlers.has('octopusParty')) this.octopusParty = new OctopusParty(this);
     if (this.handlers.has('sharkAttack')) this.sharkAttack = new SharkAttack(this);
+    if (this.handlers.has('trapBombardment')) this.trapBombardment = new TrapBombardment(this);
     if (this.handlers.has('rainforestDrop')) this.airdrop = new RainforestDrop(this);
     if (this.handlers.has('skyRaid')) this.skyRaid = new SkyRaid(this);
     if (this.handlers.has('sunPlunder')) this.sunPlunder = new SunPlunder(this);
@@ -235,12 +240,14 @@ export class SceneItems {
     if (this.tsunamis.length) scene.tsunami = this.tsunamis.map(wave => wave.snapshot(this.now()));
     if (this.octopusParty?.shots.length) scene.octopusParty = this.octopusParty.snapshot();
     if (this.sharkAttack?.sharks.length) scene.sharkAttack = this.sharkAttack.snapshot();
+    if (this.trapBombardment?.drop) scene.trapBombardment = this.trapBombardment.snapshot();
     if (this.airdrop?.flights.length) scene.rainforestDrop = this.airdrop.snapshot();
     if (this.skyRaid?.raids.length) scene.skyRaid = this.skyRaid.snapshot();
     if (this.sunPlunder?.idol) scene.sunPlunder = this.sunPlunder.snapshot();
     if (this.desert?.balls.length) scene.desertTravel = this.desert.snapshot();
     if (this.minecart?.carts.length) scene.minecartHeist = this.minecart.snapshot();
     if (this.wind) scene.turbulence = { age: this.now() - this.wind.start, cells: this.wind.cells };
+    if (this.polar) scene.polarDomain = { left: this.polar.until - this.now() };
     if (this.crisisUntil != null) scene.mechCrisis = { left: this.crisisUntil - this.now() };
     if (this.party) {
       const { jam, effect, until } = this.party;
@@ -267,8 +274,10 @@ export class SceneItems {
     try { this.frostArmor?.close(); }
     catch (e) { this.log('frost armor cleanup: ' + e.message); }
     this.frostArmor = null;
+    this.endPolarDomain();
     this.nightStorm?.restore();
     this.nightStorm = null;
+    this.trapBombardment?.close();
     if (this.airdrop) this.airdrop.flights.length = 0;
     this.skyRaid?.close();
     this.sunPlunder?.close();
@@ -292,7 +301,9 @@ export class SceneItems {
   }
 
   tick() {
+    if (this.polar && this.now() + 1e-8 >= this.polar.until) this.endPolarDomain();
     this.frostArmor?.tick();
+    if (this.trapBombardment?.drop) this.trapBombardment.tick();
     if (this.airdrop?.flights.length) this.airdrop.tick();
     if (this.skyRaid?.raids.length) this.skyRaid.tick();
     this.sunPlunder?.tick();
@@ -317,6 +328,27 @@ export class SceneItems {
     while (this.pendingWaves.length && this.pendingWaves[0].at <= this.now() + 1e-8) {
       this.pendingWaves.shift().spawn();
     }
+  }
+
+  castPolarDomain() {
+    if (this.lifetime.signal.aborted) return { ok: false, reason: 'match-over' };
+    try {
+      // A test-mode recast resets the clock without stacking modifiers.
+      const effect = this.polar?.effect ?? this.engine.startPolarDomain?.();
+      if (!effect) return { ok: false, reason: 'unsupported' };
+      this.polar = { effect, until: this.now() + POLAR_SECONDS };
+      return { ok: true, snapshot: true };
+    } catch (e) {
+      this.log('polar domain: ' + e.message);
+      return { ok: false, reason: 'unsupported' };
+    }
+  }
+
+  endPolarDomain() {
+    const polar = this.polar;
+    this.polar = null;
+    try { polar?.effect.close(); }
+    catch (e) { this.log('polar domain cleanup: ' + e.message); }
   }
 
   grantFrostArmor() {

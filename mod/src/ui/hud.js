@@ -6,6 +6,9 @@ import { BRONZE_WAVE_INTERVAL, cannonEffectCells, cannonFlightProgress, effectCl
 import { MAX_PORTAL_PAIRS, MAX_RIFTS } from '../game/modern.js';
 import { ModernOverlay } from './modernOverlay.js';
 import { showSkyWind } from './skyOverlay.js';
+import { isTrapCell, LOST_CITY_TRAPS } from '../../../shared/lostCityTraps.js';
+import { TRAP_WARNING } from '../game/trapBombardment.js';
+import { showTrapCue } from './trapOverlay.js';
 import { stormLight } from '../game/lostCity.js';
 import { fallbackStorm } from './nightStormOverlay.js';
 import { showAirdrops } from './rainforestOverlay.js';
@@ -18,6 +21,8 @@ import { SHARK_DAMAGE, SHARK_SPEED, SHARK_WARNING } from '../game/shark.js';
 import { showOctopusParty } from './octopusOverlay.js';
 import { showTumbleweeds } from './desertOverlay.js';
 import { showMinecarts, CartCues } from './minecartOverlay.js';
+import { PolarDomainOverlay, polarStatus } from './polarDomainOverlay.js';
+import { POLAR_SECONDS } from '../game/polarDomain.js';
 import { FrostArmorOverlay } from './frostArmorOverlay.js';
 import { drawKegs, kegView, pickKegTarget, showKegBlast } from './powderKegOverlay.js';
 import { CRISIS_SECONDS } from '../game/future.js';
@@ -31,8 +36,10 @@ const itemHints = {
   sunPlunder: '太阳神的掠夺 · 开局 75 秒解锁，消耗 2 格绷带，冷却 40 秒。在第 5–9 列空格放置 600 生命的神像。12 秒内吸收最多 100 点新阳光。存活到期转为等量脑子，提前击破则掉落全部阳光。',
   musicParty: '音乐派对 · 开局 20 秒解锁，消耗 2 点能量，冷却 40 秒。任选一种原版曲风，持续 25–30 秒。全体己方僵尸（含僵王和新入场单位）血量、攻速、攻击力各提高 50%，另有曲风加成。',
   snowstorm: '暴风雪 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。双股寒风从右向左扫过五行，冻结可被冰封的植物。3 秒后，雪卷将 2 只洞窟路障僵尸送到左起第 4–5 列。',
+  polarDomain: `极寒领域 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。持续 ${POLAR_SECONDS} 秒，全场植物攻速降低 50%，己方僵尸移速提高 50%。火焰系植物攻速不变，攻击力降低 20%。`,
   frostArmor: `冰霜铠甲 · 开局 20 秒解锁，消耗 2 点能量，冷却 25 秒。为在场的己方僵尸各加一层 ${FROST_HP} 点冰甲，火焰消耗 ${FIRE_MELT} 倍耐久。再次施放补满冰甲，无可补充的目标时不扣能量。`,
   nightStorm: '电闪雷鸣 · 开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。植物方战场入夜 10 秒。第 3 秒和第 7 秒各闪电一轮，短暂照亮战场。卡槽和阳光仍可见，僵尸方视野不变。',
+  trapBombardment: `机关轰炸 · 开局 45 秒解锁，消耗 3 点能量，冷却 35 秒。点选金色高亮的火焰或滚石陷阱，预警 ${TRAP_WARNING} 秒后投下僵王沙袋。命中可触发冷却中的机关。黑夜中双方仍能看到预警。`,
   rainforestDrop: '雨林空降 · 开局 25 秒解锁，消耗 1 点能量，冷却 20 秒。探险飞机从右向左飞过，在左起第 3–6 列随机选择 4 个不同格子，每格空投 1 只探宝僵尸。落地后开始进攻。',
   desertTravel: '沙漠旅行 · 开局 15 秒解锁，消耗 2 点能量，冷却 20 秒。每行一团风滚草，4 秒滚到左起第 2 列。首次碰到每只僵尸时立即向左推 1 格。每团 700 生命，滚动和停下后都能挡住普通平射、穿透弹和直线穿透攻击。',
   minecartHeist: '矿车大劫案 · 开局 30 秒解锁，消耗 2 点能量，冷却 20 秒。选一行，1200 生命的矿车以三倍步速前进，最多保护 4 只乘客，车上不能攻击。撞到第一株植物造成 800 伤害。最多行驶 6 秒，最远到左起第 2 列。提前被击毁时乘客眩晕 1 秒。',
@@ -103,6 +110,14 @@ export class Hud {
     if (this.state?.phase !== 'running' || !this.party) return 0;
     return Math.max(1, Math.ceil(this.party.until - this.boardTime - 1e-8));
   }
+  get polarLeft() {
+    if (this.state?.phase !== 'running') return 0;
+    const { lawn, replica } = this.match;
+    const end = lawn?.items?.polar?.until ?? replica?.polarUntil;
+    const now = this.boardTime;
+    return end > now ? Math.min(POLAR_SECONDS, end - now) : 0;
+  }
+  get polarSeconds() { return Math.ceil(this.polarLeft - 1e-8) || 0; }
   get crisisSeconds() {
     if (this.state?.phase !== 'running') return 0;
     const { lawn, replica } = this.match;
@@ -157,6 +172,11 @@ export class Hud {
   update() {
     // A match can end while animation frames are suspended in the background.
     if (this.state?.phase !== 'running' && this.cartCues) this.clearMinecarts();
+    if (!this.polarSeconds && this.polarView) {
+      this.polarView.clear();
+      this.polarView = null;
+    }
+    this.lastPolarSeconds = this.polarSeconds;
     this.lastCrisisSeconds = this.crisisSeconds;
     this.lastPartySeconds = this.partySeconds;
     const { hud, hudCards, itemMenu, board } = this.overlay.layers;
@@ -259,7 +279,7 @@ export class Hud {
     const genre = this.partySeconds && w?.items.find(i => i.handler === 'musicParty')?.options.find(o => o.id === this.party.jam);
     const crisis = genre ? `<div class="crisis party">♫ ${esc(genre.name)} · ${this.partySeconds} 秒</div>`
       : seconds > 0 ? `<div class="crisis">⚙ 智械危机 · ${seconds} 秒</div>` : '';
-    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
+    const timer = `<div class="timer"><div class="clock">${fmt(left)}</div><div class="bar"><i style="width:${(left / total * 100).toFixed(1)}%"></i></div>${crisis}${polarStatus(this.polarSeconds)}${s.testMode ? '<div class="foe">测试模式</div>' : ''}</div>`;
     const waiting = !this.isZombie && s.zombieReady === false ? '<div class="hint">等待僵尸方选卡…计时尚未开始</div>' : '';
     const bot = this.isZombie && s.botLawn ? '<div class="bot-lawn">植物方是简化机器人，原版特殊能力需在真实对局中测试</div>' : '';
     return timer + corner + lost + waiting + bot;
@@ -294,8 +314,8 @@ export class Hud {
         : `<span class="ic" aria-hidden="true">${esc(c.kind === 'item' ? c.icon : '🧟')}</span>`;
       const cur = c.currency === 'brain' ? '🧠' : (w.resource?.icon || '✨');
       const key = native ? '' : (i < 9 ? i + 1 : '');
-      const duration = c.handler === 'mechCrisis' ? this.crisisSeconds : 0;
-      const caption = wait > 0 ? `${Math.ceil(wait)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
+      const duration = c.handler === 'polarDomain' ? this.polarSeconds : c.handler === 'mechCrisis' ? this.crisisSeconds : 0;
+      const caption = wait > 0 ? `${c.handler === 'polarDomain' ? '冷却 ' : ''}${Math.ceil(wait)} 秒` : placement || (this.state.testMode ? '免费' : cur + (slot?.cost ?? c.cost));
       return `<button class="${cls}" data-action="card" data-arg="${esc(c.id)}" title="${esc(itemHints[c.handler] || c.name)}"${wait > 0 ? ' disabled' : ''}>
         ${key ? `<span class="key">${key}</span>` : ''}${icon}<span class="nm">${esc(c.name)}</span><span class="cs">${caption}</span>
         ${duration ? `<span class="crisis-time">${duration} 秒</span>` : ''}
@@ -324,6 +344,7 @@ export class Hud {
 
   zoneFor(card) {
     if (!card) return null;
+    if (card.handler === 'trapBombardment') return { min: 0, max: 8, traps: true };
     if (card.handler === 'sharkAttack') return { min: FIRST_WATER_COL, max: 8, rowOnly: true };
     const min = card.kind === 'zombie' ? this.world.rules.zombie_min_col : card.target === 'cell' ? card.minCol : 0;
     const max = card.kind === 'zombie' ? 10 : 8;
@@ -339,7 +360,8 @@ export class Hud {
 
   tickBoard() {
     // Playback can cross a second boundary after the last network change event.
-    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0) || this.partySeconds !== (this.lastPartySeconds ?? 0)) this.update();
+    if (this.crisisSeconds !== (this.lastCrisisSeconds ?? 0) || this.partySeconds !== (this.lastPartySeconds ?? 0) ||
+        this.polarSeconds !== (this.lastPolarSeconds ?? 0)) this.update();
     const layer = this.overlay.layers.board;
     const s = this.state;
     let rects;
@@ -355,6 +377,11 @@ export class Hud {
       this.kegCanvas = this.kegView = null;
     }
     if (s?.phase === 'running' && s.world === 'iceage' && source?.running) {
+      if (this.polarSeconds) {
+        this.polarView ??= new PolarDomainOverlay(this.overlay.layers.effects);
+        rects = this.rects();
+        this.polarView.render(rects, this.polarLeft, this.reducedMotion?.matches);
+      }
       const view = this.engine.frostArmorView?.(id => this.isZombie
         ? source.frostArmorHp(id) : source.items.frostArmor?.hp(id));
       if (view?.shields.length || this.frostView) {
@@ -389,6 +416,16 @@ export class Hud {
       this.airdropCanvas = showAirdrops(this.overlay.layers.effects, this.airdropCanvas,
         rects, flights, now, this.match.textures?.items?.rainforest_drop);
       if (this.airdropCanvas) this.airdropCanvas.style.opacity = storm ? 1 - light.alpha / 255 : 1;
+    }
+    const drop = s?.phase === 'running' && s.world === 'lostcity' &&
+      (this.match.lawn?.items?.trapBombardment?.drop ?? this.match.replica?.trapDrop);
+    if (drop || this.trapCanvas) {
+      if (drop) rects ??= this.rects();
+      const box = drop && rects?.[drop.lane]?.[drop.col];
+      const age = drop && now - drop.start;
+      this.trapCanvas = showTrapCue(this.overlay.layers.effects, this.trapCanvas, box,
+        drop && this.match.lawn && !drop.falling ? Math.min(age, TRAP_WARNING) : age,
+        this.engine.canvas?.(), this.reducedMotion?.matches);
     }
     const idol = s?.phase === 'running' && (this.match.lawn?.items?.sunPlunder?.idol ?? this.match.replica?.idol);
     if (idol || this.idolCanvas) {
@@ -481,11 +518,19 @@ export class Hud {
       const right = Math.min(canvasRect.right, rects[0][zone.max].right);
       const bottom = Math.min(canvasRect.bottom, rects[4][0].bottom);
       parts.push(`<div class="catcher" style="left:${left}px;top:${top}px;width:${right - left}px;height:${bottom - top}px"></div>`);
-      const a = rects[0][zone.min], b = rects[4][zone.max];
-      parts.push(`<div class="zone" style="left:${a.left}px;top:${a.top}px;width:${b.right - a.left}px;height:${b.bottom - a.top}px"></div>`);
+      if (zone.traps) {
+        for (const [col, lane] of LOST_CITY_TRAPS) {
+          const box = rects[lane][col];
+          parts.push(`<div class="trap-zone" style="left:${box.left}px;top:${box.top}px;width:${box.right - box.left}px;height:${box.bottom - box.top}px"></div>`);
+        }
+      } else {
+        const a = rects[0][zone.min], b = rects[4][zone.max];
+        parts.push(`<div class="zone" style="left:${a.left}px;top:${a.top}px;width:${b.right - a.left}px;height:${b.bottom - a.top}px"></div>`);
+      }
       const hc = this.hoverCell;
       if (hc) {
-        const ok = hc.columnIndex >= zone.min && hc.columnIndex <= zone.max;
+        const ok = zone.traps ? isTrapCell(hc.laneIndex, hc.columnIndex)
+          : hc.columnIndex >= zone.min && hc.columnIndex <= zone.max;
         const c = zone.rowOnly ? null : rects[hc.laneIndex][Math.min(10, hc.columnIndex)];
         const box = zone.rowOnly ? { left: rects[hc.laneIndex][zone.min].left, right: rects[hc.laneIndex][zone.max].right, top: rects[hc.laneIndex][0].top, bottom: rects[hc.laneIndex][0].bottom } : c;
         parts.push(`<div class="hover ${ok || zone.rowOnly ? '' : 'bad'}" style="left:${box.left}px;top:${box.top}px;width:${box.right - box.left}px;height:${box.bottom - box.top}px"></div>`);
@@ -523,7 +568,10 @@ export class Hud {
     const zone = this.zoneFor(card);
     let col = cell.columnIndex;
     if (zone.rowOnly) col = null;
-    else if (card.handler === 'sunPlunder' && (col < zone.min || col > zone.max)) {
+    else if (zone.traps && !isTrapCell(cell.laneIndex, col)) {
+      this.overlay.toast(REASON_TEXT['trap-cell'], 'warning', 1500);
+      return;
+    } else if (card.handler === 'sunPlunder' && (col < zone.min || col > zone.max)) {
       this.overlay.toast(REASON_TEXT['idol-cell'], 'warning', 1500);
       return;
     } else if (card.handler === 'portal' && (col < zone.min || col > zone.max)) {
@@ -611,9 +659,11 @@ export class Hud {
 
   dispose() {
     this.kegCanvas?.remove();
+    this.polarView?.clear();
     this.frostView?.clear();
     this.activeStorm?.restore();
     this.stormView?.remove();
+    this.trapCanvas?.remove();
     this.airdropCanvas?.remove();
     this.raidCanvas?.remove();
     this.idolCanvas?.remove();

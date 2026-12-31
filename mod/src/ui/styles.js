@@ -95,6 +95,12 @@ input { font: inherit; }
 .timer .crisis { margin-top: 4px; padding: 2px 6px; background: #093743; border-radius: 6px;
   font-size: 15px; font-weight: 900; font-variant-numeric: tabular-nums; color: #92f5ff; }
 .timer:has(.crisis) ~ .bot-lawn { top: 108px; }
+.timer .polar { position: relative; overflow: hidden; padding: 2px 8px 5px; border: 1px solid #64f8ff;
+  background: linear-gradient(112deg, #11599b, #092d67 60%, #1e5794); color: #efffff; text-shadow: 0 1px 2px #0f2054; }
+.timer .polar span { display: inline-block; color: #8afaff; margin-right: 4px; font-size: 17px; line-height: 1; }
+.timer .polar i { position: absolute; bottom: 0; left: 0; height: 3px; background: linear-gradient(90deg, #27c9fa, #adffff); }
+.timer .polar.ending { color: #ffe282; border-color: #ffe282; }
+.timer .polar.ending i { background: #ffdb65; }
 .timer .party { background: #4f1656; color: #ffe5fc; }
 .zcard[data-arg="music_party"]:disabled .item-icon { filter: grayscale(.8); }
 .corner { position: fixed; right: 12px; top: 12px; display: flex; gap: 8px; }
@@ -128,7 +134,11 @@ input { font: inherit; }
 .scene-items .zcard.sel { border-color: #ffe082; box-shadow: 0 0 0 2px #ffe082; transform: none; }
 .scene-items .zcard .cs { font-size: 12px; line-height: 1.1; }
 .zcard.item:has(.crisis-time) { border-color: #92f5ff; box-shadow: 0 0 6px #00c5df; }
-.zcard .crisis-time { position: absolute; top: 1px; right: 1px; padding: 1px 4px; pointer-events: none;
+.zcard[data-arg="polar_domain"] .cs { white-space: nowrap; }
+.zcard[data-arg="polar_domain"]:has(.shade) :is(.cs,.nm) { position: relative; z-index: 1; color: #fff2c4; }
+.zcard[data-arg="polar_domain"]:has(.crisis-time) { background: linear-gradient(#2582ae,#152b62); }
+.zcard[data-arg="polar_domain"] .shade { background: #07143180; }
+.zcard .crisis-time { position: absolute; z-index: 1; top: 1px; right: 1px; padding: 1px 4px; pointer-events: none;
   background: #063245; color: #b4fcff; border: 1px solid #67e9ff; border-radius: 6px;
   font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .zcard:disabled { cursor: default; }
@@ -147,6 +157,8 @@ input { font: inherit; }
 .catcher { position: fixed; cursor: crosshair; }
 .zone { position: fixed; background: rgba(229, 57, 53, .16); border: 2px dashed rgba(255, 138, 128, .75); pointer-events: none; }
 .hover { position: fixed; background: rgba(255, 235, 59, .35); border: 2px solid #ffeb3b; border-radius: 6px; pointer-events: none; }
+.trap-zone { position:fixed; pointer-events:none; border:3px solid #ffdf54; border-radius:12%; background:#ffd64830;
+  box-shadow:inset 0 0 0 2px #983d15, inset 0 0 18px #ffbf18, 0 0 9px #ffdf4d; }
 .hover.bad { background: rgba(244, 67, 54, .35); border-color: #f44336; }
 .layer-modern .gate { --glow: #dc93ff; --edge: #54247d; position: fixed; pointer-events: none;
   display: flex; align-items: end; justify-content: center; font-size: clamp(10px, 1.15vw, 17px); }

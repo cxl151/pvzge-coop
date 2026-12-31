@@ -15,7 +15,9 @@
 #          desertTravel = 每行一团风滚草，立即向左推僵尸 1 格，在左起第 2 列停下并继续抵挡普通平射、穿透弹和直线穿透攻击
 #          minecartHeist = 选择一行，矿车最多搭载 4 只普通体型僵尸，撞到首株植物造成 800 伤害
 #          snowstorm = 五行双股寒风冻结植物，预警 3 秒后由冰河第 5 关的原生雪卷送入两只 entity_type
+#          polarDomain = 15 秒内普通植物攻速减半，火焰系改为攻击力降低 20%，己方僵尸移速提高 50%
 #          frostArmor = 给当前在场的己方僵尸补满一层冰甲，火焰攻击消耗双倍耐久
+#          trapBombardment = 点选火焰或滚石陷阱，预警 1.5 秒后投下僵王沙袋，冷却中的机关也能触发
 #          nightStorm = 仅植物方战场入夜 10 秒，第 3 秒和第 7 秒各闪电一轮，卡槽和阳光可见
 #          rainforestDrop = 探险飞机在左起第 3–6 列随机挑选四个不同格子，每格空投一只普通探宝僵尸
 #          mechCrisis = 僵尸方机械单位（含僵王）血量、攻速、移速、攻击力、防御力提高 50%，免疫脉冲黄桃，每次追加 5 秒，属性不叠加
@@ -44,8 +46,10 @@ kongfu,weapon_rack,武器架,⚔️,1,20,20,none,4,weaponRack,,,2
 kongfu,bronze_formation,十八铜人阵,🥋,4,45,60,none,0,bronzeFormation,,,3
 iceage,snowstorm,暴风雪,❄️,1,20,25,none,0,snowstorm,iceage_armor1,,1,assets/iceage/snowstorm.png
 iceage,frost_armor,冰霜铠甲,🛡️,2,25,20,none,0,frostArmor,,,2,assets/iceage/frost_armor.png
+iceage,polar_domain,极寒领域,🧊,2,25,20,none,0,polarDomain,,,3,assets/iceage/polar_domain.png
 lostcity,night_storm,电闪雷鸣,⛈️,2,20,20,none,0,nightStorm,,,1,assets/lostcity/night_storm.png
 lostcity,rainforest_drop,雨林空降,🛩️,1,20,25,none,0,rainforestDrop,lostcity,,2,assets/lostcity/rainforest_drop.png
+lostcity,trap_bombardment,机关轰炸,💥,3,35,45,cell,0,trapBombardment,,,3,assets/lostcity/trap_bombardment.png
 future,mech_crisis,智械危机,⚙️,2,0,20,none,0,mechCrisis,,,1,assets/future/mech_crisis.png
 future,decay_sun,腐朽阳光,🟢,2,25,30,none,0,decaySun,,,2,assets/future/decay_sun.png
 dark,fog,迷雾,🌫️,1,10,0,none,0,fog,,,1,assets/dark/fog.png

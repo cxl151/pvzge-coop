@@ -1,6 +1,6 @@
 # PvZGE PvP 接口文档
 
-模组 **0.6.31**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **8**，联机助手 **0.4.4**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
+模组 **0.6.33**，清单声明 PVZGE **0.16.27**，GP-Next 模组 API **2**，联机协议 **8**，联机助手 **0.4.4**。模组与助手须使用同一联机协议。包清单声明 GP-Next 最低版本 **1.5.5**，桌面实测环境为 PVZGE **0.16.31** 和 GP-Next **1.6.4**。 [架构文档](architecture.md) · [模组清单](../mod/pack.json) · [共享协议源码](../shared/protocol.js)
 
 ## 1. 连接与消息封装
 
@@ -133,6 +133,7 @@ type EntityTuple = [
 | `sceneItems.lostCityTraps` | `number[8]` | 各机关剩余冷却毫秒数。前 5 项为第 9 列从上到下的火焰，后 3 项依次为左上、左下和第 3 行第 3 列的滚石。0 表示就绪。重复快照不重播，冷却再次增加时重新触发。 |
 | `sceneItems.rainforestDrop` | `{age, cells: [lane, col][] }[]` | 每架飞机分别计时，`age` 是施放后经过的草坪秒数。每组 4 个不同格子，行索引 0–4，列索引 2–5。副本用 `at - age` 还原起飞时间，字段省略时移除特效。落地单位通过常规实体消息同步。 |
 | `sceneItems.musicParty` | `{jam, playing, left}` | `jam` 为选定的 `jam_punk`、`jam_pop`、`jam_rap`、`jam_8bit` 或 `jam_metal`。`playing` 是原生当前曲风，音箱僵尸可临时切换到 `jam_ballad`，独奏期间仍按 `jam` 保留朋克、流行或重金属的移速倍率。`left` 是剩余草坪秒数（最多 30）。省略时恢复音乐并解锁技能。 |
+| `sceneItems.polarDomain` | `{left}` | 极寒领域剩余的对局秒数，范围为 (0, 15]。副本按 `at + left` 还原结束时间，缺省或无效时清除领域。 |
 | `sceneItems.mechCrisis` | `{left}` | 智械危机剩余的草坪秒数，每次施放追加 5 秒。副本按本帧 `at + left` 还原结束时间，省略时清除倒计时。兼容旧版的 `{age}` 单次施放计时。 |
 | `sceneItems.decaySun` | `[id, lane, col, left][]` | 助手写入的空中阳光。行索引 0–4，列索引 0–3，`left` 是距触地的剩余秒数。字段省略时移除所有绿色阳光。 |
 | `sceneItems.tsunami` | `{age, hits: [time, lane, boardX, kind][]}[]` | 每次施放单独计时。`age` 是施放后经过的草坪秒数，`time` 是命中时的 `age`，`kind` 为 `plant` 或 `zombie`。前 2.5 秒扫过五行，击杀特效保留 1 秒。字段省略时清除。 |
@@ -188,6 +189,7 @@ type EntityTuple = [
 | `blackoutLawn(light)`、`playThunderSound()` | 仅植物端使用。直接渲染和渲染纹理均优先在 `CameraUIUpper` 原生控件之前绘制天气。清理函数的 `refresh(light)` 以相机实际宽高反投影当前视口，隐藏界面时使用掉落物相机。临时调整卡槽绘制顺序时不写玩家设置，清理时恢复。没有可用相机时，纯黑阶段可调暗两张渲染纹理，其余情况由 DOM 按画布边界绘制，暂停时仅隐藏草坪。每轮开始时播放一次本机雷声。 |
 | `createFrostArmor()` | 返回 `cast()`、`hp(id)`、`tick()` 和 `close()`。植物端给场上友方单位加甲或补满耐久。空场或全员满甲返回 `no-target`。原生接口异常时回滚新挂载的方法。 |
 | `zombieBodyView(read)` | 以本机僵尸 ID 调用 `read`，返回空值的单位不绘制。其余单位按实际身体碰撞框投影，返回画布矩形 `rect` 和带中心位置、尺寸及附加数据的 `markers`。火药桶的绘制和点击共用该坐标。 |
+| `startPolarDomain()` | 仅在植物端安装攻速、火焰系攻击力和移动速度的临时调整，返回带 `close()` 的对象。不可用时退回能量及冷却。 |
 | `frostArmorView(readHp)` | 逐只读取本机僵尸的耐久与坐标，返回相机画布矩形和护盾位置。副本根据本机 ID 查对应的远端实体。 |
 | `castSnowstorm(type, signal, announce)` | 植物端在 `readWave_StormZombieSpawnerProps` 首次预警时调用 `readWave_FrostWindWaveActionProps`，传入第 0–4 行、`Direction = right` 和 `BlastCount = 2`。对局结束时取消待吹的行和后续出怪。每只原生僵尸就绪后调用 `announce(uuid)`。 |
 | `playSnowstormWarning(age)` | 僵尸端以空的 `Zombies` 数组播放预警，依据对局时间调用 `Lane.chillWind(false)` 的粒子效果，跳过冻结回调。 |
@@ -269,9 +271,13 @@ type EntityTuple = [
 
 冰河世纪的「暴风雪」使用 `snowstorm`，目标为 `none`，每次消耗 1 点能量。配置表中 `entity_type` 为 `iceage_armor1`。双股寒风扫过全部五行，雪卷从零基列区间 [3, 5) 取落点。见[冰河测试](../test/iceage.test.js)。
 
+冰河世纪的「极寒领域」使用 `polar_domain`、`handler = polarDomain`、`target = none`。开局 20 秒解锁，消耗 2 点能量，冷却 25 秒，作用 15 秒。见[领域测试](../test/polarDomain.test.js)。
+
 冰河世纪的「冰霜铠甲」使用 `frost_armor`、`handler = frostArmor`、`target = none`。施放消耗 2 点能量，成功后立即上报快照。火焰按 `CharacterManager.ZombieDamageType.fire` 识别。
 
 失落之城的「电闪雷鸣」使用 `night_storm`、`handler = nightStorm`、`target = none`，开局 20 秒解锁，消耗 2 点能量，冷却 20 秒。仅植物方保留施放时间。第 3 秒和第 7 秒各触发一轮闪电。以参考录像的 24 帧每秒为时间基准，每轮持续 32 帧，按草坪时间插值播放。开启系统的减少动态效果选项时跳过频闪，照明窗口保持不变。满 10 秒恢复白昼。重发同一指令沿用原结果。天空之城的同名技能独立使用 `thunder`。见[失落之城测试](../test/lostCity.test.js)。
+
+失落之城的「机关轰炸」使用 `trap_bombardment`、`handler = trapBombardment`、`target = cell`。房主与植物端都按[机关表](../shared/lostCityTraps.js)校验坐标，普通格返回 `trap-cell`。植物端通过 `prepareSandbag(lane, col)` 取得投放函数。双方用 `sceneItems.trapBombardment = [lane, col, age]` 同步预警和落点，行列从 0 开始，age 是已过的草坪秒数。重连只重建视觉状态。
 
 金矿热潮使用 `gold_rush`、`handler = goldRush`、`target = none`。开局 40 秒解锁，消耗 3 点能量。每行生成 `chicken_farmer` 和 `west_bull` 各 1 只，全部失败时退费。施放后第 8 秒每行生成 2 只 `prospector`、1 只 `west_bull_veteran`、1 只 `poncho`。见[西部技能测试](../test/cowboy.test.js)。
 
